@@ -128,6 +128,11 @@ Wi-Fi add printers by their address.
   when a default printer is selected.
 - Scripts are generated in the language of the web interface and saved as
   UTF-8 with BOM so that Windows PowerShell 5.1 reads non-ASCII names correctly.
+- **Hardened PowerShell:** the scripts use no COM objects or .NET calls. They read and remove
+  printers through the CIM class `Win32_Printer`, so a run that changes nothing leaves no
+  warnings (event 4104) in the PowerShell log. Only adding a printer still uses `Add-Printer`,
+  which loads the PrintManagement module – Windows then logs it as warnings once. With the
+  execution policy `AllSigned`, sign the scripts with your own code signing certificate.
 
 ## Settings (.env)
 

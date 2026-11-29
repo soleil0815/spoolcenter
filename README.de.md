@@ -133,6 +133,12 @@ Gäste-WLAN die Drucker über ihre Adresse hinzufügen.
   Standarddrucker ausgewählt ist.
 - Skripte werden in der Sprache der Weboberfläche erzeugt und als UTF-8 mit BOM
   gespeichert, damit Windows PowerShell 5.1 Umlaute in Namen richtig liest.
+- **Gehärtete PowerShell:** Die Skripte nutzen keine COM-Objekte und keine .NET-Aufrufe. Drucker
+  lesen und entfernen sie über die CIM-Klasse `Win32_Printer`, ein Lauf ohne Änderung hinterlässt
+  also keine Warnungen (Ereignis 4104) im PowerShell-Protokoll. Nur zum Anlegen eines Druckers
+  braucht es noch `Add-Printer`; das lädt das Modul PrintManagement, und Windows protokolliert
+  dann einmal Warnungen. Bei der Ausführungsrichtlinie `AllSigned` die Skripte mit dem eigenen
+  Codesignatur-Zertifikat signieren.
 
 ## Einstellungen (.env)
 

@@ -40,13 +40,14 @@ TEXT = {
         "renew": "RENEW: $($p.Name) (address changed)",
         "new": "NEW: $($p.Name) -> $($p.Url)",
         "error": "ERROR: $($p.Name): $($_.Exception.Message)",
-        "removed": "REMOVED: $($_.Name)",
-        "remove_error": "ERROR removing $($_.Name): $($_.Exception.Message)",
+        "removed": "REMOVED: $($Old.Name)",
+        "remove_error": "ERROR removing $($Old.Name): $($_.Exception.Message)",
         "done": "Done, errors: $Errors",
         "comment_marker": "# The comment stores marker and address. This way the script recognises\n"
                           "    # its own printers and notices when the address has changed.",
         "comment_legacy": "# Otherwise Windows picks the default printer itself (\"last used\")",
         "comment_wait": "# Wait a moment in case the startup script is still installing the printer",
+        "comment_cim": "# Printers are read and removed through their CIM class: the printer cmdlets load a generated\n# module that PowerShell writes to its log as warnings. Only adding a printer still uses a printer cmdlet.",
         "default_fail": "Could not set the default printer: $($_.Exception.Message)",
     },
     "de": {
@@ -72,13 +73,14 @@ TEXT = {
         "renew": "ERNEUERN: $($p.Name) (Adresse geaendert)",
         "new": "NEU: $($p.Name) -> $($p.Url)",
         "error": "FEHLER: $($p.Name): $($_.Exception.Message)",
-        "removed": "ENTFERNT: $($_.Name)",
-        "remove_error": "FEHLER beim Entfernen: $($_.Name): $($_.Exception.Message)",
+        "removed": "ENTFERNT: $($Old.Name)",
+        "remove_error": "FEHLER beim Entfernen: $($Old.Name): $($_.Exception.Message)",
         "done": "Fertig, Fehler: $Errors",
         "comment_marker": "# Der Kommentar merkt sich Kennung und Adresse. So erkennt das Skript\n"
                           "    # seine eigenen Drucker und bemerkt, wenn sich die Adresse geändert hat.",
         "comment_legacy": "# Sonst wählt Windows den Standarddrucker selbst (\"zuletzt verwendet\")",
         "comment_wait": "# Kurz warten, falls das Startskript den Drucker gerade erst anlegt",
+        "comment_cim": "# Drucker werden über ihre CIM-Klasse gelesen und entfernt: Die Drucker-Cmdlets laden ein erzeugtes\n# Modul, das PowerShell als Warnungen protokolliert. Nur zum Anlegen braucht es noch ein Drucker-Cmdlet.",
         "default_fail": "Standarddrucker konnte nicht gesetzt werden: $($_.Exception.Message)",
     },
 }
@@ -144,11 +146,14 @@ function Write-Log([string]$Text) {{
 $Errors = 0
 Write-Log "{t["start"]}"
 
+{t["comment_cim"]}
+$Installed = @(Get-CimInstance -ClassName Win32_Printer)
+
 foreach ($p in $Printers) {{
     {t["comment_marker"]}
     $Comment = "$Marker | $($p.Url)"
     try {{
-        $existing = Get-Printer -Name $p.Name -ErrorAction SilentlyContinue
+        $existing = @($Installed | Where-Object {{ $_.Name -eq $p.Name }}) | Select-Object -First 1
         if ($existing) {{
             if ($existing.Comment -eq $Comment) {{
                 Write-Log "{t["ok"]}"
@@ -159,7 +164,7 @@ foreach ($p in $Printers) {{
                 continue
             }}
             Write-Log "{t["renew"]}"
-            Remove-Printer -Name $p.Name
+            $existing | Remove-CimInstance
         }}
         Add-Printer -Name $p.Name -IppURL $p.Url -Comment $Comment -Location $p.Location
         Write-Log "{t["new"]}"
@@ -171,10 +176,12 @@ foreach ($p in $Printers) {{
 
 if ($RemoveUnlisted) {{
     $Names = @($Printers | ForEach-Object {{ $_.Name }})
-    Get-Printer | Where-Object {{ $_.Comment -like "$Marker | *" -and $Names -notcontains $_.Name }} |
+    @(Get-CimInstance -ClassName Win32_Printer) |
+        Where-Object {{ $_.Comment -like "$Marker | *" -and $Names -notcontains $_.Name }} |
         ForEach-Object {{
+            $Old = $_
             try {{
-                Remove-Printer -Name $_.Name
+                $Old | Remove-CimInstance
                 Write-Log "{t["removed"]}"
             }} catch {{
                 $Errors++
@@ -206,13 +213,17 @@ $Key = 'HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows'
 Set-ItemProperty -Path $Key -Name 'LegacyDefaultPrinterMode' -Value 1 -Type DWord
 
 {t["comment_wait"]}
+$Printer = $null
 for ($i = 0; $i -lt 12; $i++) {{
-    if (Get-Printer -Name $Name -ErrorAction SilentlyContinue) {{ break }}
+    $Printer = @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $Name }}) | Select-Object -First 1
+    if ($Printer) {{ break }}
     Start-Sleep -Seconds 5
 }}
 
 try {{
-    (New-Object -ComObject WScript.Network).SetDefaultPrinter($Name)
+    if (-not $Printer) {{ throw "$Name ?" }}
+    $Result = $Printer | Invoke-CimMethod -MethodName SetDefaultPrinter
+    if ($Result.ReturnValue -ne 0) {{ throw "Win32_Printer.SetDefaultPrinter: $($Result.ReturnValue)" }}
 }} catch {{
     Write-Warning "{t["default_fail"]}"
     exit 1
