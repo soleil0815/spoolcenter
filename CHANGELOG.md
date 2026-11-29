@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- README in German (README.de.md), linked from the English one.
+
 ## 0.2.1 – 2026-11-29
 
 - First public release.
