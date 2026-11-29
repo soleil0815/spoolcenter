@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0f766e"/><path d="M18 26V14h28v12" fill="none" stroke="#fff" stroke-width="4" stroke-linejoin="round"/><rect x="10" y="26" width="44" height="20" rx="5" fill="#fff"/><path d="M20 40h24v12H20z" fill="#ccfbf1" stroke="#0f766e" stroke-width="3"/><circle cx="46" cy="33" r="3" fill="#0f766e"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Spool Center">
+  <rect width="64" height="64" rx="13" fill="#14273d"/>
+  <!-- the sheet leaves the spool at its top and ends in a torn edge -->
+  <path d="M21 15H49a3 3 0 0 1 3 3V47l-3.4-2.5L45.2 47l-3.4-2.5L38.4 47 35 44.5V30H21z" fill="#f4efe4"/>
+  <path d="M37.5 22.5h10M37.5 28h10M37.5 33.5h6.5" stroke="#14273d" stroke-width="2.3" stroke-linecap="round"/>
+  <!-- the spool: wound paper, seen from the side -->
+  <circle cx="21" cy="30" r="15" fill="#f4efe4" stroke="#14273d" stroke-width="2"/>
+  <path d="M21 19.5a10.5 10.5 0 1 1-10.5 10.5" fill="none" stroke="#bfb6a3" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M21 24a6 6 0 1 1-6 6" fill="none" stroke="#bfb6a3" stroke-width="1.7" stroke-linecap="round"/>
+  <circle cx="21" cy="30" r="2.6" fill="#14273d"/>
+  <!-- process colours -->
+  <rect x="9" y="51" width="8" height="3.4" rx="1.2" fill="#18a4d8"/>
+  <rect x="19" y="51" width="8" height="3.4" rx="1.2" fill="#e2336b"/>
+  <rect x="29" y="51" width="8" height="3.4" rx="1.2" fill="#f2c230"/>
+</svg>

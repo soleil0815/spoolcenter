@@ -1,0 +1,4 @@
+# Vulnerabilities Trivy should not report (one ID per line). Only with a reason and an expiry date
+# in a comment above the line, e.g.:
+#   # not reachable: Spool Center never calls this function – recheck by 2027-01-31
+#   CVE-2026-12345

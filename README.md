@@ -30,7 +30,8 @@ The web interface is available in **English and German**.
   ("Administration", "Lab" …).
 - **Supply levels:** toner, drum etc. as bars, if the printer reports them via IPP.
 - **Jobs:** hold, resume, cancel, redirect to another printer.
-- **Log:** who printed how many pages when, exportable as CSV. Document names
+- **Log:** who printed how many pages when and from which computer (host name via DNS or Bonjour),
+  exportable as CSV. Document names
   are hidden by default (privacy).
 - **Backup:** printers, defaults, settings and templates as a file.
 - **Sign-in:** local admin (always available, also as emergency login),
@@ -54,6 +55,20 @@ invalid once the admin exists.
 
 Updates: `docker compose pull && docker compose up -d` (or via Dockhand/Watchtower).
 Images are built for `linux/amd64` and `linux/arm64`.
+
+### Versions and security updates
+
+| Tag | Meaning |
+|---|---|
+| `latest` | newest version including its newest security update – recommended |
+| `0.2` | newest build of a minor version |
+| `0.2.0` | exactly this release |
+| `0.2.0-s1`, `-s2` … | security updates of a release: same program, newer packages |
+
+New versions are published by hand (release workflow). Once a month, on **patch day** (the second Tuesday),
+the image of the newest release is rebuilt with the latest Debian and Python packages, tested and published as
+`<version>-s<n>` – only if something actually changed. The published image is scanned for known
+vulnerabilities every day. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ### Requirements
 
@@ -165,6 +180,23 @@ docker build -t spoolcenter:dev .
 ```
 
 `tests/smoke.py` runs against a started container and is part of CI.
+
+## License
+
+Spool Center is free software under the **GNU Affero General Public License, version 3 or later**
+(AGPL-3.0-or-later) – full text in [LICENSE](LICENSE).
+
+In short: anyone may use, share and modify Spool Center, commercially too. Anyone who distributes a
+**modified version** **or runs it on a network for others** must make the source code of that version available
+under the same license. Spool Center comes with no warranty.
+
+Version, license and a link to the source code are shown at the bottom of the sidebar and on the sign-in page.
+Anyone running a **modified** version sets the address of their own source code with `SOURCE_URL` in `.env`.
+
+The bundled IBM Plex fonts are licensed under the SIL Open Font License 1.1
+([app/static/fonts/OFL-IBM-Plex.txt](app/static/fonts/OFL-IBM-Plex.txt)).
+
+Security problems: see [SECURITY.md](SECURITY.md).
 
 ## Limitations
 

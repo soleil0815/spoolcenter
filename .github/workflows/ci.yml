@@ -1,17 +1,36 @@
+# Tests, builds and checks Spool Center – and publishes a release when started by hand.
+#
+# Check – every pull request and every push to main: unit tests, then the image is built on amd64 AND arm64
+#   (each on its own machine), smoke-tested in a throwaway container and scanned with Trivy (report only).
+#   Nothing is published.
+# Release – by hand only: Actions → CI → Run workflow on main, "release" = patch / minor / major. The version
+#   is the highest release tag + 1 (first release: 0.2.0). Same checks, Trivy findings stop the release, then
+#   the tested images are published as <version>, <major>.<minor> and latest, CHANGELOG.md "Unreleased" becomes
+#   the new version on main, tag v<version> and a GitHub release are created.
+# Security updates on patch day: security-update.yml. Daily scan of the published image: image-scan.yml.
+#
+# Security of this workflow: actions pinned to commit SHAs, no permissions by default and only what each job
+# needs, no stored git credentials except in the publishing job, publishing only from main, one publishing run
+# at a time. Trivy is installed by .github/scripts/install-trivy.sh (fixed version and SHA-256), not by an action.
 name: CI
 
 on:
   pull_request:
   push:
     branches: [main]
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "none = only check · patch / minor / major = publish a new version from main"
+        type: choice
+        options: [none, patch, minor, major]
+        default: none
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ (inputs.release == 'patch' || inputs.release == 'minor' || inputs.release == 'major') && 'publish' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
@@ -21,93 +40,168 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          python-version: "3.13"
-          cache: pip
+          persist-credentials: false
       - name: Install dependencies
-        run: pip install -r requirements.txt pytest pyflakes
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q -r requirements.txt pytest pyflakes
       - name: Lint Python
-        run: python -m pyflakes app tests
+        run: .venv/bin/python -m pyflakes app tests
       - name: Unit tests
-        run: python -m pytest -q
-      - name: Check shell script (POSIX sh)
-        run: shellcheck -s sh docker/entrypoint.sh
+        run: .venv/bin/python -m pytest -q
+      - name: Check shell scripts (POSIX sh)
+        run: shellcheck -s sh docker/entrypoint.sh .github/scripts/*.sh
       - name: Check JavaScript syntax
         run: |
           node --check app/static/i18n.js
           node --check app/static/app.js
 
-  image:
-    name: Image (build, smoke test, publish)
-    needs: test
+  plan:
+    name: Release plan
+    if: github.event_name == 'workflow_dispatch' && inputs.release != 'none'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
     permissions:
       contents: read
-      packages: write
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      minor: ${{ steps.v.outputs.minor }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: docker/setup-buildx-action@v3
-
-      # Build the amd64 image locally and test it before anything is published
-      - name: Build test image
-        uses: docker/build-push-action@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          context: .
-          load: true
-          tags: spoolcenter:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Smoke test
+          fetch-depth: 0
+          persist-credentials: false
+      - id: v
+        env:
+          BUMP: ${{ inputs.release }}
         run: |
-          mkdir -p "$RUNNER_TEMP/data"
-          docker run -d --name spoolcenter --network host --init \
-            -e BONJOUR=false -e CUPS_PORT=6631 \
-            -v "$RUNNER_TEMP/data:/data" spoolcenter:ci
-          if ! sudo python3 tests/smoke.py http://127.0.0.1:8631 "$RUNNER_TEMP/data"; then
-            docker logs spoolcenter
-            exit 1
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error title=Release::only from main"; exit 1; }
+          version="$(sh .github/scripts/version.sh next "$BUMP")"
+          if git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
+            echo "::error title=Release::tag v${version} exists already"; exit 1
           fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "minor=${version%.*}" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Release::publishing ${version}"
 
-      - name: Container log
-        if: always()
-        run: docker logs spoolcenter 2>&1 | tail -n 50 || true
-
-      - name: Image tags
-        if: github.event_name != 'pull_request'
-        id: meta
-        uses: docker/metadata-action@v5
+  build:
+    name: Image ${{ matrix.arch }} (build, smoke test)
+    needs: [test, plan]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.plan.result != 'failure' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha,format=short
+          persist-credentials: false
+      - name: Build
+        env:
+          VERSION: ${{ needs.plan.outputs.version || 'dev' }}
+        run: docker build --pull --build-arg "VERSION=${VERSION}" -t spoolcenter:ci .
+      - name: Smoke test
+        run: sh .github/scripts/smoke.sh spoolcenter:ci
+      - name: Save image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: docker save -o "${RUNNER_TEMP}/image-${ARCH}.tar" spoolcenter:ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: ${{ runner.temp }}/image-${{ matrix.arch }}.tar
+          retention-days: 1
 
-      - uses: docker/setup-qemu-action@v3
-        if: github.event_name != 'pull_request'
+  scan:
+    name: Trivy ${{ matrix.arch }}
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: ${{ runner.temp }}
+      - name: Install Trivy (fixed version, SHA-256 checked)
+        run: |
+          sh .github/scripts/install-trivy.sh "${RUNNER_TEMP}/trivy"
+          echo "${RUNNER_TEMP}/trivy" >> "$GITHUB_PATH"
+      - name: Trivy scan
+        # checks only report (the fix comes with the next security update); a release stops on findings
+        continue-on-error: ${{ needs.plan.outputs.version == '' }}
+        env:
+          ARCH: ${{ matrix.arch }}
+          CONSEQUENCE: ${{ needs.plan.outputs.version != '' && 'nothing is published' || 'report only, fixed by the next security update' }}
+        run: sh .github/scripts/trivy-scan.sh "${RUNNER_TEMP}/image-${ARCH}.tar" "Trivy – ${ARCH} (HIGH/CRITICAL with a fix)"
 
-      - uses: docker/login-action@v3
-        if: github.event_name != 'pull_request'
+  publish:
+    name: Publish ${{ needs.plan.outputs.version }}
+    needs: [plan, build, scan]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' && needs.scan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write   # changelog commit on main, tag, release page
+      packages: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      MINOR: ${{ needs.plan.outputs.minor }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish (amd64 + arm64)
-        if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Push the tested images
+        run: sh .github/scripts/publish.sh "$IMAGE" "${RUNNER_TEMP}/images" "$VERSION" "$VERSION" "$MINOR" latest
+      - name: Changelog, tag and release page
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          notes="${RUNNER_TEMP}/notes.md"
+          sh .github/scripts/changelog.sh notes > "$notes"
+          [ -s "$notes" ] || echo "- Maintenance release." > "$notes"
+          sh .github/scripts/changelog.sh release "$VERSION" "$(date -u +%F)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -am "Release ${VERSION}"
+          git tag -a "v${VERSION}" -m "Spool Center ${VERSION}"
+          git push origin "HEAD:refs/heads/main" "refs/tags/v${VERSION}"
+          {
+            cat "$notes"
+            echo
+            echo "Image: \`${IMAGE}:${VERSION}\` (also \`${MINOR}\` and \`latest\`) for linux/amd64 and linux/arm64."
+          } > "${RUNNER_TEMP}/release.md"
+          gh release create "v${VERSION}" --title "Spool Center ${VERSION}" --notes-file "${RUNNER_TEMP}/release.md" \
+            docker-compose.yml .env.example
+          echo "::notice title=Release::${VERSION} published"

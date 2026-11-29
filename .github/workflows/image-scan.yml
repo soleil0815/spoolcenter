@@ -1,0 +1,37 @@
+# Daily scan of the published image (latest, amd64 and arm64) for vulnerabilities that became known after
+# publishing. Only reports: a red run sends GitHub's e-mail; the fix comes with the security update on patch
+# day (or by hand: Actions → Security update → Run workflow).
+name: Image scan
+
+on:
+  schedule:
+    - cron: "51 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  scan:
+    name: Trivy latest ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install Trivy (fixed version, SHA-256 checked)
+        run: |
+          sh .github/scripts/install-trivy.sh "${RUNNER_TEMP}/trivy"
+          echo "${RUNNER_TEMP}/trivy" >> "$GITHUB_PATH"
+      - name: Trivy scan
+        env:
+          ARCH: ${{ matrix.arch }}
+          CONSEQUENCE: fixed by the security update on patch day
+          IMAGE: ghcr.io/${{ github.repository }}:latest
+        run: sh .github/scripts/trivy-scan.sh "$IMAGE" "Trivy – published latest ${ARCH}" "linux/${ARCH}"

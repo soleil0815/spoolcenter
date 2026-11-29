@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import config, device, winscript
+from . import config, device, hostnames, winscript
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, search_drivers
 from .db import Database
@@ -255,6 +255,8 @@ def state(request: Request) -> dict[str, Any]:
         "source": s.source if s else None,
         "csrf": s.csrf if s else None,
         "ldap": CFG.ldap_enabled,
+        "license": "AGPL-3.0-or-later",
+        "source_url": CFG.source_url,
     }
 
 
@@ -523,11 +525,21 @@ def _mask(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return jobs
 
 
+def _with_hostnames(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Adds the client's host name (DNS or Bonjour) and a readable address."""
+    names = hostnames.resolve_many([j["host"] for j in jobs])
+    for j in jobs:
+        raw = j["host"]
+        j["host_name"] = names.get(raw, "")
+        j["host"] = hostnames.display_address(raw)
+    return jobs
+
+
 @app.get("/api/jobs")
 def list_jobs(which: str = "active", s: Session = Depends(session)) -> dict:
     if which not in ("active", "completed"):
         raise AppError("selection_invalid")
-    jobs = CUPS.jobs("not-completed" if which == "active" else "completed")
+    jobs = _with_hostnames(CUPS.jobs("not-completed" if which == "active" else "completed"))
     return {"jobs": _mask(jobs), "titles_hidden": bool(DB.get_settings().get("hide_job_names"))}
 
 
@@ -541,14 +553,14 @@ def job_action(job_id: int, body: ActionIn, s: Session = Depends(session)) -> di
 
 
 CSV_HEAD = {
-    "en": "Job;Date;User;Host;Printer;Pages;Sheets;Status;Document",
-    "de": "Auftrag;Datum;Benutzer;Rechner;Drucker;Seiten;Blatt;Status;Dokument",
+    "en": "Job;Date;User;Host;Address;Printer;Pages;Sheets;Status;Document",
+    "de": "Auftrag;Datum;Benutzer;Rechner;Adresse;Drucker;Seiten;Blatt;Status;Dokument",
 }
 
 
 @app.get("/api/log.csv")
 def log_csv(request: Request, s: Session = Depends(session)) -> Response:
-    jobs = _mask(CUPS.jobs("completed", limit=5000))
+    jobs = _with_hostnames(_mask(CUPS.jobs("completed", limit=5000)))
 
     def cell(v: Any) -> str:
         t = str(v)
@@ -559,7 +571,7 @@ def log_csv(request: Request, s: Session = Depends(session)) -> Response:
     lines = [CSV_HEAD[lang(request)]]
     for j in jobs:
         ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(j["completed"] or j["created"]))
-        lines.append(";".join(cell(x) for x in (j["id"], ts, j["user"], j["host"], j["printer"],
+        lines.append(";".join(cell(x) for x in (j["id"], ts, j["user"], j["host_name"], j["host"], j["printer"],
                                                  j["pages"], j["sheets"], j["state"], j["title"])))
     body = "﻿" + "\r\n".join(lines) + "\r\n"
     return Response(body, media_type="text/csv; charset=utf-8",
