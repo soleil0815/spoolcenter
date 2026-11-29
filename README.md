@@ -114,8 +114,8 @@ Wi-Fi add printers by their address.
 
 ### Windows scripts in detail
 
-- **Main script:** installs the printers machine-wide with `Add-Printer -IppURL`
-  and the built-in IPP class driver. It needs administrator rights, so use it
+- **Main script:** installs the printers machine-wide as IPP printers with the
+  built-in IPP class driver (the same as `Add-Printer -IppURL`). It needs administrator rights, so use it
   as a *computer startup script* (runs as SYSTEM) or as an Intune platform
   script in system context – not as a user logon script.
 - The script recognises "its" printers by their comment ("Spool Center …").
@@ -128,6 +128,10 @@ Wi-Fi add printers by their address.
   when a default printer is selected.
 - Scripts are generated in the language of the web interface and saved as
   UTF-8 with BOM so that Windows PowerShell 5.1 reads non-ASCII names correctly.
+- **Hardened PowerShell:** the scripts use no printer cmdlets, COM objects or .NET calls. They read,
+  add and remove printers through the CIM classes `Win32_Printer` and `MSFT_Printer` (the method
+  behind `Add-Printer -IppURL`), so they leave no warnings (event 4104) in the PowerShell log. With
+  the execution policy `AllSigned`, sign the scripts with your own code signing certificate.
 
 ## Settings (.env)
 

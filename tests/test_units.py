@@ -193,7 +193,7 @@ def test_machine_script_contains_printers():
         {"name": "Büro", "url": "http://druck.local:631/printers/Buero", "location": "EG"}], True)
     assert "@{ Name = 'Büro'; Url = 'http://druck.local:631/printers/Buero'; Location = 'EG' }" in s
     assert "$RemoveUnlisted = $true" in s
-    assert "Add-Printer -Name $p.Name -IppURL $p.Url" in s
+    assert "-MethodName AddByAdaptivePort -Arguments $NewPrinter" in s
     de = winscript.machine_script("Verwaltung", "druck.local", [{"name": "x", "url": "u"}], False, "de")
     assert "verteilung.log" in de and "$RemoveUnlisted = $false" in de
 
@@ -360,3 +360,25 @@ def test_index_links_assets_with_content_hash():
     html = main.INDEX_HTML
     assert "@ASSETS@" not in html
     assert re.search(r'app\.css\?v=[0-9a-f]{12}"', html) and re.search(r'app\.js\?v=[0-9a-f]{12}"', html)
+
+
+def test_windows_scripts_avoid_logged_modules_and_com():
+    # Get-/Remove-Printer load the generated PrintManagement module (PowerShell logs it as event 4104
+    # warnings at every start); COM objects are blocked in Constrained Language Mode
+    m = winscript.machine_script("Office", "druck.local", [{"name": "Office", "url": "http://x:631/printers/o"}], True)
+    u = winscript.default_printer_script("Office", "Office")
+    for s in (m, u):
+        assert "Get-Printer" not in s and "Remove-Printer" not in s and "ComObject" not in s
+    assert "Add-Printer" not in m
+    # Add-Printer -IppURL maps to MSFT_Printer.AddByAdaptivePort (PrintManagement\MSFT_Printer_v1.0.cdxml)
+    assert ("-ClassName MSFT_Printer -MethodName AddByAdaptivePort" in m and "IppURL = $p.Url" in m
+            and "Name = $p.Name" in m and "Comment = $Comment" in m)
+    assert "Get-CimInstance -ClassName Win32_Printer" in m and "Remove-CimInstance" in m
+    assert "Invoke-CimMethod -MethodName SetDefaultPrinter" in u
+
+
+def test_remove_error_names_the_printer_not_the_error_record():
+    # inside catch, $_ is the error record - the printer name has to come from the saved object
+    m = winscript.machine_script("Office", "druck.local", [{"name": "A", "url": "u"}], True, "de")
+    tail = m[m.index("if ($RemoveUnlisted)"):]
+    assert "$Old = $_" in tail and "$($_.Name)" not in tail
