@@ -6,6 +6,10 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Windows scripts no longer use Select-Object -First: it ends the pipeline
+  with an internal exception that PowerShell logs as an error (event 4100)
+  although nothing failed.
+
 ## 0.2.2 – 2026-11-29
 
 - Windows scripts leave no warnings in the PowerShell log (event 4104):

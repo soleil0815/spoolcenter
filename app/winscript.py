@@ -155,7 +155,7 @@ foreach ($p in $Printers) {{
     {t["comment_marker"]}
     $Comment = "$Marker | $($p.Url)"
     try {{
-        $existing = @($Installed | Where-Object {{ $_.Name -eq $p.Name }}) | Select-Object -First 1
+        $existing = @($Installed | Where-Object {{ $_.Name -eq $p.Name }})[0]
         if ($existing) {{
             if ($existing.Comment -eq $Comment) {{
                 Write-Log "{t["ok"]}"
@@ -222,7 +222,7 @@ Set-ItemProperty -Path $Key -Name 'LegacyDefaultPrinterMode' -Value 1 -Type DWor
 {t["comment_wait"]}
 $Printer = $null
 for ($i = 0; $i -lt 12; $i++) {{
-    $Printer = @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $Name }}) | Select-Object -First 1
+    $Printer = @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $Name }})[0]
     if ($Printer) {{ break }}
     Start-Sleep -Seconds 5
 }}
