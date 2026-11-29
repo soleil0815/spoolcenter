@@ -95,7 +95,7 @@ if not job.startswith("ci-raw-"):
 
 step("script, backup, delete, restore")
 script = call("POST", "/api/script", {"title": "CI", "printers": ["ci-hp"], "default": "ci-hp"})
-if "Add-Printer" not in script["machine"] or "Invoke-CimMethod -MethodName SetDefaultPrinter" not in script["user"]:
+if "AddByAdaptivePort" not in script["machine"] or "Invoke-CimMethod -MethodName SetDefaultPrinter" not in script["user"]:
     sys.exit("FAIL: script incomplete")
 backup = call("GET", "/api/backup")
 call("DELETE", "/api/printers/ci-hp")

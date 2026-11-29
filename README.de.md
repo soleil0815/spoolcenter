@@ -117,8 +117,8 @@ Gäste-WLAN die Drucker über ihre Adresse hinzufügen.
 
 ### Die Windows-Skripte im Detail
 
-- **Hauptskript:** richtet die Drucker für den ganzen Rechner mit
-  `Add-Printer -IppURL` und dem eingebauten IPP-Klassentreiber ein. Es braucht
+- **Hauptskript:** richtet die Drucker für den ganzen Rechner als IPP-Drucker mit
+  dem eingebauten IPP-Klassentreiber ein (wie `Add-Printer -IppURL`). Es braucht
   Administratorrechte, gehört also als *Computer-Startskript* in die
   Gruppenrichtlinie (läuft als SYSTEM) oder als Intune-Plattformskript in den
   Systemkontext – nicht als Anmeldeskript der Benutzer.
@@ -133,12 +133,11 @@ Gäste-WLAN die Drucker über ihre Adresse hinzufügen.
   Standarddrucker ausgewählt ist.
 - Skripte werden in der Sprache der Weboberfläche erzeugt und als UTF-8 mit BOM
   gespeichert, damit Windows PowerShell 5.1 Umlaute in Namen richtig liest.
-- **Gehärtete PowerShell:** Die Skripte nutzen keine COM-Objekte und keine .NET-Aufrufe. Drucker
-  lesen und entfernen sie über die CIM-Klasse `Win32_Printer`, ein Lauf ohne Änderung hinterlässt
-  also keine Warnungen (Ereignis 4104) im PowerShell-Protokoll. Nur zum Anlegen eines Druckers
-  braucht es noch `Add-Printer`; das lädt das Modul PrintManagement, und Windows protokolliert
-  dann einmal Warnungen. Bei der Ausführungsrichtlinie `AllSigned` die Skripte mit dem eigenen
-  Codesignatur-Zertifikat signieren.
+- **Gehärtete PowerShell:** Die Skripte nutzen keine Drucker-Cmdlets, keine COM-Objekte und keine
+  .NET-Aufrufe. Drucker lesen, anlegen und entfernen sie über die CIM-Klassen `Win32_Printer` und
+  `MSFT_Printer` (die Funktion hinter `Add-Printer -IppURL`) und hinterlassen so keine Warnungen
+  (Ereignis 4104) im PowerShell-Protokoll. Bei der Ausführungsrichtlinie `AllSigned` die Skripte mit
+  dem eigenen Codesignatur-Zertifikat signieren.
 
 ## Einstellungen (.env)
 

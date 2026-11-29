@@ -47,7 +47,8 @@ TEXT = {
                           "    # its own printers and notices when the address has changed.",
         "comment_legacy": "# Otherwise Windows picks the default printer itself (\"last used\")",
         "comment_wait": "# Wait a moment in case the startup script is still installing the printer",
-        "comment_cim": "# Printers are read and removed through their CIM class: the printer cmdlets load a generated\n# module that PowerShell writes to its log as warnings. Only adding a printer still uses a printer cmdlet.",
+        "comment_cim": "# Printers are read, added and removed through their CIM classes: the printer cmdlets load a\n# generated module that PowerShell writes to its log as warnings.",
+        "not_created": "Windows did not create the printer",
         "default_fail": "Could not set the default printer: $($_.Exception.Message)",
     },
     "de": {
@@ -80,7 +81,8 @@ TEXT = {
                           "    # seine eigenen Drucker und bemerkt, wenn sich die Adresse geändert hat.",
         "comment_legacy": "# Sonst wählt Windows den Standarddrucker selbst (\"zuletzt verwendet\")",
         "comment_wait": "# Kurz warten, falls das Startskript den Drucker gerade erst anlegt",
-        "comment_cim": "# Drucker werden über ihre CIM-Klasse gelesen und entfernt: Die Drucker-Cmdlets laden ein erzeugtes\n# Modul, das PowerShell als Warnungen protokolliert. Nur zum Anlegen braucht es noch ein Drucker-Cmdlet.",
+        "comment_cim": "# Drucker werden über ihre CIM-Klassen gelesen, angelegt und entfernt: Die Drucker-Cmdlets laden\n# ein erzeugtes Modul, das PowerShell als Warnungen protokolliert.",
+        "not_created": "Windows hat den Drucker nicht angelegt",
         "default_fail": "Standarddrucker konnte nicht gesetzt werden: $($_.Exception.Message)",
     },
 }
@@ -166,7 +168,12 @@ foreach ($p in $Printers) {{
             Write-Log "{t["renew"]}"
             $existing | Remove-CimInstance
         }}
-        Add-Printer -Name $p.Name -IppURL $p.Url -Comment $Comment -Location $p.Location
+        $NewPrinter = @{{ Name = $p.Name; IppURL = $p.Url; Comment = $Comment }}
+        if ($p.Location) {{ $NewPrinter.Location = $p.Location }}
+        $null = Invoke-CimMethod -Namespace root/StandardCimv2 -ClassName MSFT_Printer -MethodName AddByAdaptivePort -Arguments $NewPrinter
+        if (-not @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $p.Name }})) {{
+            throw "{t["not_created"]}"
+        }}
         Write-Log "{t["new"]}"
     }} catch {{
         $Errors++

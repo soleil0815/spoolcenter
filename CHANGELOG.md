@@ -6,11 +6,12 @@ added by the patch-day workflow.
 
 ## Unreleased
 
-- Windows scripts leave far fewer warnings in the PowerShell log (event 4104):
-  printers are read and removed through the CIM class Win32_Printer instead
-  of the printer cmdlets, whose generated module PowerShell logs as warnings
-  every time it loads. A run that changes nothing loads the module no more;
-  only adding a printer still uses Add-Printer.
+- Windows scripts leave no warnings in the PowerShell log (event 4104):
+  printers are read, added and removed through the CIM classes Win32_Printer
+  and MSFT_Printer (AddByAdaptivePort, the method behind Add-Printer -IppURL)
+  instead of the printer cmdlets, whose generated module PowerShell logs as
+  warnings every time it loads. The script checks that Windows really
+  created the printer.
 - Default printer script sets the printer through CIM instead of a COM
   object (COM is blocked in Constrained Language Mode) and reports when the
   printer does not exist.

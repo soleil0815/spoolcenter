@@ -193,7 +193,7 @@ def test_machine_script_contains_printers():
         {"name": "Büro", "url": "http://druck.local:631/printers/Buero", "location": "EG"}], True)
     assert "@{ Name = 'Büro'; Url = 'http://druck.local:631/printers/Buero'; Location = 'EG' }" in s
     assert "$RemoveUnlisted = $true" in s
-    assert "Add-Printer -Name $p.Name -IppURL $p.Url" in s
+    assert "-MethodName AddByAdaptivePort -Arguments $NewPrinter" in s
     de = winscript.machine_script("Verwaltung", "druck.local", [{"name": "x", "url": "u"}], False, "de")
     assert "verteilung.log" in de and "$RemoveUnlisted = $false" in de
 
@@ -369,7 +369,10 @@ def test_windows_scripts_avoid_logged_modules_and_com():
     u = winscript.default_printer_script("Office", "Office")
     for s in (m, u):
         assert "Get-Printer" not in s and "Remove-Printer" not in s and "ComObject" not in s
-    assert m.count("Add-Printer") == 1
+    assert "Add-Printer" not in m
+    # Add-Printer -IppURL maps to MSFT_Printer.AddByAdaptivePort (PrintManagement\MSFT_Printer_v1.0.cdxml)
+    assert ("-ClassName MSFT_Printer -MethodName AddByAdaptivePort" in m and "IppURL = $p.Url" in m
+            and "Name = $p.Name" in m and "Comment = $Comment" in m)
     assert "Get-CimInstance -ClassName Win32_Printer" in m and "Remove-CimInstance" in m
     assert "Invoke-CimMethod -MethodName SetDefaultPrinter" in u
 
