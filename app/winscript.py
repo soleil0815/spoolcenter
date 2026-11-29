@@ -1,0 +1,220 @@
+"""Generates PowerShell scripts that set up IPP printers on Windows clients.
+
+Classic printer deployment via Group Policy Preferences knows no IPP
+printers. These scripts close that gap:
+
+* Main script: installs printers machine-wide. Meant as a computer startup
+  script via GPO or as an Intune platform script (system context). It may run
+  any number of times: existing printers stay, changed ones are renewed.
+* Default printer script: sets the default printer. On Windows this is a
+  per-user setting, so use it as a user logon script.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+
+MARKER = "Spool Center"
+
+TEXT = {
+    "en": {
+        "title_main": "Spool Center – printer deployment",
+        "title_default": "Spool Center – default printer",
+        "created": "Created",
+        "usage_main": """  Usage:
+    * GPO: Computer Configuration > Policies > Windows Settings >
+      Scripts > Startup (runs as SYSTEM at computer startup)
+    * Intune: Devices > Scripts > Platform scripts, "Run this script using
+      the logged on credentials" = No, "Run script in 64 bit PowerShell" = Yes
+
+  The script needs administrator rights and may run any number of times.
+  Log: %ProgramData%\\SpoolCenter\\deployment.log""",
+        "usage_default": """  Use as a user logon script (GPO: User Configuration > Policies >
+  Windows Settings > Scripts > Logon) or as an Intune script in user
+  context. The main script must have installed the printer first.""",
+        "log": "deployment.log",
+        "start": "Start: $($Printers.Count) printers",
+        "ok": "OK: $($p.Name) is already installed",
+        "skip": "SKIPPED: $($p.Name) exists but does not belong to Spool Center",
+        "renew": "RENEW: $($p.Name) (address changed)",
+        "new": "NEW: $($p.Name) -> $($p.Url)",
+        "error": "ERROR: $($p.Name): $($_.Exception.Message)",
+        "removed": "REMOVED: $($_.Name)",
+        "remove_error": "ERROR removing $($_.Name): $($_.Exception.Message)",
+        "done": "Done, errors: $Errors",
+        "comment_marker": "# The comment stores marker and address. This way the script recognises\n"
+                          "    # its own printers and notices when the address has changed.",
+        "comment_legacy": "# Otherwise Windows picks the default printer itself (\"last used\")",
+        "comment_wait": "# Wait a moment in case the startup script is still installing the printer",
+        "default_fail": "Could not set the default printer: $($_.Exception.Message)",
+    },
+    "de": {
+        "title_main": "Spool Center – Druckerverteilung",
+        "title_default": "Spool Center – Standarddrucker",
+        "created": "Erstellt",
+        "usage_main": """  Einsatz:
+    * GPO: Computerkonfiguration > Richtlinien > Windows-Einstellungen >
+      Skripts > Starten (läuft als SYSTEM beim Rechnerstart)
+    * Intune: Geräte > Skripts > Plattformskripts, "Skript mit den
+      Anmeldeinformationen des angemeldeten Benutzers ausführen" = Nein,
+      "Skript in 64-Bit-PowerShell ausführen" = Ja
+
+  Das Skript braucht Administratorrechte und darf beliebig oft laufen.
+  Protokoll: %ProgramData%\\SpoolCenter\\verteilung.log""",
+        "usage_default": """  Einsatz als Benutzer-Anmeldeskript (GPO: Benutzerkonfiguration > Richtlinien >
+  Windows-Einstellungen > Skripts > Anmelden) oder als Intune-Skript im
+  Benutzerkontext. Der Drucker muss vorher vom Hauptskript eingerichtet sein.""",
+        "log": "verteilung.log",
+        "start": "Start: $($Printers.Count) Drucker",
+        "ok": "OK: $($p.Name) ist schon eingerichtet",
+        "skip": "UEBERSPRUNGEN: $($p.Name) gibt es schon, gehoert aber nicht zu Spool Center",
+        "renew": "ERNEUERN: $($p.Name) (Adresse geaendert)",
+        "new": "NEU: $($p.Name) -> $($p.Url)",
+        "error": "FEHLER: $($p.Name): $($_.Exception.Message)",
+        "removed": "ENTFERNT: $($_.Name)",
+        "remove_error": "FEHLER beim Entfernen: $($_.Name): $($_.Exception.Message)",
+        "done": "Fertig, Fehler: $Errors",
+        "comment_marker": "# Der Kommentar merkt sich Kennung und Adresse. So erkennt das Skript\n"
+                          "    # seine eigenen Drucker und bemerkt, wenn sich die Adresse geändert hat.",
+        "comment_legacy": "# Sonst wählt Windows den Standarddrucker selbst (\"zuletzt verwendet\")",
+        "comment_wait": "# Kurz warten, falls das Startskript den Drucker gerade erst anlegt",
+        "default_fail": "Standarddrucker konnte nicht gesetzt werden: $($_.Exception.Message)",
+    },
+}
+
+
+def ps_quote(text: str) -> str:
+    """Safe PowerShell string in single quotes.
+
+    PowerShell also treats the typographic variants ‘ ’ ‚ ‛ as single quotes,
+    so all of them are doubled.
+    """
+    text = re.sub(r"[\x00-\x1f\x7f]", "", text)
+    return "'" + re.sub(r"(['‘’‚‛])", r"\1\1", text) + "'"
+
+
+def safe_title(text: str) -> str:
+    """Title for comment blocks: harmless characters only, so no "#>" can end
+    the comment and inject code."""
+    return re.sub(r"[^\w .()+&-]", "", text or "")[:80] or "Printers"
+
+
+def client_url(public_host: str, port: int, queue: str) -> str:
+    host = f"[{public_host}]" if ":" in public_host and not public_host.startswith("[") else public_host
+    return f"http://{host}:{port}/printers/{queue}"
+
+
+def machine_script(title: str, server_id: str, printers: list[dict], remove_unlisted: bool,
+                   lang: str = "en") -> str:
+    """printers: [{"name": Windows name, "url": IPP URL, "location": ...}]"""
+    t = TEXT["de" if lang == "de" else "en"]
+    stamp = time.strftime("%Y-%m-%d %H:%M")
+    title = safe_title(title)
+    rows = []
+    for p in printers:
+        rows.append("    @{ Name = %s; Url = %s; Location = %s }" % (
+            ps_quote(p["name"]), ps_quote(p["url"]), ps_quote(p.get("location", ""))))
+    printer_list = ",\n".join(rows)
+    return f"""#Requires -Version 5.1
+<#
+  {t["title_main"]}: {title}
+  {t["created"]}: {stamp}
+
+{t["usage_main"]}
+#>
+
+$ErrorActionPreference = 'Stop'
+$Marker = {ps_quote(MARKER + ' ' + server_id)}
+$RemoveUnlisted = ${'true' if remove_unlisted else 'false'}
+
+$Printers = @(
+{printer_list}
+)
+
+$LogDir = Join-Path $env:ProgramData 'SpoolCenter'
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+$Log = Join-Path $LogDir '{t["log"]}'
+function Write-Log([string]$Text) {{
+    $Line = '{{0:yyyy-MM-dd HH:mm:ss}}  {{1}}' -f (Get-Date), $Text
+    Add-Content -Path $Log -Value $Line -Encoding UTF8
+    Write-Output $Line
+}}
+
+$Errors = 0
+Write-Log "{t["start"]}"
+
+foreach ($p in $Printers) {{
+    {t["comment_marker"]}
+    $Comment = "$Marker | $($p.Url)"
+    try {{
+        $existing = Get-Printer -Name $p.Name -ErrorAction SilentlyContinue
+        if ($existing) {{
+            if ($existing.Comment -eq $Comment) {{
+                Write-Log "{t["ok"]}"
+                continue
+            }}
+            if (-not ($existing.Comment -like "$Marker | *")) {{
+                Write-Log "{t["skip"]}"
+                continue
+            }}
+            Write-Log "{t["renew"]}"
+            Remove-Printer -Name $p.Name
+        }}
+        Add-Printer -Name $p.Name -IppURL $p.Url -Comment $Comment -Location $p.Location
+        Write-Log "{t["new"]}"
+    }} catch {{
+        $Errors++
+        Write-Log "{t["error"]}"
+    }}
+}}
+
+if ($RemoveUnlisted) {{
+    $Names = @($Printers | ForEach-Object {{ $_.Name }})
+    Get-Printer | Where-Object {{ $_.Comment -like "$Marker | *" -and $Names -notcontains $_.Name }} |
+        ForEach-Object {{
+            try {{
+                Remove-Printer -Name $_.Name
+                Write-Log "{t["removed"]}"
+            }} catch {{
+                $Errors++
+                Write-Log "{t["remove_error"]}"
+            }}
+        }}
+}}
+
+Write-Log "{t["done"]}"
+if ($Errors -gt 0) {{ exit 1 }} else {{ exit 0 }}
+"""
+
+
+def default_printer_script(title: str, printer_name: str, lang: str = "en") -> str:
+    t = TEXT["de" if lang == "de" else "en"]
+    stamp = time.strftime("%Y-%m-%d %H:%M")
+    title = safe_title(title)
+    return f"""<#
+  {t["title_default"]}: {title}
+  {t["created"]}: {stamp}
+
+{t["usage_default"]}
+#>
+
+$Name = {ps_quote(printer_name)}
+
+{t["comment_legacy"]}
+$Key = 'HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows'
+Set-ItemProperty -Path $Key -Name 'LegacyDefaultPrinterMode' -Value 1 -Type DWord
+
+{t["comment_wait"]}
+for ($i = 0; $i -lt 12; $i++) {{
+    if (Get-Printer -Name $Name -ErrorAction SilentlyContinue) {{ break }}
+    Start-Sleep -Seconds 5
+}}
+
+try {{
+    (New-Object -ComObject WScript.Network).SetDefaultPrinter($Name)
+}} catch {{
+    Write-Warning "{t["default_fail"]}"
+    exit 1
+}}
+"""

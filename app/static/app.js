@@ -1,0 +1,965 @@
+/* Spool Center – web interface (no build step, no third-party libraries) */
+"use strict";
+
+// ---------------------------------------------------------------- helpers ---
+
+const state = { csrf: null, user: null, source: null, page: "printers", printers: [], timer: null, lang: "en" };
+
+function initLang() {
+  let saved = null;
+  try { saved = localStorage.getItem("sc-lang"); } catch (e) { /* storage blocked */ }
+  const nav = (navigator.language || "en").slice(0, 2).toLowerCase();
+  state.lang = I18N[saved] ? saved : (I18N[nav] ? nav : "en");
+  document.documentElement.lang = state.lang;
+}
+function setLang(lang) {
+  if (!I18N[lang]) return;
+  state.lang = lang;
+  try { localStorage.setItem("sc-lang", lang); } catch (e) { /* storage blocked */ }
+  document.documentElement.lang = lang;
+  boot();
+}
+
+function t(key, params) {
+  let s = (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+  if (params) s = s.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m));
+  return s;
+}
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "style") el.style.cssText = v; // CSSOM instead of an attribute, allowed under the CSP
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+const ICONS = {
+  printer: "M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z",
+  jobs: "M4 6h16M4 12h16M4 18h10",
+  log: "M8 3h8l4 4v14H4V3h4zM8 12h8M8 16h8M8 8h4",
+  share: "M4 17v3h16v-3M12 3v13M7 11l5 5 5-5",
+  settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  plus: "M12 5v14M5 12h14",
+  dots: "M12 6h.01M12 12h.01M12 18h.01",
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  download: "M12 3v12M7 10l5 5 5-5M4 19h16",
+  logout: "M9 21H5V3h4M16 17l5-5-5-5M21 12H9",
+};
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2",
+    "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", ICONS[name]);
+  svg.append(p);
+  return svg;
+}
+
+function toast(msg, bad) {
+  const el = h("div", { class: "toast" + (bad ? " bad" : "") }, msg);
+  // Open dialogs sit above everything, so messages must go into the dialog
+  const dlg = [...document.querySelectorAll("dialog[open]")].pop();
+  let box = document.getElementById("toasts");
+  if (dlg) box = dlg.querySelector(".dtoasts") || dlg.appendChild(h("div", { class: "dtoasts", role: "status" }));
+  box.append(el);
+  setTimeout(() => el.remove(), bad ? 7000 : 3500);
+}
+
+async function api(method, url, body) {
+  const opts = { method, headers: { "X-Lang": state.lang }, credentials: "same-origin" };
+  if (state.csrf) opts.headers["X-CSRF-Token"] = state.csrf;
+  if (body !== undefined) {
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(url, opts);
+  if (res.status === 401 && !url.startsWith("/api/login") && !url.startsWith("/api/setup")) {
+    state.csrf = null;
+    boot();
+    throw new Error(t("err.session"));
+  }
+  const type = res.headers.get("content-type") || "";
+  const data = type.includes("application/json") ? await res.json() : await res.text();
+  if (!res.ok) throw new Error(data && typeof data.detail === "string" ? data.detail : t("err.http", { status: res.status }));
+  return data;
+}
+
+async function busy(btn, fn) {
+  const old = Array.from(btn.childNodes);
+  btn.disabled = true;
+  btn.replaceChildren(h("span", { class: "spinner" }), " " + t("common.wait"));
+  try { return await fn(); }
+  finally { btn.disabled = false; btn.replaceChildren(...old); }
+}
+
+function copy(text) {
+  const done = () => toast(t("common.copied"));
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+  else fallbackCopy(text, done);
+}
+function fallbackCopy(text, done) {
+  const ta = h("textarea", { style: "position:fixed;opacity:0" });
+  ta.value = text;
+  document.body.append(ta);
+  ta.select();
+  try { document.execCommand("copy"); done(); } catch (e) { toast(t("common.copy_failed"), true); }
+  ta.remove();
+}
+
+function download(name, text, mime) {
+  const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: mime })), download: name });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+function fmtTime(ts) {
+  if (!ts) return "–";
+  return new Date(ts * 1000).toLocaleString(state.lang === "de" ? "de-DE" : "en-GB",
+    { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function sw(checked, onchange, labelText, disabled) {
+  const input = h("input", { type: "checkbox", role: "switch", disabled });
+  input.checked = !!checked;
+  if (onchange) input.addEventListener("change", () => onchange(input.checked, input));
+  return { el: h("label", { class: "switch" }, input, h("span", { class: "track" }), labelText ? h("span", {}, labelText) : null), input };
+}
+
+function field(labelText, control, hint) {
+  return h("label", { class: "field" }, h("span", {}, labelText), control, hint ? (hint instanceof Node ? hint : h("small", {}, hint)) : null);
+}
+
+function select(options, value) {
+  const s = h("select", {});
+  for (const [v, l] of options) {
+    const o = h("option", { value: v }, l);
+    if (v === value) o.selected = true;
+    s.append(o);
+  }
+  return s;
+}
+
+function dialog(title, body, buttons) {
+  const d = h("dialog", {},
+    h("div", { class: "dhead" }, h("h2", {}, title),
+      h("button", { class: "btn icon", type: "button", "aria-label": t("common.close"), onclick: () => d.close() }, "✕")),
+    h("div", { class: "dbody" }, body),
+    h("div", { class: "dfoot" }, buttons));
+  d.addEventListener("close", () => d.remove());
+  document.body.append(d);
+  d.showModal();
+  return d;
+}
+
+function confirmBox(title, text, okLabel, danger) {
+  return new Promise(resolve => {
+    let ok = false;
+    const btnOk = h("button", { class: "btn " + (danger ? "danger" : "primary"), onclick: () => { ok = true; d.close(); } }, okLabel);
+    const d = dialog(title, h("p", {}, text), [h("button", { class: "btn", onclick: () => d.close() }, t("common.cancel")), btnOk]);
+    d.addEventListener("close", () => resolve(ok));
+  });
+}
+
+function langSelect() {
+  const s = select([["en", "English"], ["de", "Deutsch"]], state.lang);
+  s.setAttribute("aria-label", t("common.lang"));
+  s.classList.add("langsel");
+  s.addEventListener("change", () => setLang(s.value));
+  return s;
+}
+
+// ----------------------------------------------------------------- labels ---
+
+function label(kind, v) {
+  const L = LABELS[state.lang] || LABELS.en;
+  if (kind === "media") return (L.media && L.media[v]) || MEDIA_COMMON[v] || v;
+  if (kind === "media-source") {
+    const m = /^(tray|roll)-(\d+)$/.exec(v);
+    if (m) return L["media-source"][m[1]].replace("{n}", m[2]);
+  }
+  return (L[kind] && L[kind][v]) || v;
+}
+const MAPPABLE_MEDIA = Object.keys(MEDIA_COMMON).concat(Object.keys(LABELS.en.media));
+
+function reasonText(r) {
+  const base = r.replace(/-(report|warning|error)$/, "");
+  const k1 = "rs." + r, k2 = "rs." + base;
+  if (I18N.en[k1]) return t(k1);
+  if (I18N.en[k2]) return t(k2);
+  return null;
+}
+
+function printerStatus(p) {
+  const dev = p.device;
+  const reasons = (p.reasons || []).concat(dev && dev.reasons ? dev.reasons : []);
+  if (!p.accepting) return ["bad", t("st.not_accepting")];
+  if (p.state === "stopped") return ["warn", t("st.paused")];
+  if (dev && dev.reachable === false) return ["bad", t("st.unreachable")];
+  const errors = reasons.filter(r => r.endsWith("-error") || r === "offline-report" || r === "media-jam");
+  if (errors.length) return ["bad", reasonText(errors[0]) || errors[0]];
+  const warns = reasons.filter(r => r.endsWith("-warning") || r.endsWith("-report") || /low/.test(r));
+  if (p.state === "processing") return ["info", t("st.printing")];
+  if (warns.length) return ["warn", reasonText(warns[0]) || warns[0]];
+  return ["ok", t("st.ready")];
+}
+
+function slug(text) {
+  const map = { ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue", ß: "ss" };
+  return text.replace(/[äöüÄÖÜß]/g, c => map[c]).replace(/[^A-Za-z0-9_.-]+/g, "-")
+    .replace(/^[^A-Za-z0-9]+/, "").replace(/-+/g, "-").replace(/-$/, "").slice(0, 63);
+}
+function cleanDisplay(text) {
+  return text.replace(/[^\p{L}\p{N}_ .()+&-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+// ------------------------------------------------------------------ start ---
+
+async function boot() {
+  clearInterval(state.timer);
+  document.querySelectorAll("dialog").forEach(d => d.remove());
+  const app = document.getElementById("app");
+  let st;
+  try { st = await api("GET", "/api/state"); }
+  catch (e) { app.replaceChildren(h("div", { class: "auth" }, h("div", { class: "card" }, h("p", {}, t("err.server", { msg: e.message }))))); return; }
+  if (st.setup_required) return renderSetup(app);
+  if (!st.authenticated) return renderLogin(app, st);
+  state.csrf = st.csrf; state.user = st.user; state.source = st.source;
+  renderShell(app);
+}
+
+function authCard(title, intro, form) {
+  return h("div", { class: "auth" }, h("div", { class: "card" },
+    h("div", { class: "row", style: "justify-content:space-between;align-items:flex-start" },
+      h("div", { class: "brand" }, h("img", { src: "/static/icon.svg", alt: "" }), "Spool Center"), langSelect()),
+    h("h1", {}, title), h("p", { class: "muted" }, intro), form));
+}
+
+function renderSetup(app) {
+  const code = h("input", { type: "text", autocomplete: "off", required: true, placeholder: "XXXX-XXXX-XXXX" });
+  const user = h("input", { type: "text", autocomplete: "username", required: true, value: "admin" });
+  const pw = h("input", { type: "password", autocomplete: "new-password", required: true, minlength: "12" });
+  const pw2 = h("input", { type: "password", autocomplete: "new-password", required: true });
+  const err = h("div", { class: "note bad hidden" });
+  const btn = h("button", { class: "btn primary", type: "submit" }, t("setup.submit"));
+  const form = h("form", {},
+    field(t("setup.code"), code, t("setup.code_hint")), field(t("setup.user"), user),
+    field(t("setup.pw"), pw, t("setup.pw_hint")), field(t("setup.pw2"), pw2), err,
+    h("div", { class: "row end" }, btn));
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    err.classList.add("hidden");
+    if (pw.value !== pw2.value) { err.textContent = t("setup.mismatch"); err.classList.remove("hidden"); return; }
+    try {
+      await busy(btn, () => api("POST", "/api/setup", { code: code.value, username: user.value.trim(), password: pw.value }));
+      boot();
+    } catch (e) { err.textContent = e.message; err.classList.remove("hidden"); }
+  });
+  app.replaceChildren(authCard(t("setup.title"), t("setup.intro"), form));
+  code.focus();
+}
+
+function renderLogin(app, st) {
+  const user = h("input", { type: "text", autocomplete: "username", required: true });
+  const pw = h("input", { type: "password", autocomplete: "current-password", required: true });
+  const err = h("div", { class: "note bad hidden" });
+  const btn = h("button", { class: "btn primary", type: "submit" }, t("login.submit"));
+  const form = h("form", {}, field(t("login.user"), user, st.ldap ? t("login.user_ldap") : null), field(t("login.pw"), pw), err,
+    h("div", { class: "row end" }, btn));
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    err.classList.add("hidden");
+    try {
+      await busy(btn, () => api("POST", "/api/login", { username: user.value.trim(), password: pw.value }));
+      boot();
+    } catch (e) { err.textContent = e.message; err.classList.remove("hidden"); pw.value = ""; pw.focus(); }
+  });
+  app.replaceChildren(authCard(t("login.title"), t("login.intro"), form));
+  user.focus();
+}
+
+const PAGES = [["printers", "printer"], ["jobs", "jobs"], ["log", "log"], ["deploy", "share"], ["settings", "settings"]];
+
+function renderShell(app) {
+  const nav = h("nav", { class: "nav", "aria-label": t("nav.main") });
+  for (const [id, ic] of PAGES) nav.append(h("button", { "data-page": id, onclick: () => go(id) }, icon(ic), t("nav." + id)));
+  const logout = h("button", { class: "btn small", onclick: async () => { try { await api("POST", "/api/logout"); } catch (e) { /* ignore */ } state.csrf = null; boot(); } },
+    icon("logout"), t("shell.logout"));
+  app.replaceChildren(h("div", { class: "shell" },
+    h("aside", { class: "side" },
+      h("div", { class: "brand" }, h("img", { src: "/static/icon.svg", alt: "" }), "Spool Center"),
+      nav, h("div", { class: "spacer" }),
+      h("div", { class: "who" }, h("div", {}, t("shell.signed_in"), " ", h("strong", {}, state.user)),
+        h("div", { class: "row", style: "margin-top:8px" }, logout, langSelect()))),
+    h("main", { class: "main" })));
+  const fromHash = location.hash.replace("#", "");
+  go(PAGES.some(p => p[0] === fromHash) ? fromHash : "printers");
+}
+
+function go(page) {
+  state.page = page;
+  clearInterval(state.timer);
+  if (location.hash !== "#" + page) history.replaceState(null, "", "#" + page);
+  document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", b.dataset.page === page ? "page" : "false"));
+  const main = document.querySelector("main");
+  main.replaceChildren(h("div", { class: "muted" }, t("common.loading")));
+  ({ printers: pagePrinters, jobs: pageJobs, log: pageLog, deploy: pageDeploy, settings: pageSettings })[page](main);
+}
+
+function pageHead(title, sub, ...actions) {
+  return h("div", { class: "pagehead" }, h("div", {}, h("h1", {}, title), sub ? h("p", { class: "muted" }, sub) : null), h("div", { class: "row" }, actions));
+}
+
+// --------------------------------------------------------------- printers ---
+
+async function loadPrinters() {
+  const data = await api("GET", "/api/printers");
+  state.printers = data.printers;
+  return data;
+}
+
+async function pagePrinters(main) {
+  const add = h("button", { class: "btn primary", onclick: () => addPrinterDialog() }, icon("plus"), t("pr.add"));
+  const list = h("div", { class: "cards" });
+  main.replaceChildren(pageHead(t("pr.title"), t("pr.sub"), add), list);
+  const render = async () => {
+    if (state.page !== "printers") return;
+    let data;
+    try { data = await loadPrinters(); } catch (e) { list.replaceChildren(h("div", { class: "note bad" }, e.message)); return; }
+    if (document.querySelector(".menu .pop")) return; // do not destroy an open menu
+    if (!data.printers.length) {
+      list.replaceChildren(h("div", { class: "card empty", style: "grid-column:1/-1" },
+        h("h2", {}, t("pr.empty_title")), h("div", {}, t("pr.empty_text")),
+        h("button", { class: "btn primary", onclick: () => addPrinterDialog() }, icon("plus"), t("pr.empty_btn"))));
+      return;
+    }
+    list.replaceChildren(...data.printers.map(printerCard));
+  };
+  await render();
+  state.timer = setInterval(render, 15000);
+}
+
+function markerList(dev) {
+  if (!dev || !dev.markers || !dev.markers.length) return null;
+  return h("div", { class: "markers" }, dev.markers.map(m => {
+    const known = m.level >= 0;
+    const pct = known ? Math.min(100, m.level) : 0;
+    const low = known && m.level <= (m.low || 10) && !/waste/.test(m.type);
+    const bar = h("div", { class: "bar" + (low ? " low" : "") }, h("i", { style: `width:${m.level === -3 ? 50 : pct}%` + (m.color ? `;background:${m.color}` : "") }));
+    return h("div", { class: "marker" }, h("span", { class: "label", title: m.name }, m.name),
+      h("span", { class: "val" }, known ? m.level + " %" : m.level === -3 ? t("mk.present") : "?"), bar);
+  }));
+}
+
+function printerCard(p) {
+  const [cls, text] = printerStatus(p);
+  const share = sw(p.shared, async (on, input) => {
+    try {
+      await api("POST", `/api/printers/${encodeURIComponent(p.name)}/shared`, { shared: on });
+      p.shared = on;
+      toast(t(on ? "pr.now_shared" : "pr.unshared", { name: p.display }));
+    } catch (e) { input.checked = !on; toast(e.message, true); }
+  }, t("pr.shared"));
+  const menuBtn = h("button", { class: "btn icon", "aria-label": t("pr.more"), "aria-haspopup": "true" }, icon("dots"));
+  const menu = h("div", { class: "menu" }, menuBtn);
+  menuBtn.addEventListener("click", ev => { ev.stopPropagation(); openMenu(menu, p); });
+  const showDriverName = p.driver === "model" || p.driver === "";
+  const meta = h("dl", { class: "meta" },
+    h("dt", {}, t("pr.queue")), h("dd", {}, h("code", {}, p.name)),
+    h("dt", {}, t("pr.device")), h("dd", {}, p.device_uri),
+    showDriverName && p.driver_name ? [h("dt", {}, t("pr.driver")), h("dd", {}, p.driver_name)] : null,
+    p.location ? [h("dt", {}, t("pr.location")), h("dd", {}, p.location)] : null,
+    h("dt", {}, t("pr.jobs")), h("dd", {}, p.queued ? t("pr.jobs_n", { n: p.queued }) : t("common.none")));
+  const drvKey = { everywhere: "drv.everywhere", postscript: "drv.postscript", raw: "drv.raw", model: "drv.model" }[p.driver];
+  return h("article", { class: "card pcard" },
+    h("div", { class: "top" },
+      h("div", {}, h("div", { class: "title" }, p.display), h("div", { class: "sub" }, p.model || "")),
+      h("div", { class: "row", style: "flex-wrap:nowrap" }, h("span", { class: "pill " + cls }, text), menu)),
+    meta,
+    markerList(p.device),
+    p.shared ? h("div", { class: "copyline", title: t("pr.client_url") },
+      h("code", {}, p.client_url),
+      h("button", { class: "btn icon small", "aria-label": t("pr.copy_url"), onclick: () => copy(p.client_url) }, icon("copy"))) : null,
+    h("div", { class: "foot" }, share.el, drvKey ? h("span", { class: "pill plain" }, t(drvKey)) : null));
+}
+
+function closeMenus() { document.querySelectorAll(".menu .pop").forEach(m => m.remove()); }
+document.addEventListener("click", closeMenus);
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenus(); });
+
+function openMenu(menu, p) {
+  const wasOpen = menu.querySelector(".pop");
+  closeMenus();
+  if (wasOpen) return;
+  const act = (text, fn, cls) => h("button", { class: cls || null, role: "menuitem", onclick: ev => { ev.stopPropagation(); closeMenus(); fn(); } }, text);
+  const paused = p.state === "stopped";
+  const pop = h("div", { class: "pop", role: "menu" },
+    act(t("menu.edit"), () => editPrinterDialog(p)),
+    act(t("menu.test"), () => testPage(p)),
+    act(t(paused ? "menu.resume" : "menu.pause"), () => printerAction(p, paused ? "resume" : "pause", t(paused ? "msg.resumed" : "msg.paused"))),
+    act(t(p.accepting ? "menu.reject" : "menu.accept"), () => printerAction(p, p.accepting ? "reject" : "accept", t("common.done"))),
+    act(t("menu.refresh"), () => printerAction(p, "refresh", t("msg.queried"))),
+    p.queued ? act(t("menu.move"), () => moveJobsDialog(p)) : null,
+    p.queued ? act(t("menu.cancel_all"), async () => {
+      if (await confirmBox(t("msg.cancel_all_t"), t("msg.cancel_all_q", { n: p.queued, name: p.display }), t("menu.cancel_all"), true)) {
+        printerAction(p, "cancel-all", t("msg.cancel_all_ok"));
+      }
+    }) : null,
+    p.device_uri.startsWith("ipp") ? act(t("menu.another"), () => addPrinterDialog(p)) : null,
+    h("hr"),
+    act(t("menu.delete"), () => deletePrinter(p), "danger"));
+  menu.append(pop);
+  pop.querySelector("button").focus();
+}
+
+async function printerAction(p, action, okMsg) {
+  try {
+    await api("POST", `/api/printers/${encodeURIComponent(p.name)}/action`, { action });
+    toast(okMsg);
+    if (state.page === "printers") go("printers");
+  } catch (e) { toast(e.message, true); }
+}
+
+async function testPage(p) {
+  try {
+    const res = await api("POST", `/api/printers/${encodeURIComponent(p.name)}/action`, { action: "test" });
+    toast(res.job ? t("msg.test_sent", { job: res.job }) : t("msg.test_sent_nojob"));
+    if (state.page === "printers") go("printers");
+  } catch (e) { toast(e.message, true); }
+}
+
+async function deletePrinter(p) {
+  if (!await confirmBox(t("msg.del_t"), t("msg.del_q", { name: p.display, queue: p.name }), t("common.delete"), true)) return;
+  try {
+    await api("DELETE", `/api/printers/${encodeURIComponent(p.name)}`);
+    toast(t("msg.deleted"));
+    go("printers");
+  } catch (e) { toast(e.message, true); }
+}
+
+function moveJobsDialog(p) {
+  const others = state.printers.filter(x => x.name !== p.name);
+  if (!others.length) { toast(t("msg.no_other"), true); return; }
+  const sel = select(others.map(o => [o.name, o.display]));
+  const btn = h("button", { class: "btn primary" }, t("move.btn"));
+  const d = dialog(t("move.title"), [h("p", {}, t("move.text", { name: p.display })), field(t("move.target"), sel)],
+    [h("button", { class: "btn", onclick: () => d.close() }, t("common.cancel")), btn]);
+  btn.addEventListener("click", () => busy(btn, async () => {
+    try {
+      await api("POST", `/api/printers/${encodeURIComponent(p.name)}/action`, { action: "move-jobs", target: sel.value });
+      toast(t("move.ok")); d.close(); go("printers");
+    } catch (e) { toast(e.message, true); }
+  }));
+}
+
+function defaultsFieldset(choices, current) {
+  const sels = {};
+  const rows = [];
+  const add = (key, title, values) => {
+    if (!values || !values.length) return;
+    sels[key] = select([["", t("def.printer")]].concat(values.map(v => [v, label(key, v)])), current[key] || "");
+    rows.push(field(title, sels[key]));
+  };
+  add("media-source", t("def.tray"), choices["media-source"]);
+  add("media", t("def.media"), choices.media);
+  add("sides", t("def.sides"), choices.sides);
+  add("print-color-mode", t("def.color"), choices["print-color-mode"]);
+  if (!rows.length) return { el: null, values: () => ({}) };
+  return {
+    el: h("fieldset", {}, h("legend", {}, t("def.legend")), h("div", { class: "grid2" }, rows),
+      h("small", { class: "muted", style: "display:block;margin:-6px 0 12px" }, t("def.hint"))),
+    values: () => Object.fromEntries(Object.entries(sels).map(([k, s]) => [k, s.value]).filter(([, v]) => v)),
+  };
+}
+
+function skippedText(list) {
+  const names = { sides: t("def.sides"), "print-color-mode": t("def.color"), "media-source": t("def.tray"), media: t("def.media") };
+  return (list || []).length ? " " + t("def.skipped", { list: list.map(k => names[k] || k).join(", ") }) : "";
+}
+
+/* Driver choice: driverless, by model (search over "lpinfo -m"), PostScript, raw.
+   opts: { ipp, driverless, initial, ppd, query } */
+function driverPicker(opts) {
+  const choices = [];
+  if (opts.ipp) choices.push(["everywhere", t(opts.driverless ? "drvp.everywhere_rec" : "drvp.everywhere")]);
+  choices.push(["model", t("drvp.model")], ["postscript", t("drvp.postscript")], ["raw", t("drvp.raw")]);
+  const kind = select(choices, opts.initial);
+  const hint = h("small", {});
+  const query = h("input", { type: "search", placeholder: t("drvp.search_ph"), value: opts.query || "", autocomplete: "off" });
+  const results = h("select", { size: "6" });
+  const status = h("small", { class: "muted" });
+  const modelBox = h("div", {}, field(t("drvp.search"), query), field(t("drvp.results"), results, status));
+  let chosen = opts.ppd || "";
+  let timer = null;
+  let seq = 0;
+
+  const search = async () => {
+    const q = query.value.trim();
+    const mine = ++seq;
+    if (!q) { results.replaceChildren(); status.textContent = ""; return; }
+    status.textContent = t("drvp.searching");
+    try {
+      const res = await api("GET", "/api/drivers?q=" + encodeURIComponent(q));
+      if (mine !== seq) return; // an older search finished late
+      results.replaceChildren(...res.drivers.map(d => {
+        const o = h("option", { value: d.ppd }, d.name);
+        if (d.ppd === chosen) o.selected = true;
+        return o;
+      }));
+      if (!results.value && res.drivers.length) { results.selectedIndex = 0; chosen = results.value; }
+      status.textContent = res.drivers.length ? "" : t("drvp.none");
+    } catch (e) { status.textContent = e.message; }
+  };
+  query.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 300); });
+  results.addEventListener("change", () => { chosen = results.value; });
+
+  const update = () => {
+    hint.textContent = t("drvp.h_" + kind.value);
+    modelBox.classList.toggle("hidden", kind.value !== "model");
+    if (kind.value === "model" && !results.options.length && query.value.trim()) search();
+  };
+  kind.addEventListener("change", () => { update(); if (opts.onchange) opts.onchange(kind.value); });
+  update();
+
+  return {
+    el: h("div", {}, field(t("drvp.label"), kind, hint), modelBox),
+    kind: () => kind.value,
+    value: () => {
+      if (kind.value !== "model") return { driver: kind.value, ppd: "" };
+      if (!results.value) return null;
+      return { driver: "model", ppd: results.value };
+    },
+    focusModel: () => query.focus(),
+  };
+}
+
+function addPrinterDialog(fromPrinter) {
+  const host = h("input", { type: "text", placeholder: t("add.address_ph"), autocomplete: "off" });
+  const probeBtn = h("button", { class: "btn primary", type: "submit" }, t("add.query"));
+  const result = h("div", {});
+  const createBtn = h("button", { class: "btn primary", disabled: true }, t("add.create"));
+  const form = h("form", { class: "row", style: "align-items:flex-end;margin-bottom:16px" },
+    h("div", { class: "grow" }, field(t("add.address"), host)), h("div", { style: "margin-bottom:14px" }, probeBtn));
+  const d = dialog(t(fromPrinter ? "add.title_more" : "add.title"), [form, result],
+    [h("button", { class: "btn", onclick: () => d.close() }, t("common.cancel")), createBtn]);
+  let collect = null;
+
+  const probe = async () => {
+    result.replaceChildren();
+    createBtn.disabled = true;
+    collect = null;
+    let info;
+    try { info = await busy(probeBtn, () => api("POST", "/api/probe", { host: host.value.trim() })); }
+    catch (e) { result.replaceChildren(h("div", { class: "note bad" }, e.message)); return; }
+    collect = buildAddForm(result, info, fromPrinter);
+    createBtn.disabled = false;
+  };
+  form.addEventListener("submit", ev => { ev.preventDefault(); probe(); });
+  createBtn.addEventListener("click", () => busy(createBtn, async () => {
+    if (!collect) return;
+    const body = collect();
+    if (!body) return;
+    try {
+      const res = await api("POST", "/api/printers", body);
+      toast(t("add.created", { name: body.display }) + skippedText(res.skipped));
+      d.close();
+      go("printers");
+    } catch (e) { toast(e.message, true); }
+  }));
+
+  if (fromPrinter) {
+    const m = /^ipps?:\/\/(\[[^\]]+\]|[^:/]+)(?::(\d+))?/.exec(fromPrinter.device_uri);
+    if (m) { host.value = m[1].replace(/^\[|\]$/g, "") + (m[2] && m[2] !== "631" ? ":" + m[2] : ""); probe(); }
+  } else host.focus();
+}
+
+function buildAddForm(target, info, fromPrinter) {
+  const tags = [];
+  if (info.kind === "ipp") tags.push(h("span", { class: "pill ok" }, t(info.tls ? "add.ipp_tls" : "add.ipp")));
+  else tags.push(h("span", { class: "pill warn" }, t("add.raw_only")));
+  if (info.driverless) tags.push(h("span", { class: "pill ok" }, t("add.driverless")));
+  if (info.color) tags.push(h("span", { class: "pill plain" }, t("add.color")));
+  if (info.duplex) tags.push(h("span", { class: "pill plain" }, t("add.duplex")));
+  if (info.sources && info.sources.length) tags.push(h("span", { class: "pill plain" }, t("add.sources", { n: info.sources.length })));
+
+  const found = h("div", { class: "found" }, h("div", { class: "ic" }, icon("printer")),
+    h("div", {}, h("h3", {}, info.model || t("add.unknown_model")),
+      h("div", { class: "small muted" }, info.uri + (info.location ? " · " + info.location : "")),
+      h("div", { class: "tags" }, tags)));
+
+  const baseName = cleanDisplay(fromPrinter ? fromPrinter.display + " " + t("add.tray_suffix") : (info.info || info.model || "Printer")) || "Printer";
+  const display = h("input", { type: "text", value: baseName, maxlength: "80" });
+  const name = h("input", { type: "text", value: slug(baseName), maxlength: "63", spellcheck: "false" });
+  let nameTouched = false;
+  name.addEventListener("input", () => { nameTouched = true; });
+  display.addEventListener("input", () => { if (!nameTouched) name.value = slug(display.value); });
+  const location = h("input", { type: "text", value: info.location || (fromPrinter ? fromPrinter.location : ""), maxlength: "120" });
+
+  const choices = {
+    "media-source": info.sources,
+    media: (info.media || []).filter(m => MAPPABLE_MEDIA.includes(m)),
+    sides: info.sides,
+    "print-color-mode": (info.color_modes || []).filter(c => c === "color" || c === "monochrome"),
+  };
+  const defs = info.kind === "ipp" ? defaultsFieldset(choices, {}) : { el: null, values: () => ({}) };
+
+  // IPP and driverless → driverless; otherwise search a driver by model.
+  const initial = info.kind === "ipp" && info.driverless ? "everywhere" : "model";
+  const picker = driverPicker({
+    ipp: info.kind === "ipp", driverless: info.driverless, initial, query: info.model || "",
+    onchange: v => { if (defs.el) defs.el.style.display = v === "raw" ? "none" : ""; },
+  });
+  const shared = sw(true, null, t("add.share"));
+
+  target.replaceChildren(...[found,
+    h("div", { class: "grid2" },
+      field(t("add.display"), display, t("add.display_hint")),
+      field(t("add.queue"), name, t("add.queue_hint"))),
+    field(t("add.location"), location),
+    picker.el,
+    defs.el,
+    h("div", { style: "margin-top:4px" }, shared.el)].filter(Boolean));
+  if (initial === "model" && !info.model) setTimeout(() => picker.focusModel(), 50);
+
+  return () => {
+    const drv = picker.value();
+    if (!drv) { toast(t("drvp.pick"), true); picker.focusModel(); return null; }
+    const body = {
+      name: name.value.trim(), display: display.value.trim(), location: location.value.trim(),
+      host: info.host, kind: info.kind, port: info.port, path: info.path || "", tls: !!info.tls,
+      driver: drv.driver, ppd: drv.ppd, shared: shared.input.checked, model: info.model || "",
+      defaults: drv.driver === "raw" ? {} : defs.values(),
+    };
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(body.name)) { toast(t("add.queue_invalid"), true); name.focus(); return null; }
+    if (!body.display) { toast(t("add.display_missing"), true); display.focus(); return null; }
+    return body;
+  };
+}
+
+async function editPrinterDialog(p) {
+  let opts = { defaults: {}, choices: {}, driver: p.driver, ppd: "", driver_name: p.driver_name };
+  try { opts = await api("GET", `/api/printers/${encodeURIComponent(p.name)}/options`); }
+  catch (e) { toast(e.message, true); }
+  const display = h("input", { type: "text", value: p.display, maxlength: "80" });
+  const location = h("input", { type: "text", value: p.location, maxlength: "120" });
+  const shared = sw(p.shared, null, t("pr.shared"));
+  const defs = defaultsFieldset(opts.choices || {}, opts.defaults || {});
+  const isIpp = p.device_uri.startsWith("ipp");
+  const startDriver = opts.driver || (isIpp ? "everywhere" : "postscript");
+  const picker = driverPicker({ ipp: isIpp, driverless: false, initial: startDriver, ppd: opts.ppd || "",
+    query: opts.driver === "model" ? (opts.driver_name || "").replace(/,.*$/, "") : (p.model || "") });
+  const save = h("button", { class: "btn primary" }, t("common.save"));
+  const d = dialog(t("edit.title"), [
+    h("div", { class: "found" }, h("div", { class: "ic" }, icon("printer")),
+      h("div", {}, h("h3", {}, p.name), h("div", { class: "small muted" }, p.device_uri),
+        opts.driver_name ? h("div", { class: "small muted" }, t("drvp.current") + ": " + opts.driver_name) : null)),
+    field(t("add.display"), display, t("edit.display_hint")),
+    field(t("add.location"), location), picker.el, defs.el, shared.el,
+  ], [h("button", { class: "btn", onclick: () => d.close() }, t("common.cancel")), save]);
+  save.addEventListener("click", () => busy(save, async () => {
+    const drv = picker.value();
+    if (!drv) { toast(t("drvp.pick"), true); return; }
+    const changed = drv.driver !== startDriver || (drv.driver === "model" && drv.ppd !== (opts.ppd || ""));
+    try {
+      const res = await api("PUT", `/api/printers/${encodeURIComponent(p.name)}`, {
+        display: display.value.trim(), location: location.value.trim(), shared: shared.input.checked,
+        defaults: defs.values(), driver: changed ? drv.driver : "", ppd: changed ? drv.ppd : "",
+      });
+      toast((res.skipped || []).length ? t("edit.skipped") : t("edit.saved"));
+      d.close(); go("printers");
+    } catch (e) { toast(e.message, true); }
+  }));
+}
+
+// ------------------------------------------------------------------- jobs ---
+
+const JOBSTATE = { pending: "info", held: "warn", processing: "info", stopped: "bad", canceled: "plain", aborted: "bad", completed: "ok" };
+function jobPill(st) { return h("span", { class: "pill " + (JOBSTATE[st] || "plain") }, I18N.en["js." + st] ? t("js." + st) : st); }
+
+async function pageJobs(main) {
+  const body = h("tbody");
+  const titles = h("th", {}, t("jobs.doc"));
+  const table = h("div", { class: "card tablewrap" }, h("table", {},
+    h("thead", {}, h("tr", {}, h("th", {}, t("jobs.no")), titles, h("th", {}, t("jobs.user")), h("th", {}, t("jobs.printer")),
+      h("th", {}, t("jobs.status")), h("th", {}, t("jobs.received")), h("th", {}, t("jobs.size")), h("th", {}, ""))), body));
+  main.replaceChildren(pageHead(t("jobs.title"), t("jobs.sub")), table);
+  const render = async () => {
+    if (state.page !== "jobs") return;
+    let data;
+    try { data = await api("GET", "/api/jobs?which=active"); if (!state.printers.length) await loadPrinters(); }
+    catch (e) { body.replaceChildren(h("tr", {}, h("td", { colspan: "8" }, e.message))); return; }
+    if (document.activeElement && document.activeElement.tagName === "SELECT" && body.contains(document.activeElement)) return;
+    titles.classList.toggle("hidden", data.titles_hidden);
+    if (!data.jobs.length) {
+      body.replaceChildren(h("tr", {}, h("td", { colspan: "8", class: "muted", style: "text-align:center;padding:30px" }, t("jobs.empty"))));
+      return;
+    }
+    body.replaceChildren(...data.jobs.map(j => jobRow(j, data.titles_hidden)));
+  };
+  await render();
+  state.timer = setInterval(render, 5000);
+}
+
+function jobRow(j, hidden) {
+  const act = async (action, target) => {
+    try { await api("POST", `/api/jobs/${j.id}/action`, { action, target: target || "" }); toast(t("common.done")); go("jobs"); }
+    catch (e) { toast(e.message, true); }
+  };
+  const others = state.printers.filter(p => p.name !== j.printer);
+  const move = select([["", t("jobs.move")]].concat(others.map(p => [p.name, p.display])), "");
+  move.style.width = "auto";
+  move.addEventListener("change", () => { if (move.value) act("move", move.value); });
+  const disp = (state.printers.find(p => p.name === j.printer) || {}).display || j.printer;
+  return h("tr", {},
+    h("td", {}, j.id),
+    hidden ? null : h("td", {}, j.title || "–"),
+    h("td", {}, j.user || "–", j.host ? h("div", { class: "small muted" }, j.host) : null),
+    h("td", {}, disp),
+    h("td", {}, jobPill(j.state), j.message ? h("div", { class: "small muted" }, j.message) : null),
+    h("td", {}, fmtTime(j.created)),
+    h("td", { class: "num" }, j.kbytes ? j.kbytes + " KB" : "–"),
+    h("td", { class: "actions" }, h("div", { class: "row", style: "justify-content:flex-end;flex-wrap:nowrap" },
+      j.state === "held" ? h("button", { class: "btn small", onclick: () => act("release") }, t("jobs.resume"))
+        : h("button", { class: "btn small", onclick: () => act("hold") }, t("jobs.hold")),
+      others.length ? move : null,
+      h("button", { class: "btn small danger", onclick: () => act("cancel") }, t("jobs.cancel")))));
+}
+
+// -------------------------------------------------------------------- log ---
+
+async function pageLog(main) {
+  const search = h("input", { type: "search", placeholder: t("log.filter"), style: "width:300px" });
+  const csvBtn = h("button", { class: "btn" }, icon("download"), t("log.csv"));
+  csvBtn.addEventListener("click", () => busy(csvBtn, async () => {
+    try { download("print-log.csv", await api("GET", "/api/log.csv"), "text/csv;charset=utf-8"); }
+    catch (e) { toast(e.message, true); }
+  }));
+  const body = h("tbody");
+  const head = h("tr");
+  const sum = h("p", { class: "muted small" });
+  main.replaceChildren(pageHead(t("log.title"), t("log.sub"), search, csvBtn),
+    h("div", { class: "card tablewrap" }, h("table", {}, h("thead", {}, head), body)), sum);
+  let data;
+  try { data = await api("GET", "/api/jobs?which=completed"); await loadPrinters(); }
+  catch (e) { body.replaceChildren(h("tr", {}, h("td", {}, e.message))); return; }
+  head.replaceChildren(...[t("jobs.no"), t("log.completed"), t("jobs.user"), t("log.host"), t("jobs.printer"),
+    data.titles_hidden ? null : t("jobs.doc"), t("log.pages"), t("jobs.status")].filter(Boolean).map(x => h("th", {}, x)));
+  const names = Object.fromEntries(state.printers.map(p => [p.name, p.display]));
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const rows = data.jobs.filter(j => !q || [j.user, j.host, j.printer, names[j.printer] || "", j.title].join(" ").toLowerCase().includes(q));
+    const pages = rows.reduce((a, j) => a + (j.pages || 0), 0);
+    sum.textContent = t("log.sum", { jobs: rows.length, jobs_word: t(rows.length === 1 ? "log.job1" : "log.jobs"),
+      pages, pages_word: t(pages === 1 ? "log.page1" : "log.pages_w") }) + (data.titles_hidden ? t("log.hidden") : "");
+    if (!rows.length) { body.replaceChildren(h("tr", {}, h("td", { colspan: "8", class: "muted", style: "text-align:center;padding:30px" }, t("log.empty")))); return; }
+    body.replaceChildren(...rows.slice(0, 500).map(j => h("tr", {},
+      h("td", {}, j.id), h("td", {}, fmtTime(j.completed || j.created)), h("td", {}, j.user || "–"),
+      h("td", {}, j.host || "–"), h("td", {}, names[j.printer] || j.printer), data.titles_hidden ? null : h("td", {}, j.title || "–"),
+      h("td", { class: "num" }, j.pages || 0), h("td", {}, jobPill(j.state)))));
+  };
+  search.addEventListener("input", draw);
+  draw();
+}
+
+// ------------------------------------------------------------- deployment ---
+
+async function pageDeploy(main) {
+  let templates = [];
+  try { await loadPrinters(); templates = (await api("GET", "/api/templates")).templates; }
+  catch (e) { main.replaceChildren(h("div", { class: "note bad" }, e.message)); return; }
+  const printers = state.printers;
+  const checks = {};
+  const def = h("select", {});
+  function chosen() { return printers.filter(p => checks[p.name].checked).map(p => p.name); }
+  function updDefault() {
+    const cur = def.value;
+    def.replaceChildren(h("option", { value: "" }, t("dep.default_none")),
+      ...printers.filter(p => checks[p.name].checked).map(p => h("option", { value: p.name }, p.display)));
+    if ([...def.options].some(o => o.value === cur)) def.value = cur;
+  }
+  const list = h("div", { class: "checklist" }, printers.map(p => {
+    const c = h("input", { type: "checkbox", value: p.name });
+    checks[p.name] = c;
+    c.addEventListener("change", updDefault);
+    return h("label", {}, c, h("span", { class: "n" }, p.display, h("small", {}, p.name + (p.shared ? "" : " · " + t("dep.not_shared")))));
+  }));
+  updDefault();
+  const title = h("input", { type: "text", value: state.lang === "de" ? "Drucker" : "Printers", maxlength: "60" });
+  const remove = sw(false, null, t("dep.remove"));
+  const tplSel = select([["", t("dep.load")]].concat(templates.map(x => [String(x.id), x.name])), "");
+  const out = h("div", {});
+
+  tplSel.addEventListener("change", () => {
+    const tp = templates.find(x => String(x.id) === tplSel.value);
+    if (!tp) return;
+    title.value = tp.name;
+    for (const [n, c] of Object.entries(checks)) c.checked = (tp.printers || []).includes(n);
+    updDefault();
+    def.value = tp.default || "";
+    remove.input.checked = !!tp.remove_unlisted;
+    const missing = (tp.printers || []).filter(n => !checks[n]);
+    if (missing.length) toast(t("dep.missing", { list: missing.join(", ") }), true);
+  });
+
+  const gen = h("button", { class: "btn primary" }, t("dep.generate"));
+  const saveTpl = h("button", { class: "btn" }, t("dep.save_tpl"));
+  const delTpl = h("button", { class: "btn danger" }, t("dep.del_tpl"));
+  gen.addEventListener("click", () => busy(gen, async () => {
+    try {
+      const res = await api("POST", "/api/script", { title: title.value.trim() || "Printers", printers: chosen(), default: def.value, remove_unlisted: remove.input.checked });
+      showScripts(out, res, title.value.trim() || "printers");
+    } catch (e) { toast(e.message, true); }
+  }));
+  saveTpl.addEventListener("click", () => busy(saveTpl, async () => {
+    const name = title.value.trim();
+    if (!name) { toast(t("dep.need_name"), true); return; }
+    const body = { name, printers: chosen(), default: def.value, remove_unlisted: remove.input.checked };
+    const existing = templates.find(x => x.name === name);
+    try {
+      if (existing) await api("PUT", `/api/templates/${existing.id}`, body);
+      else await api("POST", "/api/templates", body);
+      toast(t(existing ? "dep.tpl_updated" : "dep.tpl_saved"));
+      go("deploy");
+    } catch (e) { toast(e.message, true); }
+  }));
+  delTpl.addEventListener("click", async () => {
+    const tp = templates.find(x => String(x.id) === tplSel.value);
+    if (!tp) { toast(t("dep.need_tpl"), true); return; }
+    if (!await confirmBox(t("dep.del_tpl"), t("dep.del_tpl_q", { name: tp.name }), t("common.delete"), true)) return;
+    try { await api("DELETE", `/api/templates/${tp.id}`); toast(t("msg.deleted")); go("deploy"); } catch (e) { toast(e.message, true); }
+  });
+
+  const left = h("div", { class: "card pad" },
+    h("h2", { style: "margin-bottom:12px" }, t("dep.windows")),
+    templates.length ? field(t("dep.template"), tplSel) : null,
+    field(t("dep.name"), title, t("dep.name_hint")),
+    h("div", { class: "small", style: "font-weight:600;margin-bottom:5px" }, t("dep.printers")),
+    printers.length ? list : h("p", { class: "muted" }, t("dep.none_yet")),
+    field(t("dep.default"), def, t("dep.default_hint")),
+    h("div", { style: "margin-bottom:16px" }, remove.el, h("small", { class: "muted", style: "display:block;margin-top:4px" }, t("dep.remove_hint"))),
+    h("div", { class: "row" }, gen, saveTpl, templates.length ? delTpl : null));
+
+  const sharedList = printers.filter(p => p.shared);
+  const mac = h("div", { class: "card pad" },
+    h("h2", { style: "margin-bottom:8px" }, t("dep.mac")),
+    h("p", { class: "muted small", style: "margin-top:0" }, t("dep.mac_text")),
+    sharedList.length
+      ? h("div", { class: "stack", style: "gap:6px" }, sharedList.map(p => h("div", { class: "copyline" }, h("code", {}, p.client_url),
+        h("button", { class: "btn icon small", "aria-label": t("common.copy"), onclick: () => copy(p.client_url) }, icon("copy")))))
+      : h("p", { class: "muted small" }, t("dep.mac_none")));
+
+  main.replaceChildren(pageHead(t("dep.title"), t("dep.sub")), h("div", { class: "split" }, left, h("div", { class: "stack" }, out, mac)));
+  out.replaceChildren(h("div", { class: "card pad muted" }, t("dep.pick_left")));
+}
+
+function showScripts(out, res, title) {
+  const file = slug(title) || "printers";
+  // Windows PowerShell 5.1 needs UTF-8 with BOM for non-ASCII characters, plus CRLF line endings
+  const ps = text => "﻿" + text.replace(/\r?\n/g, "\r\n");
+  const tabs = h("div", { class: "tabs", role: "tablist" });
+  const panel = h("div", {});
+  const items = [[t("dep.main"), `spoolcenter-${file}.ps1`, res.machine, t("dep.main_hint")]];
+  if (res.user) items.push([t("dep.user"), `spoolcenter-${file}-default.ps1`, res.user, t("dep.user_hint")]);
+  const show = idx => {
+    tabs.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-selected", i === idx ? "true" : "false"));
+    const [, fname, text, hint] = items[idx];
+    panel.replaceChildren(
+      h("p", { class: "small muted", style: "margin-top:0" }, hint),
+      h("div", { class: "row", style: "margin-bottom:10px" },
+        h("button", { class: "btn primary", onclick: () => download(fname, ps(text), "text/plain;charset=utf-8") }, icon("download"), fname),
+        h("button", { class: "btn", onclick: () => copy(text) }, icon("copy"), t("common.copy"))),
+      h("pre", { class: "code" }, text));
+  };
+  items.forEach((it, i) => tabs.append(h("button", { role: "tab", onclick: () => show(i) }, it[0])));
+  out.replaceChildren(h("div", { class: "card pad" },
+    res.not_shared && res.not_shared.length ? h("div", { class: "note warn" }, t("dep.warn_unshared", { list: res.not_shared.join(", ") })) : null,
+    tabs, panel));
+  show(0);
+}
+
+// --------------------------------------------------------------- settings ---
+
+async function pageSettings(main) {
+  let s;
+  try { s = await api("GET", "/api/settings"); }
+  catch (e) { main.replaceChildren(h("div", { class: "note bad" }, e.message)); return; }
+
+  const host = h("input", { type: "text", value: s.public_host, placeholder: s.detected_host ? t("set.host_auto", { host: s.detected_host }) : "" });
+  const hide = sw(s.hide_job_names, null, t("set.hide"));
+  const save = h("button", { class: "btn primary" }, t("common.save"));
+  save.addEventListener("click", () => busy(save, async () => {
+    try { await api("PUT", "/api/settings", { public_host: host.value.trim(), hide_job_names: hide.input.checked }); toast(t("set.saved")); }
+    catch (e) { toast(e.message, true); }
+  }));
+  const general = h("div", { class: "card pad" }, h("h2", { style: "margin-bottom:14px" }, t("set.general")),
+    field(t("set.host"), host, t("set.host_hint")),
+    h("div", { style: "margin-bottom:6px" }, hide.el),
+    h("small", { class: "muted", style: "display:block;margin-bottom:16px" }, t("set.hide_hint")),
+    h("div", { class: "row end" }, save));
+
+  let pwCard = null;
+  if (s.source === "local") {
+    const cur = h("input", { type: "password", autocomplete: "current-password" });
+    const n1 = h("input", { type: "password", autocomplete: "new-password" });
+    const n2 = h("input", { type: "password", autocomplete: "new-password" });
+    const btn = h("button", { class: "btn primary" }, t("set.pw_btn"));
+    btn.addEventListener("click", () => busy(btn, async () => {
+      if (n1.value !== n2.value) { toast(t("set.pw_mismatch"), true); return; }
+      try { await api("POST", "/api/password", { current: cur.value, new: n1.value }); toast(t("set.pw_ok")); cur.value = n1.value = n2.value = ""; }
+      catch (e) { toast(e.message, true); }
+    }));
+    pwCard = h("div", { class: "card pad" }, h("h2", { style: "margin-bottom:14px" }, t("set.pw")),
+      field(t("set.pw_cur"), cur), h("div", { class: "grid2" }, field(t("set.pw_new"), n1, t("setup.pw_hint")), field(t("set.pw_rep"), n2)),
+      h("div", { class: "row end" }, btn));
+  }
+
+  const file = h("input", { type: "file", accept: "application/json,.json", class: "hidden" });
+  const restoreBtn = h("button", { class: "btn", onclick: () => file.click() }, t("set.restore"));
+  const backupBtn = h("button", { class: "btn" }, icon("download"), t("set.backup_dl"));
+  backupBtn.addEventListener("click", () => busy(backupBtn, async () => {
+    try {
+      const data = await api("GET", "/api/backup");
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+      download(`spoolcenter-${stamp}.json`, typeof data === "string" ? data : JSON.stringify(data, null, 2), "application/json");
+    } catch (e) { toast(e.message, true); }
+  }));
+  file.addEventListener("change", async () => {
+    const f = file.files[0];
+    file.value = "";
+    if (!f) return;
+    let data;
+    try { data = JSON.parse(await f.text()); } catch (e) { toast(t("set.restore_bad"), true); return; }
+    if (!await confirmBox(t("set.restore_t"), t("set.restore_q"), t("set.restore_btn"))) return;
+    try {
+      const res = await busy(restoreBtn, () => api("POST", "/api/restore", data));
+      dialog(t("set.result"), h("ul", {}, res.report.map(r => h("li", {}, h("strong", {}, r.name), ": ", r.message))),
+        [h("button", { class: "btn primary", onclick: e => e.target.closest("dialog").close() }, t("common.ok"))]);
+    } catch (e) { toast(e.message, true); }
+  });
+  const backup = h("div", { class: "card pad" }, h("h2", { style: "margin-bottom:8px" }, t("set.backup")),
+    h("p", { class: "muted small", style: "margin-top:0" }, t("set.backup_text")),
+    h("div", { class: "row" }, backupBtn, restoreBtn, file));
+
+  const row = (k, v) => [h("dt", { class: "muted" }, k), h("dd", { style: "margin:0" }, v)];
+  const info = h("div", { class: "card pad" }, h("h2", { style: "margin-bottom:10px" }, t("set.system")),
+    h("dl", { class: "meta", style: "display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:14px;margin:0" },
+      row(t("set.version"), s.version),
+      row(t("set.cups_port"), String(s.cups_port)),
+      row(t("set.web_port"), String(s.web_port)),
+      row(t("set.supplies"), t("set.every", { n: Math.round(s.poll_interval / 60) })),
+      row(t("set.ad"), s.ldap.enabled ? t("set.ad_on", { url: s.ldap.url, group: s.ldap.group }) : t("set.ad_off"))));
+
+  main.replaceChildren(pageHead(t("set.title"), null), h("div", { class: "stack", style: "max-width:760px" }, general, pwCard, backup, info));
+}
+
+initLang();
+boot();
