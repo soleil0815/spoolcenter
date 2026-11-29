@@ -1,3 +1,175 @@
 # Spool Center
 
-A modern CUPS print server with a web interface.
+A modern print server built on CUPS – with a web interface that is actually
+pleasant to use. Enter a printer's IP address, Spool Center reads model, trays,
+duplex and supply levels by itself, shares the queue on the network and
+generates ready-made scripts to install the printers on Windows clients.
+
+The web interface is available in **English and German**.
+
+> **Note:** Spool Center was built primarily for my own use. If you use it,
+> you do so at your own risk.
+
+## Features
+
+- **Query printers:** enter an IP or host name, Spool Center reads model,
+  paper trays, sizes, duplex, color and status via IPP.
+- **Driverless:** queues via IPP Everywhere, no vendor drivers needed.
+- **Drivers by model:** for older printers (e.g. on a router's port 9100),
+  search the installed drivers by model – including HP's hpcups driver for
+  practically all HP printers. The driver can be changed later without
+  recreating the queue.
+- **One queue per tray:** defaults (tray, size, duplex, color) per queue,
+  e.g. "Kyocera tray 2 – color – duplex".
+- **Sharing switch:** shared printers are announced via Bonjour/AirPrint.
+  Macs, iPhones and iPads find them without drivers.
+- **Windows deployment:** tick printers, generate a script, done. For Group
+  Policy (computer startup script) and Intune. It may run at every start,
+  notices changed addresses and can remove old printers. A second small
+  script optionally sets the default printer. Sets can be saved as templates
+  ("Administration", "Lab" …).
+- **Supply levels:** toner, drum etc. as bars, if the printer reports them via IPP.
+- **Jobs:** hold, resume, cancel, redirect to another printer.
+- **Log:** who printed how many pages when, exportable as CSV. Document names
+  are hidden by default (privacy).
+- **Backup:** printers, defaults, settings and templates as a file.
+- **Sign-in:** local admin (always available, also as emergency login),
+  optionally Active Directory.
+
+## Quick start
+
+You only need `docker-compose.yml` and `.env` on the server:
+
+```sh
+mkdir spoolcenter && cd spoolcenter
+curl -fsSLO https://raw.githubusercontent.com/soleil0815/spoolcenter/main/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/soleil0815/spoolcenter/main/.env.example
+docker compose up -d
+docker compose logs spoolcenter | grep "setup code"
+```
+
+Then open `http://SERVER-IP:8631`, enter the setup code and create the admin
+account. The code is also stored in `data/app/setup-code.txt` and becomes
+invalid once the admin exists.
+
+Updates: `docker compose pull && docker compose up -d` (or via Dockhand/Watchtower).
+Images are built for `linux/amd64` and `linux/arm64`.
+
+### Requirements
+
+- Linux server or NAS with Docker (host networking is required).
+- Ports **631** (printing) and **8631** (web interface) must be free. If
+  CUPS is installed on the server, remove it completely – on Debian/Ubuntu
+  removing the package `cups` is not enough:
+  `sudo apt remove cups-daemon cups-browsed` and, if port 631 is still taken,
+  `sudo systemctl disable --now cups.socket cups.service`.
+- If the server already runs an `avahi-daemon` (many Linux desktops, Synology
+  with Bonjour enabled), set `BONJOUR=host` and uncomment the `/run/dbus` line
+  in `docker-compose.yml`. Otherwise two mDNS responders compete.
+- Firewall: TCP 631 and 8631, UDP 5353 for Bonjour.
+
+## Adding printers on clients
+
+| Client | How |
+|---|---|
+| Windows 10/11 | Script from "Deployment" (GPO/Intune) or manually: *Add printer → add by address* with the shown address `http://server:631/printers/NAME` |
+| macOS, iPhone, iPad | find shared printers automatically (Bonjour/AirPrint, same subnet) |
+| Linux | found via Bonjour, or `ipp://server:631/printers/NAME` |
+
+Bonjour only reaches the borders of the subnet. In other VLANs or a guest
+Wi-Fi add printers by their address.
+
+### Windows scripts in detail
+
+- **Main script:** installs the printers machine-wide with `Add-Printer -IppURL`
+  and the built-in IPP class driver. It needs administrator rights, so use it
+  as a *computer startup script* (runs as SYSTEM) or as an Intune platform
+  script in system context – not as a user logon script.
+- The script recognises "its" printers by their comment ("Spool Center …").
+  It never touches other printers with the same name. "Remove printers that
+  are no longer included" only deletes Spool Center printers of this server.
+- Log on the client: `%ProgramData%\SpoolCenter\deployment.log`
+  (`verteilung.log` for scripts generated in German).
+- **Default printer script:** the default printer is a per-user setting on
+  Windows, so use this one as a user logon script.
+- Scripts are generated in the language of the web interface and saved as
+  UTF-8 with BOM so that Windows PowerShell 5.1 reads non-ASCII names correctly.
+
+## Settings (.env)
+
+All values with explanations are in `.env.example`. The most important ones:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WEB_PORT` | 8631 | port of the web interface |
+| `CUPS_PORT` | 631 | print port for clients |
+| `BONJOUR` | true | `true`, `host` or `false` |
+| `ALLOW_FROM` | all | who may print, e.g. `192.168.10.0/24` |
+| `JOB_HISTORY` | 30d | retention of the log |
+| `PAPER_SIZE` | a4 | default paper for new queues (`a4`, `letter`, empty) |
+| `POLL_INTERVAL` | 300 | supply level polling in seconds |
+| `TRUST_PROXY` | false | set to `true` behind a reverse proxy |
+| `LDAP_*` | empty | Active Directory, see below |
+
+### Active Directory
+
+```env
+LDAP_URL=ldaps://dc1.company.local
+LDAP_DOMAIN=company.local
+LDAP_BASE_DN=DC=company,DC=local
+LDAP_ADMIN_GROUP=CN=Print Admins,OU=Groups,DC=company,DC=local
+```
+
+All members of the group may sign in, nested groups included. Passwords only
+travel encrypted to the domain controller (`ldaps://` or `LDAP_STARTTLS=true`).
+With your own certificate authority put the CA file into `data/` and set
+`LDAP_CA_FILE=/data/company-ca.pem`.
+
+### Behind a reverse proxy
+
+Spool Center itself speaks HTTP. For HTTPS put a reverse proxy in front and
+set `TRUST_PROXY=true`, so cookies are marked `Secure` and origin checks and
+login throttling see the real client. Then open port 8631 in the firewall for
+the proxy only.
+
+## Data
+
+Everything lives in `./data`:
+
+| Folder | Content |
+|---|---|
+| `data/cups` | CUPS configuration, queues, printer descriptions |
+| `data/spool` | waiting jobs and the job log |
+| `data/app` | admin account, sessions, settings, templates |
+
+Spool Center rewrites the CUPS configuration files at every start; settings
+belong in `.env`.
+
+## Security
+
+- CUPS is administered exclusively through its local socket. The old CUPS web
+  interface is switched off, and CUPS refuses administrative requests from the
+  network.
+- Admin passwords hashed with scrypt, server-side sessions, `HttpOnly` and
+  `SameSite=Strict` cookies, CSRF token and origin check on every change,
+  throttling after repeated failed logins.
+- Strict Content Security Policy, no external scripts or fonts.
+- The web interface runs as its own user without root privileges.
+
+## Development
+
+```sh
+pip install -r requirements.txt pytest pyflakes
+python -m pytest -q
+docker build -t spoolcenter:dev .
+```
+
+`tests/smoke.py` runs against a started container and is part of CI.
+
+## Limitations
+
+- No classic Windows print server (Samba/Point and Print with drivers) –
+  deliberately IPP without drivers only.
+- Supply levels only from printers that report them via IPP (no SNMP).
+- Raw queues are not suitable for Windows clients using the IPP class driver.
+- CUPS 3 (without PPD files) will be supported once it is stable in Debian.

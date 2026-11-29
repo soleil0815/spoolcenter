@@ -1,0 +1,312 @@
+"""Unit tests that need no running CUPS."""
+
+import os
+import struct
+import sys
+import tempfile
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app import ipp, winscript  # noqa: E402
+from app.cups import (Cups, CupsError, parse_lpinfo, ppd_choices,  # noqa: E402
+                      ppd_default_args, ppd_to_ipp, ppdize, search_drivers)
+from app.i18n import AppError, pick_lang, tr  # noqa: E402
+from app.device import DeviceError, markers, normalize_host, split_host_port  # noqa: E402
+
+
+# --- IPP ---------------------------------------------------------------------
+
+def test_ipp_roundtrip_request_layout():
+    data = ipp.encode_request(ipp.OP_GET_PRINTER_ATTRIBUTES, 7, [
+        (ipp.TAG_CHARSET, "attributes-charset", "utf-8"),
+        (ipp.TAG_KEYWORD, "requested-attributes", ["a", "b"]),
+    ])
+    assert data[:8] == struct.pack(">BBHI", 2, 0, ipp.OP_GET_PRINTER_ATTRIBUTES, 7)
+    assert data[8] == ipp.TAG_OPERATION
+    assert data[-1] == ipp.TAG_END
+    # the second value has an empty name
+    assert b"\x44\x00\x00\x00\x01b" in data
+
+
+def _resp(groups):
+    out = bytearray(struct.pack(">BBHI", 2, 0, 0x0000, 1))
+    for gtag, attrs in groups:
+        out.append(gtag)
+        for vtag, name, val in attrs:
+            n = name.encode()
+            out += bytes([vtag]) + struct.pack(">H", len(n)) + n + struct.pack(">H", len(val)) + val
+    out.append(ipp.TAG_END)
+    return bytes(out)
+
+
+def test_ipp_decode_multivalue_and_types():
+    data = _resp([(ipp.TAG_PRINTER, [
+        (ipp.TAG_NAME, "marker-names", b"Schwarz"),
+        (ipp.TAG_NAME, "", b"Cyan"),
+        (ipp.TAG_INTEGER, "marker-levels", struct.pack(">i", 80)),
+        (ipp.TAG_INTEGER, "", struct.pack(">i", -3)),
+        (ipp.TAG_BOOLEAN, "color-supported", b"\x01"),
+        (ipp.TAG_ENUM, "printer-state", struct.pack(">i", 3)),
+    ])])
+    r = ipp.decode_response(data)
+    pa = r.first(ipp.TAG_PRINTER)
+    assert pa["marker-names"] == ["Schwarz", "Cyan"]
+    assert pa["marker-levels"] == [80, -3]
+    assert pa["color-supported"] is True
+    assert pa["printer-state"] == 3
+
+
+def test_ipp_decode_truncated_raises():
+    data = _resp([(ipp.TAG_PRINTER, [(ipp.TAG_NAME, "x", b"abc")])])
+    with pytest.raises(ipp.IppError):
+        ipp.decode_response(data[:-6])
+
+
+def test_ipp_collection():
+    out = bytearray(struct.pack(">BBHI", 2, 0, 0, 1))
+    out.append(ipp.TAG_PRINTER)
+    out += bytes([ipp.TAG_BEGIN_COLLECTION]) + struct.pack(">H", 9) + b"media-col" + struct.pack(">H", 0)
+    out += bytes([ipp.TAG_MEMBERNAME]) + struct.pack(">H", 0) + struct.pack(">H", 10) + b"media-type"
+    out += bytes([ipp.TAG_KEYWORD]) + struct.pack(">H", 0) + struct.pack(">H", 10) + b"stationery"
+    out += bytes([ipp.TAG_END_COLLECTION]) + struct.pack(">H", 0) + struct.pack(">H", 0)
+    out.append(ipp.TAG_END)
+    pa = ipp.decode_response(bytes(out)).first(ipp.TAG_PRINTER)
+    assert pa["media-col"] == {"media-type": "stationery"}
+
+
+# --- devices ------------------------------------------------------------------
+
+@pytest.mark.parametrize("text,expected", [
+    ("192.168.1.5", ("192.168.1.5", None)),
+    ("printer:8631", ("printer", 8631)),
+    ("[fe80::1]:631", ("fe80::1", 631)),
+    ("fe80::1", ("fe80::1", None)),
+])
+def test_split_host_port(text, expected):
+    assert split_host_port(text) == expected
+
+
+@pytest.mark.parametrize("bad", ["", "a b", "x;rm", "http://x", "-x", "a..b", "x:99999"])
+def test_bad_hosts(bad):
+    with pytest.raises(DeviceError):
+        h, _ = split_host_port(bad)
+        normalize_host(h)
+
+
+def test_markers_mapping():
+    m = markers({"marker-names": ["K", "C"], "marker-levels": [5, -1], "marker-colors": ["#000000", "none"],
+                 "marker-types": ["toner", "toner"], "marker-low-levels": [10, 10]})
+    assert m[0]["level"] == 5 and m[0]["color"] == "#000000"
+    assert m[1]["level"] == -1 and m[1]["color"] == ""
+
+
+# --- PPD mapping -------------------------------------------------------------
+
+PPD = """*PPD-Adobe: "4.3"
+*OpenUI *PageSize: PickOne
+*DefaultPageSize: Letter
+*PageSize Letter/US Letter: ""
+*PageSize A4/A4: ""
+*CloseUI: *PageSize
+*OpenUI *InputSlot: PickOne
+*DefaultInputSlot: Tray1
+*InputSlot Auto/Automatic: ""
+*InputSlot Tray1/Tray 1: ""
+*InputSlot Tray2/Tray 2: ""
+*InputSlot ByPassTray/Multipurpose: ""
+*CloseUI: *InputSlot
+*OpenUI *ColorModel: PickOne
+*DefaultColorModel: RGB
+*ColorModel RGB/Color: ""
+*ColorModel Gray/Grayscale: ""
+*CloseUI: *ColorModel
+*OpenUI *Duplex: PickOne
+*DefaultDuplex: None
+*Duplex None/Off: ""
+*Duplex DuplexNoTumble/Long: ""
+*Duplex DuplexTumble/Short: ""
+*CloseUI: *Duplex
+"""
+
+
+def test_ppdize():
+    assert ppdize("by-pass-tray") == "ByPassTray"
+    assert ppdize("tray-2") == "Tray2"
+    assert ppdize("main") == "Main"
+
+
+def test_ppd_default_args_maps_all():
+    args, skipped = ppd_default_args(ppd_choices(PPD), {
+        "sides": "two-sided-long-edge", "print-color-mode": "monochrome",
+        "media-source": "tray-2", "media": "iso_a4_210x297mm"})
+    assert skipped == []
+    assert "Duplex=DuplexNoTumble" in args
+    assert "ColorModel=Gray" in args and "print-color-mode-default=monochrome" in args
+    assert "InputSlot=Tray2" in args
+    assert "PageSize=A4" in args
+
+
+def test_ppd_default_args_skips_unknown():
+    args, skipped = ppd_default_args(ppd_choices(PPD), {"media-source": "tray-9", "media": "iso_a3_297x420mm"})
+    assert args == [] and sorted(skipped) == ["media", "media-source"]
+
+
+def test_ppd_to_ipp():
+    defaults, choices = ppd_to_ipp(PPD)
+    assert defaults == {"media": "na_letter_8.5x11in", "media-source": "tray-1",
+                        "print-color-mode": "color", "sides": "one-sided"}
+    assert choices["media-source"] == ["auto", "tray-1", "tray-2", "by-pass-tray"]
+
+
+# --- input for lpadmin ---------------------------------------------------------
+
+@pytest.mark.parametrize("name,display,loc", [
+    ("a b", "x", ""), ("-x", "x", ""), ("ok", "-rm", ""), ("ok", "x'y", ""),
+    ("ok", "x\\y", ""), ("ok", "x,y", ""), ("ok", "x", "a\nb"), ("ok", "", ""),
+])
+def test_validate_rejects(name, display, loc):
+    with pytest.raises(CupsError):
+        Cups.validate(name, display, loc)
+
+
+def test_validate_accepts_umlauts():
+    Cups.validate("Kyocera-Fach2", "Kyocera Büro (Fach 2) & Co", "Raum 2.14, EG")
+
+
+# --- PowerShell ---------------------------------------------------------------
+
+def test_ps_quote_escapes_all_single_quotes():
+    assert winscript.ps_quote("a'b") == "'a''b'"
+    assert winscript.ps_quote("a\u2019b") == "'a\u2019\u2019b'"
+    assert winscript.ps_quote("x\ny") == "'xy'"
+
+
+def test_safe_title_blocks_comment_escape():
+    assert "#>" not in winscript.safe_title("Test #> Remove-Item C:\\ <#")
+
+
+def test_machine_script_contains_printers():
+    s = winscript.machine_script("Verwaltung", "druck.local", [
+        {"name": "Büro", "url": "http://druck.local:631/printers/Buero", "location": "EG"}], True)
+    assert "@{ Name = 'Büro'; Url = 'http://druck.local:631/printers/Buero'; Location = 'EG' }" in s
+    assert "$RemoveUnlisted = $true" in s
+    assert "Add-Printer -Name $p.Name -IppURL $p.Url" in s
+    de = winscript.machine_script("Verwaltung", "druck.local", [{"name": "x", "url": "u"}], False, "de")
+    assert "verteilung.log" in de and "$RemoveUnlisted = $false" in de
+
+
+def test_client_url_ipv6():
+    assert winscript.client_url("fe80::1", 631, "X") == "http://[fe80::1]:631/printers/X"
+
+
+# --- authentication ----------------------------------------------------------------
+
+def test_password_hash_and_session_flow():
+    from app.auth import Auth, hash_password, verify_password
+    from app.config import load
+    from app.db import Database
+    h = hash_password("richtig-langes-passwort")
+    assert verify_password("richtig-langes-passwort", h)
+    assert not verify_password("falsch", h)
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["SPOOLCENTER_DATA"] = d
+        cfg = load()
+        db = Database(os.path.join(d, "t.db"))
+        auth = Auth(db, cfg)
+        code = auth.ensure_setup_code()
+        assert code and auth.setup_required()
+        with pytest.raises(AppError) as e:
+            auth.complete_setup("wrong", "admin", "x" * 12)
+        assert e.value.key == "setup_code_wrong"
+        with pytest.raises(AppError):
+            auth.complete_setup(code, "admin", "short")
+        auth.complete_setup(code, "admin", "x" * 12)
+        assert not auth.setup_required()
+        with pytest.raises(AppError) as e:
+            auth.complete_setup(code, "admin2", "y" * 12)  # only once
+        assert e.value.key == "setup_done"
+        assert auth.authenticate("admin", "x" * 12) == "local"
+        assert auth.authenticate("ADMIN", "x" * 12) == "local"
+        assert auth.authenticate("admin", "y" * 12) is None
+        assert auth.authenticate("admin", "") is None
+        tok, s = auth.create_session("admin", "local")
+        assert auth.get_session(tok).csrf == s.csrf
+        auth.destroy_session(tok)
+        assert auth.get_session(tok) is None
+
+
+def test_rate_limiter_locks():
+    from app.auth import RateLimiter
+    rl = RateLimiter()
+    for _ in range(5):
+        rl.fail("ip:x")
+    assert rl.retry_after("ip:x") > 0
+    rl.success("ip:x")
+    assert rl.retry_after("ip:x") == 0
+
+
+def test_ldap_refuses_empty_password_and_plaintext():
+    from app.auth import ldap_authenticate
+    from app.config import load
+    os.environ.update(LDAP_URL="ldap://dc.example", LDAP_BASE_DN="DC=x", LDAP_ADMIN_GROUP="CN=g", LDAP_DOMAIN="x")
+    try:
+        cfg = load()
+        assert ldap_authenticate(cfg, "user", "") is False
+        assert ldap_authenticate(cfg, "user", "secret") is False  # ldap:// ohne StartTLS
+    finally:
+        for k in ("LDAP_URL", "LDAP_BASE_DN", "LDAP_ADMIN_GROUP", "LDAP_DOMAIN"):
+            os.environ.pop(k, None)
+
+
+# --- drivers ------------------------------------------------------------------
+
+LPINFO = """everywhere IPP Everywhere
+raw Raw Queue
+drv:///sample.drv/laserjet.ppd HP LaserJet Series PCL 4/5
+drv:///hpcups.drv/hp-laserjet_1320.ppd HP LaserJet 1320 Series, hpcups 3.23.12
+drv:///hpcups.drv/hp-laserjet_1320n.ppd HP LaserJet 1320n, hpcups 3.23.12
+lsb/usr/cupsfilters/Generic-PDF_Printer-PDF.ppd Generic PDF Printer
+-bad name with dash
+"""
+
+
+def test_parse_lpinfo_skips_special_and_bad():
+    names = [n for n, _ in parse_lpinfo(LPINFO)]
+    assert "everywhere" not in names and "raw" not in names
+    assert "drv:///hpcups.drv/hp-laserjet_1320.ppd" in names
+    assert not any(n.startswith("-") for n in names)
+
+
+def test_search_drivers_prefers_hpcups():
+    res = search_drivers(parse_lpinfo(LPINFO), "laserjet 1320")
+    assert res[0]["ppd"] == "drv:///hpcups.drv/hp-laserjet_1320.ppd"
+    assert len(res) == 2
+    assert search_drivers(parse_lpinfo(LPINFO), "") == []
+
+
+def test_model_driver_must_be_installed():
+    c = Cups("/nonexistent")
+    c._drivers = parse_lpinfo(LPINFO)
+    c._drivers_at = 10 ** 12  # treat the cache as fresh
+    assert c._model_arg("model", "drv:///hpcups.drv/hp-laserjet_1320.ppd", "socket://x") == \
+        "drv:///hpcups.drv/hp-laserjet_1320.ppd"
+    with pytest.raises(CupsError):
+        c._model_arg("model", "drv:///evil.ppd", "socket://x")
+    with pytest.raises(CupsError):
+        c._model_arg("model", "-m everywhere", "socket://x")
+    with pytest.raises(CupsError):
+        c._model_arg("everywhere", "", "socket://x")
+
+
+# --- translations ---------------------------------------------------------------
+
+def test_translations():
+    assert pick_lang("de", "en-US") == "de"
+    assert pick_lang(None, "de-DE,de;q=0.9,en;q=0.8") == "de"
+    assert pick_lang(None, "fr-FR") == "en"
+    assert pick_lang("xx", None) == "en"
+    assert tr("too_many_attempts", "de", seconds=5) == "Zu viele Versuche. Bitte 5 Sekunden warten."
+    assert AppError("password_short", n=12).text("en").startswith("The password must be at least 12")
+    assert AppError("tool_failed", raw="lpadmin said no").text("de") == "lpadmin said no"

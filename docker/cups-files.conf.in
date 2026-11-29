@@ -1,0 +1,10 @@
+# Rewritten by Spool Center at every start.
+SystemGroup lpadmin
+AccessLog stderr
+ErrorLog stderr
+PageLog stderr
+ServerRoot @SERVERROOT@
+# A neutral notice instead of the old CUPS start page
+DocumentRoot @DOCROOT@
+# Jobs and the log survive restarts and updates of the container
+RequestRoot @SPOOLDIR@

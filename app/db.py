@@ -1,0 +1,149 @@
+"""SQLite storage for the admin account, sessions, settings and templates.
+
+CUPS manages the printers themselves. This database only keeps what CUPS
+does not know (e.g. which driver path a queue was created with).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+from typing import Any
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS admin (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    username TEXT NOT NULL,
+    pw_hash TEXT NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    source TEXT NOT NULL,
+    csrf TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS queues (
+    name TEXT PRIMARY KEY,
+    driver TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    ppd TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    data TEXT NOT NULL
+);
+"""
+
+# Columns added after the first release: (table, column, definition)
+_MIGRATIONS = [
+    ("queues", "model", "TEXT NOT NULL DEFAULT ''"),
+    ("queues", "ppd", "TEXT NOT NULL DEFAULT ''"),
+]
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "public_host": "",        # address clients use to reach this server
+    "hide_job_names": True,   # hide document names in jobs and log
+}
+
+
+class Database:
+    def __init__(self, path: str):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA foreign_keys=ON")
+        self._conn.executescript(_SCHEMA)
+        self._migrate()
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+    def _migrate(self) -> None:
+        for table, column, definition in _MIGRATIONS:
+            cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+            if column not in cols:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+    def execute(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
+        with self._lock:
+            return self._conn.execute(sql, args)
+
+    def one(self, sql: str, args: tuple = ()) -> sqlite3.Row | None:
+        with self._lock:
+            return self._conn.execute(sql, args).fetchone()
+
+    def all(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(sql, args).fetchall()
+
+    # --- settings ---
+    def get_settings(self) -> dict[str, Any]:
+        result = dict(DEFAULT_SETTINGS)
+        for row in self.all("SELECT key, value FROM settings"):
+            if row["key"] in result:
+                try:
+                    result[row["key"]] = json.loads(row["value"])
+                except ValueError:
+                    pass
+        return result
+
+    def set_setting(self, key: str, value: Any) -> None:
+        if key not in DEFAULT_SETTINGS:
+            raise KeyError(key)
+        self.execute("INSERT INTO settings(key, value) VALUES(?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                     (key, json.dumps(value)))
+
+    # --- extra queue data ---
+    def queue_meta(self, name: str) -> dict[str, str] | None:
+        row = self.one("SELECT driver, model, ppd FROM queues WHERE name = ?", (name,))
+        return {"driver": row["driver"], "model": row["model"], "ppd": row["ppd"]} if row else None
+
+    def set_queue_meta(self, name: str, driver: str, now: int, model: str | None = None,
+                       ppd: str = "") -> None:
+        """Stores driver info. model=None keeps the stored device model."""
+        self.execute("INSERT INTO queues(name, driver, model, ppd, created) VALUES(?, ?, ?, ?, ?) "
+                     "ON CONFLICT(name) DO UPDATE SET driver = excluded.driver, ppd = excluded.ppd, "
+                     "model = CASE WHEN ? IS NULL THEN queues.model ELSE excluded.model END",
+                     (name, driver, model or "", ppd, now, model))
+
+    def delete_queue(self, name: str) -> None:
+        self.execute("DELETE FROM queues WHERE name = ?", (name,))
+
+    # --- templates for distribution scripts ---
+    def templates(self) -> list[dict[str, Any]]:
+        out = []
+        for row in self.all("SELECT id, name, data FROM templates ORDER BY name COLLATE NOCASE"):
+            try:
+                data = json.loads(row["data"])
+            except ValueError:
+                data = {}
+            out.append({"id": row["id"], "name": row["name"], **data})
+        return out
+
+    def save_template(self, tid: int | None, name: str, data: dict[str, Any]) -> int:
+        payload = json.dumps(data)
+        if tid is None:
+            cur = self.execute("INSERT INTO templates(name, data) VALUES(?, ?)", (name, payload))
+            return int(cur.lastrowid)
+        cur = self.execute("UPDATE templates SET name = ?, data = ? WHERE id = ?", (name, payload, tid))
+        if cur.rowcount == 0:
+            raise KeyError(tid)
+        return tid
+
+    def delete_template(self, tid: int) -> bool:
+        return self.execute("DELETE FROM templates WHERE id = ?", (tid,)).rowcount > 0
