@@ -1,6 +1,7 @@
 """Unit tests that need no running CUPS."""
 
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -352,3 +353,10 @@ def test_hostnames_rejects_odd_names(monkeypatch):
     monkeypatch.setattr(hostnames.socket, "getnameinfo", lambda sa, flags: ("<script>", "0"))
     hostnames._cache.clear()
     assert hostnames.resolve_many(["192.0.2.11"]) == {"192.0.2.11": ""}
+
+
+def test_index_links_assets_with_content_hash():
+    from app import main
+    html = main.INDEX_HTML
+    assert "@ASSETS@" not in html
+    assert re.search(r'app\.css\?v=[0-9a-f]{12}"', html) and re.search(r'app\.js\?v=[0-9a-f]{12}"', html)
