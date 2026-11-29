@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.2.1 – 2026-11-29
+
 - First public release.
 - Web interface in English and German.
 - Printers: query by IP, driverless queues (IPP Everywhere), drivers by model
