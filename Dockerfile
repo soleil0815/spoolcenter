@@ -8,6 +8,8 @@ FROM ${BASE_IMAGE}
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
+ # Security fixes newer than the base image (e.g. from trixie-security)
+ && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends \
         cups cups-client cups-filters cups-ipp-utils \
         printer-driver-hpcups \
@@ -16,6 +18,9 @@ RUN apt-get update \
         python3 python3-venv \
         ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/* \
+ # The ssl-cert package ships the same "snakeoil" key pair in every image; nothing here uses it
+ # (CUPS creates its own certificate under /data/cups)
+ && rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem \
  # Spool Center keeps its own CUPS configuration under /data/cups
  && rm -f /etc/cups/cupsd.conf /etc/cups/cups-files.conf \
  # Host names of clients: Bonjour (.local) also for link-local IPv6 addresses (Macs, iPhones)
@@ -29,7 +34,10 @@ RUN apt-get update \
 COPY requirements.txt /opt/spoolcenter/requirements.txt
 RUN python3 -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
- && /opt/venv/bin/pip install --no-cache-dir -r /opt/spoolcenter/requirements.txt
+ && /opt/venv/bin/pip install --no-cache-dir -r /opt/spoolcenter/requirements.txt \
+ # pip is not needed at run time; it vendors pkg_resources from setuptools 70.3.0 and lists it in
+ # its SBOM, which scanners report as CVE-2025-47273
+ && /opt/venv/bin/python -m pip uninstall -y pip
 
 COPY app /opt/spoolcenter/app
 COPY docker /opt/spoolcenter/docker
