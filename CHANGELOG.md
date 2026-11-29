@@ -17,5 +17,10 @@ added by the patch-day workflow.
 - Print log and jobs show the client's host name (DNS, or Bonjour for Macs
   and iPhones printing over link-local IPv6) instead of the raw address.
 - Own logo and a print-shop look (IBM Plex, ink and paper colours).
+- Browsers load changed styles and scripts right after an update (the asset
+  links carry a content hash instead of a fixed version).
+- Deployment page: a generated script no longer pushes the right column out
+  of the window.
+- Screenshots in the README, made reproducibly with simulated printers.
 - Licensed under the GNU AGPL v3 or later; version, license and source link
   are shown in the interface.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -16,7 +17,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -210,9 +211,22 @@ def public_host(request: Request) -> str:
 
 # --- pages -------------------------------------------------------------------------
 
+def _index_html() -> str:
+    """index.html with a content hash on the asset links, so browsers fetch changed files after an update."""
+    digest = hashlib.sha256()
+    for name in ("app.css", "i18n.js", "app.js"):
+        with open(os.path.join(STATIC, name), "rb") as f:
+            digest.update(f.read())
+    with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as f:
+        return f.read().replace("@ASSETS@", digest.hexdigest()[:12])
+
+
+INDEX_HTML = _index_html()
+
+
 @app.get("/", include_in_schema=False)
-def index() -> FileResponse:
-    return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-cache"})
+def index() -> HTMLResponse:
+    return HTMLResponse(INDEX_HTML, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/healthz", include_in_schema=False)

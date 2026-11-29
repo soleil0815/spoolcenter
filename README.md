@@ -10,6 +10,30 @@ The web interface is available in **English and German**.
 > **Note:** Spool Center was built primarily for my own use. If you use it,
 > you do so at your own risk.
 
+<p align="center">
+  <img src=".github/readme/printers-en.png" alt="Printers with supply levels, sharing switch and client address" width="100%"><br>
+  <sub>Printers with supply levels, sharing switch and the address for clients</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src=".github/readme/add-en.png" alt="Add printer – enter the address, Spool Center reads the rest"><br><sub>Add printer – enter the address, Spool Center reads the rest</sub></td>
+    <td width="50%"><img src=".github/readme/deploy-en.png" alt="Windows deployment – tick printers, get a script for Group Policy or Intune"><br><sub>Windows deployment – tick printers, get a script for Group Policy or Intune</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src=".github/readme/log-en.png" alt="Log – who printed how many pages from which computer"><br><sub>Log – who printed how many pages from which computer</sub></td>
+    <td width="50%"><img src=".github/readme/printers-de.png" alt="The same interface in German"><br><sub>The same interface in German</sub></td>
+  </tr>
+</table>
+
+<details>
+<summary>More screenshots of the German interface</summary>
+
+<img src=".github/readme/add-de.png" alt="Drucker hinzufügen" width="100%">
+<img src=".github/readme/deploy-de.png" alt="Verteilung – Skripte für Gruppenrichtlinien und Intune" width="100%">
+<img src=".github/readme/log-de.png" alt="Protokoll mit Rechnernamen" width="100%">
+</details>
+
 ## Features
 
 - **Query printers:** enter an IP or host name, Spool Center reads model,
@@ -180,6 +204,12 @@ docker build -t spoolcenter:dev .
 ```
 
 `tests/smoke.py` runs against a started container and is part of CI.
+
+**Screenshots on this page:** `python3 scripts/readme_screenshots.py --password …` (needs Playwright
+with Chromium) sets up neutral example printers – simulated by `scripts/ipp_sim.py`, no real printer
+needed – in a fresh test instance and renews the images in `.github/readme/` (English and German).
+The top of the script lists the example names and addresses it needs. Run it whenever the interface
+changes visibly.
 
 ## License
 
