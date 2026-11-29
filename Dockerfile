@@ -37,8 +37,8 @@ RUN python3 -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir -r /opt/spoolcenter/requirements.txt \
  # Not needed at run time (the venv may get an old setuptools from the system wheels)
  && { /opt/venv/bin/pip uninstall -y setuptools || true; } \
- && echo "Python packages left named setuptools:" \
- && (find / -xdev -name 'setuptools*' \( -name '*.dist-info' -o -name '*.egg-info' -o -name '*.whl' \) 2>/dev/null || true)
+ && echo "Package metadata naming setuptools:" \
+ && (grep -rIl --include=METADATA --include=PKG-INFO -e '^Name: setuptools' / 2>/dev/null || true)
 
 COPY app /opt/spoolcenter/app
 COPY docker /opt/spoolcenter/docker
