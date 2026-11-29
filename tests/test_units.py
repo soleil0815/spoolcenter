@@ -382,3 +382,13 @@ def test_remove_error_names_the_printer_not_the_error_record():
     m = winscript.machine_script("Office", "druck.local", [{"name": "A", "url": "u"}], True, "de")
     tail = m[m.index("if ($RemoveUnlisted)"):]
     assert "$Old = $_" in tail and "$($_.Name)" not in tail
+
+
+def test_windows_scripts_avoid_select_first():
+    # Select-Object -First stops the pipeline with an internal exception, which PowerShell logs as
+    # an error (event 4100) although nothing failed
+    m = winscript.machine_script("Office", "druck.local", [{"name": "A", "url": "u"}], True)
+    u = winscript.default_printer_script("Office", "A")
+    for s in (m, u):
+        assert "Select-Object" not in s
+    assert "$existing = @($Installed | Where-Object { $_.Name -eq $p.Name })[0]" in m
