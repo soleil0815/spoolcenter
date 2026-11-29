@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.2.2 – 2026-11-29
+
 - Windows scripts leave no warnings in the PowerShell log (event 4104):
   printers are read, added and removed through the CIM classes Win32_Printer
   and MSFT_Printer (AddByAdaptivePort, the method behind Add-Printer -IppURL)
