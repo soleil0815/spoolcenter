@@ -8,6 +8,8 @@ FROM ${BASE_IMAGE}
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
+ # Security fixes newer than the base image (e.g. from trixie-security)
+ && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends \
         cups cups-client cups-filters cups-ipp-utils \
         printer-driver-hpcups \
@@ -16,6 +18,9 @@ RUN apt-get update \
         python3 python3-venv \
         ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/* \
+ # The ssl-cert package ships the same "snakeoil" key pair in every image; nothing here uses it
+ # (CUPS creates its own certificate under /data/cups)
+ && rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem \
  # Spool Center keeps its own CUPS configuration under /data/cups
  && rm -f /etc/cups/cupsd.conf /etc/cups/cups-files.conf \
  # Host names of clients: Bonjour (.local) also for link-local IPv6 addresses (Macs, iPhones)
@@ -29,7 +34,11 @@ RUN apt-get update \
 COPY requirements.txt /opt/spoolcenter/requirements.txt
 RUN python3 -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
- && /opt/venv/bin/pip install --no-cache-dir -r /opt/spoolcenter/requirements.txt
+ && /opt/venv/bin/pip install --no-cache-dir -r /opt/spoolcenter/requirements.txt \
+ # Not needed at run time (the venv may get an old setuptools from the system wheels)
+ && { /opt/venv/bin/pip uninstall -y setuptools || true; } \
+ && echo "Python packages left named setuptools:" \
+ && (find / -xdev -name 'setuptools*' \( -name '*.dist-info' -o -name '*.egg-info' -o -name '*.whl' \) 2>/dev/null || true)
 
 COPY app /opt/spoolcenter/app
 COPY docker /opt/spoolcenter/docker
