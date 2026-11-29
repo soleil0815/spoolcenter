@@ -238,6 +238,11 @@ async function boot() {
   renderShell(app);
 }
 
+function brand() {
+  return h("div", { class: "brand" }, h("img", { src: "/static/icon.svg", alt: "" }),
+    h("span", {}, "Spool", h("span", { class: "word-2" }, " Center")));
+}
+
 /* AGPL section 13: every user can see the license and get the source code */
 function footer() {
   const i = state.info || {};
@@ -250,7 +255,7 @@ function footer() {
 function authCard(title, intro, form) {
   return h("div", { class: "auth" }, h("div", { class: "card" },
     h("div", { class: "row", style: "justify-content:space-between;align-items:flex-start" },
-      h("div", { class: "brand" }, h("img", { src: "/static/icon.svg", alt: "" }), "Spool Center"), langSelect()),
+      brand(), langSelect()),
     h("h1", {}, title), h("p", { class: "muted" }, intro), form, footer()));
 }
 
@@ -306,7 +311,7 @@ function renderShell(app) {
     icon("logout"), t("shell.logout"));
   app.replaceChildren(h("div", { class: "shell" },
     h("aside", { class: "side" },
-      h("div", { class: "brand" }, h("img", { src: "/static/icon.svg", alt: "" }), "Spool Center"),
+      brand(), h("div", { class: "cmyk", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")),
       nav, h("div", { class: "spacer" }),
       h("div", { class: "who" }, h("div", {}, t("shell.signed_in"), " ", h("strong", {}, state.user)),
         h("div", { class: "row", style: "margin-top:8px" }, logout, langSelect()), footer())),
@@ -390,7 +395,7 @@ function printerCard(p) {
     p.location ? [h("dt", {}, t("pr.location")), h("dd", {}, p.location)] : null,
     h("dt", {}, t("pr.jobs")), h("dd", {}, p.queued ? t("pr.jobs_n", { n: p.queued }) : t("common.none")));
   const drvKey = { everywhere: "drv.everywhere", postscript: "drv.postscript", raw: "drv.raw", model: "drv.model" }[p.driver];
-  return h("article", { class: "card pcard" },
+  return h("article", { class: "card pcard st-" + cls },
     h("div", { class: "top" },
       h("div", {}, h("div", { class: "title" }, p.display), h("div", { class: "sub" }, p.model || "")),
       h("div", { class: "row", style: "flex-wrap:nowrap" }, h("span", { class: "pill " + cls }, text), menu)),
@@ -719,6 +724,14 @@ async function pageJobs(main) {
   state.timer = setInterval(render, 5000);
 }
 
+/* Host name if known (DNS/Bonjour), the address below it in small print */
+function hostCell(j, small) {
+  if (!j.host && !j.host_name) return small ? null : "–";
+  const name = j.host_name ? h("div", { class: small ? "small" : null }, j.host_name) : null;
+  const addr = j.host && j.host !== j.host_name ? h("div", { class: "small muted mono-addr", title: j.host }, j.host) : null;
+  return h("div", {}, name, addr);
+}
+
 function jobRow(j, hidden) {
   const act = async (action, target) => {
     try { await api("POST", `/api/jobs/${j.id}/action`, { action, target: target || "" }); toast(t("common.done")); go("jobs"); }
@@ -732,7 +745,7 @@ function jobRow(j, hidden) {
   return h("tr", {},
     h("td", {}, j.id),
     hidden ? null : h("td", {}, j.title || "–"),
-    h("td", {}, j.user || "–", j.host ? h("div", { class: "small muted" }, j.host) : null),
+    h("td", {}, j.user || "–", hostCell(j, true)),
     h("td", {}, disp),
     h("td", {}, jobPill(j.state), j.message ? h("div", { class: "small muted" }, j.message) : null),
     h("td", {}, fmtTime(j.created)),
@@ -766,14 +779,14 @@ async function pageLog(main) {
   const names = Object.fromEntries(state.printers.map(p => [p.name, p.display]));
   const draw = () => {
     const q = search.value.trim().toLowerCase();
-    const rows = data.jobs.filter(j => !q || [j.user, j.host, j.printer, names[j.printer] || "", j.title].join(" ").toLowerCase().includes(q));
+    const rows = data.jobs.filter(j => !q || [j.user, j.host, j.host_name, j.printer, names[j.printer] || "", j.title].join(" ").toLowerCase().includes(q));
     const pages = rows.reduce((a, j) => a + (j.pages || 0), 0);
     sum.textContent = t("log.sum", { jobs: rows.length, jobs_word: t(rows.length === 1 ? "log.job1" : "log.jobs"),
       pages, pages_word: t(pages === 1 ? "log.page1" : "log.pages_w") }) + (data.titles_hidden ? t("log.hidden") : "");
     if (!rows.length) { body.replaceChildren(h("tr", {}, h("td", { colspan: "8", class: "muted", style: "text-align:center;padding:30px" }, t("log.empty")))); return; }
     body.replaceChildren(...rows.slice(0, 500).map(j => h("tr", {},
       h("td", {}, j.id), h("td", {}, fmtTime(j.completed || j.created)), h("td", {}, j.user || "–"),
-      h("td", {}, j.host || "–"), h("td", {}, names[j.printer] || j.printer), data.titles_hidden ? null : h("td", {}, j.title || "–"),
+      h("td", {}, hostCell(j)), h("td", {}, names[j.printer] || j.printer), data.titles_hidden ? null : h("td", {}, j.title || "–"),
       h("td", { class: "num" }, j.pages || 0), h("td", {}, jobPill(j.state)))));
   };
   search.addEventListener("input", draw);

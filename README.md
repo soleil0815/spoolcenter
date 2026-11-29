@@ -30,7 +30,8 @@ The web interface is available in **English and German**.
   ("Administration", "Lab" …).
 - **Supply levels:** toner, drum etc. as bars, if the printer reports them via IPP.
 - **Jobs:** hold, resume, cancel, redirect to another printer.
-- **Log:** who printed how many pages when, exportable as CSV. Document names
+- **Log:** who printed how many pages when and from which computer (host name via DNS or Bonjour),
+  exportable as CSV. Document names
   are hidden by default (privacy).
 - **Backup:** printers, defaults, settings and templates as a file.
 - **Sign-in:** local admin (always available, also as emergency login),
@@ -191,6 +192,9 @@ under the same license. Spool Center comes with no warranty.
 
 Version, license and a link to the source code are shown at the bottom of the sidebar and on the sign-in page.
 Anyone running a **modified** version sets the address of their own source code with `SOURCE_URL` in `.env`.
+
+The bundled IBM Plex fonts are licensed under the SIL Open Font License 1.1
+([app/static/fonts/OFL-IBM-Plex.txt](app/static/fonts/OFL-IBM-Plex.txt)).
 
 Security problems: see [SECURITY.md](SECURITY.md).
 

@@ -60,6 +60,9 @@ chmod 0710 "$SPOOLDIR"
 chmod 1770 "$SPOOLDIR/tmp"
 if [ -n "$APP_USER" ]; then
     chown "$APP_USER:$APP_USER" "$DATA/app"
+    # The web interface must be able to reach data/app: the data folder needs the search bit
+    # (a folder created with 0700, e.g. by mktemp, would lock it out)
+    chmod a+x "$DATA"
 fi
 chmod 0700 "$DATA/app"
 

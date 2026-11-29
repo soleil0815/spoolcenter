@@ -12,12 +12,14 @@ RUN apt-get update \
         cups cups-client cups-filters cups-ipp-utils \
         printer-driver-hpcups \
         ghostscript poppler-utils fonts-dejavu-core \
-        avahi-daemon dbus \
+        avahi-daemon dbus libnss-mdns \
         python3 python3-venv \
         ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/* \
  # Spool Center keeps its own CUPS configuration under /data/cups
  && rm -f /etc/cups/cupsd.conf /etc/cups/cups-files.conf \
+ # Host names of clients: Bonjour (.local) also for link-local IPv6 addresses (Macs, iPhones)
+ && sed -i 's/^hosts:.*/hosts:          files mdns_minimal [NOTFOUND=return] dns/' /etc/nsswitch.conf \
  # Avahi: announce services only, reveal nothing about the host
  && sed -i -e 's/^#\?publish-workstation=.*/publish-workstation=no/' \
            -e 's/^#\?publish-hinfo=.*/publish-hinfo=no/' /etc/avahi/avahi-daemon.conf \

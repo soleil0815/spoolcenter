@@ -5,6 +5,7 @@
 set -eu
 img="${1:?usage: smoke.sh <image>}"
 data="$(mktemp -d)"
+chmod 0755 "$data"   # like a normal ./data folder (mktemp creates 0700)
 name="spoolcenter-smoke-$$"
 cleanup() {
   docker rm -f "$name" >/dev/null 2>&1 || true

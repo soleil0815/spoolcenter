@@ -14,5 +14,8 @@ added by the patch-day workflow.
   export, backup and restore.
 - Windows deployment scripts for Group Policy and Intune, with templates.
 - Local admin and optional Active Directory sign-in.
+- Print log and jobs show the client's host name (DNS, or Bonjour for Macs
+  and iPhones printing over link-local IPv6) instead of the raw address.
+- Own logo and a print-shop look (IBM Plex, ink and paper colours).
 - Licensed under the GNU AGPL v3 or later; version, license and source link
   are shown in the interface.

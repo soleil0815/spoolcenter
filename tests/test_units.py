@@ -320,3 +320,35 @@ def test_source_url_only_plain_http_links():
     assert _source_url("") == DEFAULT_SOURCE_URL
     assert _source_url("javascript:alert(1)") == DEFAULT_SOURCE_URL
     assert _source_url('https://x.example/"><script>') == DEFAULT_SOURCE_URL
+
+
+# --- host names of print clients ---------------------------------------------------
+
+def test_cups_ipv6_address_is_made_readable():
+    from app import hostnames
+    assert hostnames.display_address("[v1.fe80::1c45:19ee:f181:77bd+eth0]") == "fe80::1c45:19ee:f181:77bd%eth0"
+    assert hostnames.display_address("192.0.2.10") == "192.0.2.10"
+    addr, _ = hostnames.normalize("[v1.fe80::1+nosuchif0]")
+    assert addr == "fe80::1"
+
+
+def test_hostnames_names_loopback_and_cache(monkeypatch):
+    from app import hostnames
+    calls = []
+
+    def fake(sa, flags):
+        calls.append(sa)
+        return ("pc-0001.firma.local.", "0")
+    monkeypatch.setattr(hostnames.socket, "getnameinfo", fake)
+    hostnames._cache.clear()
+    res = hostnames.resolve_many(["192.0.2.10", "127.0.0.1", "localhost", "192.0.2.10"])
+    assert res == {"192.0.2.10": "pc-0001.firma.local", "127.0.0.1": "localhost", "localhost": "localhost"}
+    hostnames.resolve_many(["192.0.2.10"])
+    assert len(calls) == 1  # cached
+
+
+def test_hostnames_rejects_odd_names(monkeypatch):
+    from app import hostnames
+    monkeypatch.setattr(hostnames.socket, "getnameinfo", lambda sa, flags: ("<script>", "0"))
+    hostnames._cache.clear()
+    assert hostnames.resolve_many(["192.0.2.11"]) == {"192.0.2.11": ""}
