@@ -310,3 +310,13 @@ def test_translations():
     assert tr("too_many_attempts", "de", seconds=5) == "Zu viele Versuche. Bitte 5 Sekunden warten."
     assert AppError("password_short", n=12).text("en").startswith("The password must be at least 12")
     assert AppError("tool_failed", raw="lpadmin said no").text("de") == "lpadmin said no"
+
+
+# --- license / source link (AGPL section 13) ------------------------------------
+
+def test_source_url_only_plain_http_links():
+    from app.config import DEFAULT_SOURCE_URL, _source_url
+    assert _source_url("https://git.example.org/me/spoolcenter") == "https://git.example.org/me/spoolcenter"
+    assert _source_url("") == DEFAULT_SOURCE_URL
+    assert _source_url("javascript:alert(1)") == DEFAULT_SOURCE_URL
+    assert _source_url('https://x.example/"><script>') == DEFAULT_SOURCE_URL

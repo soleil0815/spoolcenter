@@ -233,3 +233,5 @@ pre.code { margin: 0; padding: 14px; background: var(--panel-2); border: 1px sol
 
 select.langsel { width: auto; padding: 5px 8px; font-size: 13px; }
 select[size] { padding: 4px; }
+.foot-info { margin-top: 14px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.foot-info a { color: var(--muted); }

@@ -34,14 +34,19 @@ COPY docker /opt/spoolcenter/docker
 RUN chmod 0755 /opt/spoolcenter/docker/entrypoint.sh \
  && /opt/venv/bin/python -m compileall -q /opt/spoolcenter/app
 
+# Version and build name, set by the release / security update workflows ("dev" for local builds)
+ARG VERSION=dev
 ENV PATH="/opt/venv/bin:${PATH}" \
+    SPOOLCENTER_VERSION=${VERSION} \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     TZ=Etc/UTC
 
 LABEL org.opencontainers.image.title="Spool Center" \
       org.opencontainers.image.description="Modern CUPS print server with a web interface" \
-      org.opencontainers.image.source="https://github.com/soleil0815/spoolcenter"
+      org.opencontainers.image.source="https://github.com/soleil0815/spoolcenter" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later" \
+      org.opencontainers.image.version="${VERSION}"
 
 VOLUME ["/data"]
 EXPOSE 631 8631

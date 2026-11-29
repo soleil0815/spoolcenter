@@ -255,6 +255,8 @@ def state(request: Request) -> dict[str, Any]:
         "source": s.source if s else None,
         "csrf": s.csrf if s else None,
         "ldap": CFG.ldap_enabled,
+        "license": "AGPL-3.0-or-later",
+        "source_url": CFG.source_url,
     }
 
 

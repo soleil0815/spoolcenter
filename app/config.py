@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-VERSION = "0.2.0"
+# Set by the release workflow at build time (Docker build argument VERSION)
+VERSION = os.environ.get("SPOOLCENTER_VERSION", "").strip() or "dev"
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -40,6 +41,7 @@ class Config:
     ldap_tls_verify: bool
     ldap_starttls: bool
     paper: str
+    source_url: str
 
     @property
     def paper_media(self) -> str:
@@ -68,4 +70,16 @@ def load() -> Config:
         ldap_tls_verify=_bool("LDAP_TLS_VERIFY", True),
         ldap_starttls=_bool("LDAP_STARTTLS", False),
         paper=os.environ.get("PAPER_SIZE", "a4").strip().lower(),
+        source_url=_source_url(os.environ.get("SOURCE_URL", "")),
     )
+
+
+DEFAULT_SOURCE_URL = "https://github.com/soleil0815/spoolcenter"
+
+
+def _source_url(value: str) -> str:
+    """Where users get the source code (AGPL section 13). Only plain http(s) URLs."""
+    value = value.strip()
+    if value.startswith(("https://", "http://")) and not any(c in value for c in " \"<>'"):
+        return value[:300]
+    return DEFAULT_SOURCE_URL

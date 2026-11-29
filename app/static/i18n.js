@@ -105,6 +105,7 @@ const I18N = {
     "set.web_port": "Web interface", "set.supplies": "Supply levels", "set.every": "every {n} minutes",
     "set.ad": "Active Directory", "set.ad_on": "active ({url}, group {group})", "set.ad_off": "off (LDAP_* in the .env)",
     "set.version": "Version",
+    "foot.license": "Free software under the AGPL-3.0", "foot.source": "Source code",
   },
   de: {
     "app.needs_js": "Spool Center braucht JavaScript.",
@@ -209,6 +210,7 @@ const I18N = {
     "set.web_port": "Weboberfläche", "set.supplies": "Füllstände", "set.every": "alle {n} Minuten",
     "set.ad": "Active Directory", "set.ad_on": "aktiv ({url}, Gruppe {group})", "set.ad_off": "aus (LDAP_* in der .env)",
     "set.version": "Version",
+    "foot.license": "Freie Software unter der AGPL-3.0", "foot.source": "Quellcode",
   },
 };
 

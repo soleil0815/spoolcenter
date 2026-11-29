@@ -3,7 +3,7 @@
 
 // ---------------------------------------------------------------- helpers ---
 
-const state = { csrf: null, user: null, source: null, page: "printers", printers: [], timer: null, lang: "en" };
+const state = { csrf: null, user: null, source: null, page: "printers", printers: [], timer: null, lang: "en", info: {} };
 
 function initLang() {
   let saved = null;
@@ -231,17 +231,27 @@ async function boot() {
   let st;
   try { st = await api("GET", "/api/state"); }
   catch (e) { app.replaceChildren(h("div", { class: "auth" }, h("div", { class: "card" }, h("p", {}, t("err.server", { msg: e.message }))))); return; }
+  state.info = st;
   if (st.setup_required) return renderSetup(app);
   if (!st.authenticated) return renderLogin(app, st);
   state.csrf = st.csrf; state.user = st.user; state.source = st.source;
   renderShell(app);
 }
 
+/* AGPL section 13: every user can see the license and get the source code */
+function footer() {
+  const i = state.info || {};
+  return h("div", { class: "foot-info" },
+    h("div", {}, "Spool Center " + (i.version || "")),
+    h("div", {}, t("foot.license"), " · ",
+      h("a", { href: i.source_url || "https://github.com/soleil0815/spoolcenter", target: "_blank", rel: "noopener noreferrer" }, t("foot.source"))));
+}
+
 function authCard(title, intro, form) {
   return h("div", { class: "auth" }, h("div", { class: "card" },
     h("div", { class: "row", style: "justify-content:space-between;align-items:flex-start" },
       h("div", { class: "brand" }, h("img", { src: "/static/icon.svg", alt: "" }), "Spool Center"), langSelect()),
-    h("h1", {}, title), h("p", { class: "muted" }, intro), form));
+    h("h1", {}, title), h("p", { class: "muted" }, intro), form, footer()));
 }
 
 function renderSetup(app) {
@@ -299,7 +309,7 @@ function renderShell(app) {
       h("div", { class: "brand" }, h("img", { src: "/static/icon.svg", alt: "" }), "Spool Center"),
       nav, h("div", { class: "spacer" }),
       h("div", { class: "who" }, h("div", {}, t("shell.signed_in"), " ", h("strong", {}, state.user)),
-        h("div", { class: "row", style: "margin-top:8px" }, logout, langSelect()))),
+        h("div", { class: "row", style: "margin-top:8px" }, logout, langSelect()), footer())),
     h("main", { class: "main" })));
   const fromHash = location.hash.replace("#", "");
   go(PAGES.some(p => p[0] === fromHash) ? fromHash : "printers");
