@@ -1,5 +1,7 @@
 # Spool Center
 
+Changes: see [CHANGELOG.md](CHANGELOG.md). · [Deutsche Version](README.de.md)
+
 A modern print server built on CUPS – with a web interface that is actually
 pleasant to use. Enter a printer's IP address, Spool Center reads model, trays,
 duplex and supply levels by itself, shares the queue on the network and
@@ -25,14 +27,6 @@ The web interface is available in **English and German**.
     <td width="50%"><img src=".github/readme/printers-de.png" alt="The same interface in German"><br><sub>The same interface in German</sub></td>
   </tr>
 </table>
-
-<details>
-<summary>More screenshots of the German interface</summary>
-
-<img src=".github/readme/add-de.png" alt="Drucker hinzufügen" width="100%">
-<img src=".github/readme/deploy-de.png" alt="Verteilung – Skripte für Gruppenrichtlinien und Intune" width="100%">
-<img src=".github/readme/log-de.png" alt="Protokoll mit Rechnernamen" width="100%">
-</details>
 
 ## Features
 
@@ -86,8 +80,8 @@ Images are built for `linux/amd64` and `linux/arm64`.
 |---|---|
 | `latest` | newest version including its newest security update – recommended |
 | `0.2` | newest build of a minor version |
-| `0.2.0` | exactly this release |
-| `0.2.0-s1`, `-s2` … | security updates of a release: same program, newer packages |
+| `0.2.1` | exactly this release |
+| `0.2.1-s1`, `-s2` … | security updates of a release: same program, newer packages |
 
 New versions are published by hand (release workflow). Once a month, on **patch day** (the second Tuesday),
 the image of the newest release is rebuilt with the latest Debian and Python packages, tested and published as
@@ -130,7 +124,8 @@ Wi-Fi add printers by their address.
 - Log on the client: `%ProgramData%\SpoolCenter\deployment.log`
   (`verteilung.log` for scripts generated in German).
 - **Default printer script:** the default printer is a per-user setting on
-  Windows, so use this one as a user logon script.
+  Windows, so use this one as a user logon script. It appears as a second tab
+  when a default printer is selected.
 - Scripts are generated in the language of the web interface and saved as
   UTF-8 with BOM so that Windows PowerShell 5.1 reads non-ASCII names correctly.
 

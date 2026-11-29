@@ -1,0 +1,239 @@
+# Spool Center
+
+Änderungen siehe [CHANGELOG.md](CHANGELOG.md) (englisch). · [English version](README.md)
+
+Ein moderner Druckserver auf Basis von CUPS – mit einer Weboberfläche, die
+sich angenehm bedienen lässt. IP-Adresse eines Druckers eingeben, Spool Center
+liest Modell, Fächer, Duplex und Füllstände selbst aus, gibt die Warteschlange
+im Netz frei und erzeugt fertige Skripte, die die Drucker auf Windows-Rechnern
+einrichten.
+
+Die Weboberfläche gibt es auf **Deutsch und Englisch**.
+
+> **Hinweis:** Spool Center ist in erster Linie für den eigenen Gebrauch
+> entstanden. Die Nutzung erfolgt auf eigene Verantwortung.
+
+<p align="center">
+  <img src=".github/readme/printers-de.png" alt="Drucker mit Füllständen, Freigabeschalter und Adresse für Clients" width="100%"><br>
+  <sub>Drucker mit Füllständen, Freigabeschalter und der Adresse für Clients</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src=".github/readme/add-de.png" alt="Drucker hinzufügen – Adresse eingeben, den Rest liest Spool Center aus"><br><sub>Drucker hinzufügen – Adresse eingeben, den Rest liest Spool Center aus</sub></td>
+    <td width="50%"><img src=".github/readme/deploy-de.png" alt="Verteilung – Drucker ankreuzen, Skript für Gruppenrichtlinie oder Intune erhalten"><br><sub>Verteilung – Drucker ankreuzen, Skript für Gruppenrichtlinie oder Intune erhalten</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src=".github/readme/log-de.png" alt="Protokoll – wer hat wann von welchem Rechner wie viele Seiten gedruckt"><br><sub>Protokoll – wer hat wann von welchem Rechner wie viele Seiten gedruckt</sub></td>
+    <td width="50%"><img src=".github/readme/printers-en.png" alt="Dieselbe Oberfläche auf Englisch"><br><sub>Dieselbe Oberfläche auf Englisch</sub></td>
+  </tr>
+</table>
+
+## Funktionen
+
+- **Drucker abfragen:** IP oder Hostname eingeben, Spool Center liest Modell,
+  Papierfächer, Formate, Duplex, Farbe und Status per IPP aus.
+- **Ohne Treiber:** Warteschlangen per IPP Everywhere, keine Herstellertreiber nötig.
+- **Treiber nach Modell:** Für ältere Drucker (z. B. am Port 9100 eines Routers)
+  lassen sich die installierten Treiber nach Modell durchsuchen – inklusive des
+  HP-Treibers hpcups für praktisch alle HP-Drucker. Der Treiber lässt sich
+  später wechseln, ohne die Warteschlange neu anzulegen.
+- **Eine Warteschlange pro Fach:** Voreinstellungen (Fach, Format, Duplex,
+  Farbe) pro Warteschlange, z. B. „Kyocera Fach 2 – Farbe – Duplex“.
+- **Freigabeschalter:** Freigegebene Drucker werden per Bonjour/AirPrint
+  angekündigt. Macs, iPhones und iPads finden sie ohne Treiber.
+- **Verteilung für Windows:** Drucker ankreuzen, Skript erzeugen, fertig. Für
+  Gruppenrichtlinien (Computer-Startskript) und Intune. Es darf bei jedem Start
+  laufen, bemerkt geänderte Adressen und kann alte Drucker entfernen. Ein
+  zweites kleines Skript setzt auf Wunsch den Standarddrucker. Zusammenstellungen
+  lassen sich als Vorlagen speichern („Verwaltung“, „Labor“ …).
+- **Füllstände:** Toner, Trommel usw. als Balken, wenn der Drucker sie per IPP meldet.
+- **Aufträge:** anhalten, fortsetzen, abbrechen, auf einen anderen Drucker umleiten.
+- **Protokoll:** wer hat wann von welchem Rechner wie viele Seiten gedruckt
+  (Rechnername per DNS oder Bonjour), als CSV exportierbar. Dokumentnamen sind
+  standardmäßig ausgeblendet (Datenschutz).
+- **Sicherung:** Drucker, Voreinstellungen, Einstellungen und Vorlagen als Datei.
+- **Anmeldung:** lokaler Admin (immer verfügbar, auch als Notfallzugang),
+  optional Active Directory.
+
+## Schnellstart
+
+Auf dem Server werden nur `docker-compose.yml` und `.env` gebraucht:
+
+```sh
+mkdir spoolcenter && cd spoolcenter
+curl -fsSLO https://raw.githubusercontent.com/soleil0815/spoolcenter/main/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/soleil0815/spoolcenter/main/.env.example
+docker compose up -d
+docker compose logs spoolcenter | grep "setup code"
+```
+
+Danach `http://SERVER-IP:8631` öffnen, den Einrichtungscode eingeben und das
+Admin-Konto anlegen. Der Code steht auch in `data/app/setup-code.txt` und wird
+ungültig, sobald der Admin angelegt ist.
+
+Updates: `docker compose pull && docker compose up -d` (oder per Dockhand/Watchtower).
+Die Images gibt es für `linux/amd64` und `linux/arm64`.
+
+### Versionen und Sicherheitsupdates
+
+| Tag | Bedeutung |
+|---|---|
+| `latest` | neueste Version mit ihrem neuesten Sicherheitsupdate – empfohlen |
+| `0.2` | neuester Stand einer Minor-Version |
+| `0.2.1` | genau dieses Release |
+| `0.2.1-s1`, `-s2` … | Sicherheitsupdates eines Releases: gleiches Programm, neuere Pakete |
+
+Neue Versionen werden von Hand veröffentlicht (Release-Workflow). Einmal im Monat, am **Patchday** (zweiter
+Dienstag), wird das Image des neuesten Releases mit den aktuellen Debian- und Python-Paketen neu gebaut,
+getestet und als `<version>-s<n>` veröffentlicht – nur wenn sich tatsächlich etwas geändert hat. Das
+veröffentlichte Image wird täglich auf bekannte Schwachstellen geprüft. Änderungen stehen in
+[CHANGELOG.md](CHANGELOG.md).
+
+### Voraussetzungen
+
+- Linux-Server oder NAS mit Docker (Host-Netzwerk ist nötig).
+- Die Ports **631** (Drucken) und **8631** (Weboberfläche) müssen frei sein.
+  Ist CUPS auf dem Server installiert, muss es vollständig weg – unter
+  Debian/Ubuntu reicht es nicht, das Paket `cups` zu entfernen:
+  `sudo apt remove cups-daemon cups-browsed` und, falls Port 631 weiter belegt ist,
+  `sudo systemctl disable --now cups.socket cups.service`.
+- Läuft auf dem Server schon ein `avahi-daemon` (viele Linux-Desktops, Synology
+  mit eingeschaltetem Bonjour), `BONJOUR=host` setzen und in `docker-compose.yml`
+  die Zeile mit `/run/dbus` einkommentieren. Sonst konkurrieren zwei
+  mDNS-Dienste miteinander.
+- Firewall: TCP 631 und 8631, UDP 5353 für Bonjour.
+
+## Drucker auf den Clients einrichten
+
+| Client | So geht's |
+|---|---|
+| Windows 10/11 | Skript aus „Verteilung“ (GPO/Intune) oder von Hand: *Drucker hinzufügen → „Freigegebenen Drucker über den Namen auswählen“* mit der angezeigten Adresse `http://server:631/printers/NAME` |
+| macOS, iPhone, iPad | finden freigegebene Drucker von selbst (Bonjour/AirPrint, gleiches Subnetz) |
+| Linux | per Bonjour oder `ipp://server:631/printers/NAME` |
+
+Bonjour reicht nur bis zur Grenze des Subnetzes. In anderen VLANs oder im
+Gäste-WLAN die Drucker über ihre Adresse hinzufügen.
+
+### Die Windows-Skripte im Detail
+
+- **Hauptskript:** richtet die Drucker für den ganzen Rechner mit
+  `Add-Printer -IppURL` und dem eingebauten IPP-Klassentreiber ein. Es braucht
+  Administratorrechte, gehört also als *Computer-Startskript* in die
+  Gruppenrichtlinie (läuft als SYSTEM) oder als Intune-Plattformskript in den
+  Systemkontext – nicht als Anmeldeskript der Benutzer.
+- Das Skript erkennt „seine“ Drucker am Kommentar („Spool Center …“). Andere
+  Drucker mit gleichem Namen fasst es nie an. „Nicht mehr enthaltene Drucker
+  entfernen“ löscht nur Spool-Center-Drucker dieses Servers.
+- Protokoll auf dem Client: `%ProgramData%\SpoolCenter\verteilung.log`
+  (`deployment.log` bei auf Englisch erzeugten Skripten).
+- **Skript für den Standarddrucker:** Der Standarddrucker ist unter Windows
+  eine Einstellung pro Benutzer, dieses Skript gehört daher als Anmeldeskript
+  in die Benutzerkonfiguration. Es erscheint als zweiter Reiter, wenn ein
+  Standarddrucker ausgewählt ist.
+- Skripte werden in der Sprache der Weboberfläche erzeugt und als UTF-8 mit BOM
+  gespeichert, damit Windows PowerShell 5.1 Umlaute in Namen richtig liest.
+
+## Einstellungen (.env)
+
+Alle Werte mit Erklärung stehen in `.env.example`. Die wichtigsten:
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `WEB_PORT` | 8631 | Port der Weboberfläche |
+| `CUPS_PORT` | 631 | Druckport für die Clients |
+| `BONJOUR` | true | `true`, `host` oder `false` |
+| `ALLOW_FROM` | all | wer drucken darf, z. B. `192.168.10.0/24` |
+| `JOB_HISTORY` | 30d | Aufbewahrung des Protokolls |
+| `PAPER_SIZE` | a4 | Standardpapier für neue Warteschlangen (`a4`, `letter`, leer) |
+| `POLL_INTERVAL` | 300 | Abfrage der Füllstände in Sekunden |
+| `TRUST_PROXY` | false | hinter einem Reverse Proxy auf `true` setzen |
+| `LDAP_*` | leer | Active Directory, siehe unten |
+
+### Active Directory
+
+```env
+LDAP_URL=ldaps://dc1.firma.local
+LDAP_DOMAIN=firma.local
+LDAP_BASE_DN=DC=firma,DC=local
+LDAP_ADMIN_GROUP=CN=Druck-Admins,OU=Gruppen,DC=firma,DC=local
+```
+
+Alle Mitglieder der Gruppe dürfen sich anmelden, verschachtelte Gruppen
+eingeschlossen. Passwörter gehen nur verschlüsselt zum Domänencontroller
+(`ldaps://` oder `LDAP_STARTTLS=true`). Bei einer eigenen Zertifizierungsstelle
+die CA-Datei nach `data/` legen und `LDAP_CA_FILE=/data/firma-ca.pem` setzen.
+
+### Hinter einem Reverse Proxy
+
+Spool Center selbst spricht HTTP. Für HTTPS einen Reverse Proxy davorsetzen und
+`TRUST_PROXY=true` setzen, damit Cookies als `Secure` markiert werden und
+Herkunftsprüfung und Anmeldebremse den echten Client sehen. Port 8631 dann in
+der Firewall nur für den Proxy öffnen.
+
+## Daten
+
+Alles liegt in `./data`:
+
+| Ordner | Inhalt |
+|---|---|
+| `data/cups` | CUPS-Konfiguration, Warteschlangen, Druckerbeschreibungen |
+| `data/spool` | wartende Aufträge und das Auftragsprotokoll |
+| `data/app` | Admin-Konto, Sitzungen, Einstellungen, Vorlagen |
+
+Spool Center schreibt die CUPS-Konfigurationsdateien bei jedem Start neu;
+Einstellungen gehören in die `.env`.
+
+## Sicherheit
+
+- CUPS wird ausschließlich über seinen lokalen Socket verwaltet. Die alte
+  CUPS-Weboberfläche ist abgeschaltet, und CUPS lehnt Verwaltungsanfragen aus
+  dem Netz ab.
+- Admin-Passwörter mit scrypt gehasht, serverseitige Sitzungen, Cookies mit
+  `HttpOnly` und `SameSite=Strict`, CSRF-Token und Herkunftsprüfung bei jeder
+  Änderung, Bremse nach wiederholten Fehlanmeldungen.
+- Strenge Content Security Policy, keine externen Skripte oder Schriften.
+- Die Weboberfläche läuft als eigener Benutzer ohne Root-Rechte.
+
+## Entwicklung
+
+```sh
+pip install -r requirements.txt pytest pyflakes
+python -m pytest -q
+docker build -t spoolcenter:dev .
+```
+
+`tests/smoke.py` läuft gegen einen gestarteten Container und gehört zur CI.
+
+**Screenshots auf dieser Seite:** `python3 scripts/readme_screenshots.py --password …` (braucht Playwright
+mit Chromium) legt in einer frischen Testinstanz neutrale Beispieldrucker an – simuliert von
+`scripts/ipp_sim.py`, kein echter Drucker nötig – und erneuert die Bilder in `.github/readme/`
+(Deutsch und Englisch). Welche Beispielnamen und Adressen es braucht, steht oben im Skript. Immer
+ausführen, wenn sich die Oberfläche sichtbar ändert.
+
+## Lizenz
+
+Spool Center ist freie Software unter der **GNU Affero General Public License, Version 3 oder später**
+(AGPL-3.0-or-later) – vollständiger Text in [LICENSE](LICENSE). Rechtlich verbindlich ist nur der
+englische Lizenztext.
+
+Kurz gesagt: Jeder darf Spool Center nutzen, weitergeben und verändern, auch gewerblich. Wer eine
+**veränderte Version** weitergibt **oder für andere im Netz betreibt**, muss den Quellcode dieser Version
+unter derselben Lizenz zugänglich machen. Spool Center kommt ohne Gewährleistung.
+
+Version, Lizenz und ein Link zum Quellcode stehen unten in der Seitenleiste und auf der Anmeldeseite.
+Wer eine **veränderte** Version betreibt, trägt mit `SOURCE_URL` in der `.env` die Adresse seines eigenen
+Quellcodes ein.
+
+Die mitgelieferten IBM-Plex-Schriften stehen unter der SIL Open Font License 1.1
+([app/static/fonts/OFL-IBM-Plex.txt](app/static/fonts/OFL-IBM-Plex.txt)).
+
+Sicherheitsprobleme: siehe [SECURITY.md](SECURITY.md) (englisch).
+
+## Einschränkungen
+
+- Kein klassischer Windows-Druckserver (Samba/Point and Print mit Treibern) –
+  bewusst nur IPP ohne Treiber.
+- Füllstände nur von Druckern, die sie per IPP melden (kein SNMP).
+- Raw-Warteschlangen eignen sich nicht für Windows-Clients mit dem IPP-Klassentreiber.
+- CUPS 3 (ohne PPD-Dateien) wird unterstützt, sobald es in Debian stabil ist.
