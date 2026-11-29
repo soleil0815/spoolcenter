@@ -35,10 +35,9 @@ COPY requirements.txt /opt/spoolcenter/requirements.txt
 RUN python3 -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
  && /opt/venv/bin/pip install --no-cache-dir -r /opt/spoolcenter/requirements.txt \
- # Not needed at run time (the venv may get an old setuptools from the system wheels)
- && { /opt/venv/bin/pip uninstall -y setuptools || true; } \
- && echo "Package metadata naming setuptools:" \
- && (grep -rIl --include=METADATA --include=PKG-INFO -e '^Name: setuptools' / 2>/dev/null || true)
+ # pip is not needed at run time; it vendors pkg_resources from setuptools 70.3.0 and lists it in
+ # its SBOM, which scanners report as CVE-2025-47273
+ && /opt/venv/bin/python -m pip uninstall -y pip
 
 COPY app /opt/spoolcenter/app
 COPY docker /opt/spoolcenter/docker
