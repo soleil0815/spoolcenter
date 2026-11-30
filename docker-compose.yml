@@ -18,6 +18,10 @@ services:
     env_file:
       - path: .env
         required: false
+    # Only with redundancy (CLUSTER_* in .env, see docs/redundancy.md):
+    # keepalived adds the floating address to the server's network card.
+    # cap_add:
+    #   - NET_ADMIN
     volumes:
       - ./data:/data
       # Only with BONJOUR=host (the server already runs its own avahi-daemon):

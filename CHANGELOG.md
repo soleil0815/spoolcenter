@@ -6,6 +6,22 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Redundancy (optional): two servers share a floating address (keepalived/VRRP
+  inside the container, unicast between the two). If the active server fails,
+  the standby server takes over within seconds; it does not hand the address
+  back when the other one returns. Printers (including defaults and paused
+  state), templates and settings are changed on the active server and copied
+  to the standby server, signed with a shared key and accepted only from the
+  partner; the standby server is read-only and repairs a configuration that
+  differs. Only the active server announces Bonjour, on both under the same
+  name. Windows scripts point to the floating address. Before starting, the
+  server checks that the floating address is free. Status under Settings,
+  manual in docs/redundancy.md (English) and docs/redundancy.de.md (German).
+  Off unless CLUSTER_PEER, CLUSTER_KEY and CLUSTER_VIP are set.
+- CUPS writes printer changes to disk at once (DirtyCleanInterval 0); before,
+  a crash within 30 seconds of a change could lose it.
+- Backups also contain whether a printer is paused or rejects jobs.
+
 ## 0.2.5 – 2026-11-30
 
 - Windows main script reads its printer list without Get-ItemPropertyValue,

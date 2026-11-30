@@ -5,6 +5,7 @@ import re
 import struct
 import sys
 import tempfile
+from types import SimpleNamespace
 
 import pytest
 
@@ -420,3 +421,20 @@ def test_windows_script_reads_registry_without_logged_errors():
     assert ("Get-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -ErrorAction SilentlyContinue).Entry"
             in m)
     assert not re.search(r"\.\$[A-Za-z(]", m.replace('"', "'"))  # no member named through a variable
+
+
+def test_cups_runs_only_known_programs(monkeypatch):
+    # the program comes from a fixed list (executable=), never from the argument list
+    from app import cups as cups_mod
+    seen = {}
+
+    def fake_run(args, executable=None, **kw):
+        seen.update(args=args, executable=executable)
+        return SimpleNamespace(returncode=0, stdout="ok", stderr="")
+    monkeypatch.setattr(cups_mod.subprocess, "run", fake_run)
+    c = Cups("/tmp/none.sock")
+    assert c._run(["lpadmin", "-x", "q"]) == "ok"
+    assert seen["executable"] == cups_mod.TOOLS["lpadmin"] and seen["args"][0] == "lpadmin"
+    with pytest.raises(CupsError) as e:
+        c._run(["/bin/sh", "-c", "id"])
+    assert e.value.key == "tool_missing"

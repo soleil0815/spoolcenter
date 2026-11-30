@@ -1,0 +1,223 @@
+"""End-to-end test of the redundancy with two running Spool Center servers.
+
+Used by CI (.github/scripts/cluster-test.sh, two containers on a Docker network) – never against real
+servers. Checks: roles after the start, configuration copied to the standby server, standby is read-only,
+failover when the active server stops, no taking back of the floating address when it returns, and the
+returned server takes over the changes made in the meantime.
+
+    python3 tests/cluster_e2e.py --a URL --b URL --vip URL --data-a DIR --data-b DIR \\
+        --stop-a "shell command" --start-a "shell command"
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from http.cookiejar import CookieJar
+
+PASSWORD = "cluster-test-password"
+
+
+class Client:
+    def __init__(self, base: str):
+        self.base = base.rstrip("/")
+        self.csrf = ""
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+
+    def call(self, method: str, path: str, body: object = None, timeout: float = 120) -> tuple[int, object]:
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base + path, data=data, method=method)
+        req.add_header("Content-Type", "application/json")
+        req.add_header("X-Lang", "en")
+        if self.csrf:
+            req.add_header("X-CSRF-Token", self.csrf)
+        try:
+            with self.opener.open(req, timeout=timeout) as resp:
+                raw = resp.read()
+                return resp.status, (json.loads(raw) if raw[:1] in (b"{", b"[") else raw)
+        except urllib.error.HTTPError as exc:
+            raw = exc.read()
+            try:
+                return exc.code, json.loads(raw)
+            except ValueError:
+                return exc.code, raw
+
+    def setup_or_login(self, data_dir: str) -> None:
+        st, state = self.call("GET", "/api/state")
+        if st == 200 and state.get("setup_required"):
+            with open(f"{data_dir}/app/setup-code.txt", encoding="utf-8") as f:
+                code = f.read().strip()
+            st, res = self.call("POST", "/api/setup", {"code": code, "username": "admin", "password": PASSWORD})
+        else:
+            st, res = self.call("POST", "/api/login", {"username": "admin", "password": PASSWORD})
+        if st != 200:
+            fail(f"{self.base}: sign-in failed: {st} {res}")
+        self.csrf = res["csrf"]
+
+    def cluster(self) -> dict:
+        st, res = self.call("GET", "/api/cluster", timeout=10)
+        if st == 401:
+            raise ConnectionError("signed out")
+        if st != 200:
+            raise ConnectionError(f"{st} {res}")
+        return res
+
+
+def fail(msg: str) -> None:
+    print(f"FAILED: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def step(msg: str) -> None:
+    print(f"--- {msg}", flush=True)
+
+
+def wait(what: str, check, timeout: float) -> object:
+    end = time.time() + timeout
+    last = None
+    while time.time() < end:
+        try:
+            result = check()
+            if result:
+                return result
+        except (OSError, ConnectionError, ValueError, KeyError) as exc:
+            last = exc
+        time.sleep(1)
+    fail(f"timed out after {timeout:.0f}s waiting for: {what} (last error: {last})")
+    return None
+
+
+def healthy(base: str) -> bool:
+    with urllib.request.urlopen(base.rstrip("/") + "/healthz", timeout=3) as r:
+        return r.status == 200
+
+
+def printer_names(c: Client) -> set[str]:
+    st, res = c.call("GET", "/api/printers")
+    if st != 200:
+        raise ConnectionError(f"{st} {res}")
+    return {p["name"] for p in res["printers"]}
+
+
+def printer(c: Client, name: str) -> dict | None:
+    st, res = c.call("GET", "/api/printers")
+    if st != 200:
+        raise ConnectionError(f"{st} {res}")
+    return next((p for p in res["printers"] if p["name"] == name), None)
+
+
+def new_printer(name: str, display: str) -> dict:
+    return {"name": name, "display": display, "location": "Room 1", "host": "192.0.2.123", "kind": "socket",
+            "port": 9100, "path": "", "tls": False, "driver": "raw", "shared": True, "model": "",
+            "defaults": {}}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    for opt in ("--a", "--b", "--vip", "--data-a", "--data-b", "--stop-a", "--start-a"):
+        ap.add_argument(opt, required=True)
+    ap.add_argument("--interval", type=int, default=5)
+    args = ap.parse_args()
+    sync = 4 * args.interval + 20
+
+    step("both servers answer")
+    for base in (args.a, args.b):
+        wait(f"{base} healthy", lambda b=base: healthy(b), 120)
+    a, b = Client(args.a), Client(args.b)
+    a.setup_or_login(args.data_a)
+    b.setup_or_login(args.data_b)
+
+    step("roles: A active, B standby, floating address on A")
+    wait("A active", lambda: a.cluster()["state"] == "active", 60)
+    wait("B standby", lambda: b.cluster()["state"] == "standby", 60)
+    node_a, node_b = a.cluster()["node"], b.cluster()["node"]
+    v = Client(args.vip)
+    v.setup_or_login(args.data_a)
+    if v.cluster()["node"] != node_a:
+        fail("the floating address does not lead to server A")
+
+    step("change the configuration on A")
+    st, res = a.call("POST", "/api/printers", new_printer("office", "Office"))
+    if st != 200:
+        fail(f"creating a printer on A: {st} {res}")
+    st, res = a.call("POST", "/api/printers/office/action", {"action": "pause"})
+    if st != 200:
+        fail(f"pausing on A: {st} {res}")
+    st, res = a.call("POST", "/api/templates", {"name": "Staff", "printers": ["office"], "default": "office"})
+    if st != 200:
+        fail(f"template on A: {st} {res}")
+    st, res = a.call("PUT", "/api/settings", {"public_host": "", "hide_job_names": False})
+    if st != 200:
+        fail(f"settings on A: {st} {res}")
+
+    step("B takes over the configuration")
+    wait("printer on B", lambda: (printer(b, "office") or {}).get("state") == "stopped", sync)
+    p = printer(b, "office")
+    if p["display"] != "Office" or p["location"] != "Room 1" or not p["shared"]:
+        fail(f"printer on B differs: {p}")
+    st, res = b.call("GET", "/api/templates")
+    if [t["name"] for t in res["templates"]] != ["Staff"]:
+        fail(f"templates on B: {res}")
+    st, res = b.call("GET", "/api/settings")
+    if res.get("hide_job_names") is not False:
+        fail(f"settings on B: {res}")
+    info = b.cluster()
+    if not info["peer_reachable"] or info["last_error"]:
+        fail(f"sync status on B: {info}")
+
+    step("B refuses changes while on standby")
+    st, res = b.call("POST", "/api/printers", new_printer("other", "Other"))
+    if st != 409:
+        fail(f"standby accepted a change: {st} {res}")
+    st, res = b.call("PUT", "/api/settings", {"public_host": "", "hide_job_names": True})
+    if st != 409:
+        fail(f"standby accepted a settings change: {st} {res}")
+
+    step("A stops: B takes over")
+    subprocess.run(args.stop_a, shell=True, check=True)
+    t0 = time.time()
+    wait("B active", lambda: b.cluster()["state"] == "active", 30)
+    print(f"    switch after {time.time() - t0:.1f}s", flush=True)
+    v = Client(args.vip)
+
+    def vip_on_b() -> bool:
+        v.setup_or_login(args.data_b)
+        return v.cluster()["node"] == node_b
+    wait("floating address on B", vip_on_b, 30)
+
+    step("change the configuration on B (now active)")
+    st, res = b.call("POST", "/api/printers", new_printer("lab", "Lab"))
+    if st != 200:
+        fail(f"creating a printer on B: {st} {res}")
+    st, res = b.call("POST", "/api/printers/office/action", {"action": "resume"})
+    if st != 200:
+        fail(f"resuming on B: {st} {res}")
+
+    step("A returns: stays standby, takes B's changes")
+    subprocess.run(args.start_a, shell=True, check=True)
+    wait("A answers again", lambda: healthy(args.a), 120)
+    a = Client(args.a)
+    a.setup_or_login(args.data_a)
+    wait("A standby", lambda: a.cluster()["state"] == "standby", 60)
+    wait("printer 'lab' on A", lambda: "lab" in printer_names(a), sync)
+    wait("'office' resumed on A", lambda: (printer(a, "office") or {}).get("state") != "stopped", sync)
+    if b.cluster()["state"] != "active":
+        fail("B gave the floating address back (it should keep it)")
+    v = Client(args.vip)
+    v.setup_or_login(args.data_b)
+    if v.cluster()["node"] != node_b:
+        fail("the floating address moved back to A")
+    st, res = a.call("DELETE", "/api/printers/lab")
+    if st != 409:
+        fail(f"returned standby accepted a change: {st} {res}")
+
+    print("OK – redundancy test passed")
+
+
+if __name__ == "__main__":
+    main()

@@ -54,6 +54,9 @@ The web interface is available in **English and German**.
 - **Backup:** printers, defaults, settings and templates as a file.
 - **Sign-in:** local admin (always available, also as emergency login),
   optionally Active Directory.
+- **Redundancy (optional):** two servers share a floating address. If the
+  active one fails, the other takes over within seconds; the configuration is
+  copied automatically. See [Redundancy](#redundancy-two-servers).
 
 ## Quick start
 
@@ -151,6 +154,7 @@ All values with explanations are in `.env.example`. The most important ones:
 | `POLL_INTERVAL` | 300 | supply level polling in seconds |
 | `TRUST_PROXY` | false | set to `true` behind a reverse proxy |
 | `LDAP_*` | empty | Active Directory, see below |
+| `CLUSTER_*` | empty | Redundancy with two servers, see the [manual](docs/redundancy.md) |
 
 ### Active Directory
 
@@ -172,6 +176,21 @@ Spool Center itself speaks HTTP. For HTTPS put a reverse proxy in front and
 set `TRUST_PROXY=true`, so cookies are marked `Secure` and origin checks and
 login throttling see the real client. Then open port 8631 in the firewall for
 the proxy only.
+
+## Redundancy (two servers)
+
+Two Spool Center servers can share a **floating address** that clients print
+to. keepalived (VRRP) inside the container moves it to the standby server
+within seconds if the active one fails. Printers, templates and settings are
+changed on the active server and copied to the standby server automatically;
+only the active server announces the printers via Bonjour, on both under the
+same name. The Windows scripts point to the floating address.
+
+In short: a third free address, the same `CLUSTER_KEY` and the partner's
+address in both `.env` files, `cap_add: [NET_ADMIN]` in `docker-compose.yml`.
+Everything else – requirements, step-by-step setup, keeping your current
+address, what happens when, security and troubleshooting – is in the manual:
+**[docs/redundancy.md](docs/redundancy.md)**.
 
 ## Data
 
@@ -196,6 +215,10 @@ belong in `.env`.
   throttling after repeated failed logins.
 - Strict Content Security Policy, no external scripts or fonts.
 - The web interface runs as its own user without root privileges.
+- With redundancy: every request and answer between the two servers is signed
+  (HMAC-SHA256, `CLUSTER_KEY`) and only accepted from the partner's address,
+  VRRP only runs between the two servers. Details in the
+  [manual](docs/redundancy.md#security).
 
 ## Development
 
@@ -205,7 +228,8 @@ python -m pytest -q
 docker build -t spoolcenter:dev .
 ```
 
-`tests/smoke.py` runs against a started container and is part of CI.
+`tests/smoke.py` runs against a started container, `tests/cluster_e2e.py` against two containers
+with a floating address (sync, failover, no taking back); both are part of CI.
 
 **Screenshots on this page:** `python3 scripts/readme_screenshots.py --password …` (needs Playwright
 with Chromium) sets up neutral example printers – simulated by `scripts/ipp_sim.py`, no real printer

@@ -10,6 +10,7 @@ from __future__ import annotations
 import http.client
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -25,6 +26,12 @@ TEXT_RE = re.compile(r"^[^\x00-\x1f\x7f]{0,120}$")
 VALUE_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 # Driver (PPD) names as listed by "lpinfo -m": no spaces, no leading dash
 PPD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:/._+%,=-]{0,254}$")
+
+# The only programs Spool Center runs, resolved once. The program is always taken from here, never
+# from the argument list, so no value from a request or the partner server can choose what runs.
+TOOLS = {name: shutil.which(name) or name for name in
+         ("lpadmin", "lpinfo", "lp", "lpmove", "cancel", "cupsenable", "cupsdisable", "cupsaccept",
+          "cupsreject")}
 
 DEFAULT_KEYS = ("sides", "print-color-mode", "media-source", "media")
 DRIVERS = ("everywhere", "postscript", "raw", "model")
@@ -212,8 +219,12 @@ class Cups:
     # --- helpers ---
     def _run(self, args: list[str], timeout: int = 30) -> str:
         tool = args[0]
+        program = TOOLS.get(tool)
+        if program is None:
+            raise CupsError("tool_missing", tool=tool)
         try:
-            res = subprocess.run(args, env=self.env, capture_output=True, text=True,
+            # executable= decides what runs; args only supplies argv (no shell)
+            res = subprocess.run(args, executable=program, env=self.env, capture_output=True, text=True,
                                  timeout=timeout, check=False)
         except subprocess.TimeoutExpired as exc:
             raise CupsError("tool_timeout", tool=tool) from exc
@@ -450,6 +461,11 @@ class Cups:
             self._run(["lpadmin", "-p", name, *args])
         return skipped
 
+    def set_device(self, name: str, uri: str) -> None:
+        """New device address (uri built from checked parts by the caller)."""
+        self._check_name(name)
+        self._run(["lpadmin", "-p", name, "-v", uri])
+
     def set_shared(self, name: str, shared: bool) -> None:
         self._check_name(name)
         self._run(["lpadmin", "-p", name, "-o", f"printer-is-shared={'true' if shared else 'false'}"])
@@ -460,14 +476,19 @@ class Cups:
 
     def action(self, name: str, action: str) -> None:
         self._check_name(name)
-        cmd = {"pause": ["cupsdisable", name],
-               "resume": ["cupsenable", name],
-               "reject": ["cupsreject", name],
-               "accept": ["cupsaccept", name],
-               "cancel-all": ["cancel", "-a", name]}.get(action)
-        if not cmd:
+        # Each command spelled out: the program is always a fixed name, only the queue is variable
+        if action == "pause":
+            self._run(["cupsdisable", name])
+        elif action == "resume":
+            self._run(["cupsenable", name])
+        elif action == "reject":
+            self._run(["cupsreject", name])
+        elif action == "accept":
+            self._run(["cupsaccept", name])
+        elif action == "cancel-all":
+            self._run(["cancel", "-a", name])
+        else:
             raise CupsError("action_unknown")
-        self._run(cmd)
 
     def test_page(self, name: str) -> str:
         """Sends a test page and returns the job id (e.g. "PRINTER2-3")."""

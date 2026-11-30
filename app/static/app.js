@@ -3,7 +3,7 @@
 
 // ---------------------------------------------------------------- helpers ---
 
-const state = { csrf: null, user: null, source: null, page: "printers", printers: [], timer: null, lang: "en", info: {} };
+const state = { csrf: null, user: null, source: null, page: "printers", printers: [], timer: null, lang: "en", info: {}, clusterTimer: null };
 
 function initLang() {
   let saved = null;
@@ -226,6 +226,7 @@ function cleanDisplay(text) {
 
 async function boot() {
   clearInterval(state.timer);
+  clearInterval(state.clusterTimer);
   document.querySelectorAll("dialog").forEach(d => d.remove());
   const app = document.getElementById("app");
   let st;
@@ -312,12 +313,55 @@ function renderShell(app) {
   app.replaceChildren(h("div", { class: "shell" },
     h("aside", { class: "side" },
       brand(), h("div", { class: "cmyk", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")),
+      h("div", { id: "cluster-badge" }),
       nav, h("div", { class: "spacer" }),
       h("div", { class: "who" }, h("div", {}, t("shell.signed_in"), " ", h("strong", {}, state.user)),
         h("div", { class: "row", style: "margin-top:8px" }, logout, langSelect()), footer())),
-    h("main", { class: "main" })));
+    h("div", { class: "main" }, h("div", { id: "cluster-banner", role: "status" }), h("main", {}))));
+  showCluster();
+  if (clusterOn()) state.clusterTimer = setInterval(refreshCluster, 20000);
   const fromHash = location.hash.replace("#", "");
   go(PAGES.some(p => p[0] === fromHash) ? fromHash : "printers");
+}
+
+// ------------------------------------------------------------- redundancy ---
+
+const CLUSTER_PILL = { active: "ok", standby: "info", fault: "bad", conflict: "bad", starting: "warn", stopped: "warn" };
+
+function clusterOn() { return !!(state.info.cluster && state.info.cluster.enabled); }
+/* Configuration can only be changed on the active server (the server refuses it anyway) */
+function readOnly() { return clusterOn() && state.info.cluster.state !== "active"; }
+
+function clusterPill(st) {
+  return h("span", { class: "pill " + (CLUSTER_PILL[st] || "plain") }, t("cl." + st));
+}
+
+async function refreshCluster() {
+  try {
+    const st = await api("GET", "/api/state");
+    if (!st.authenticated) { boot(); return; }
+    const before = readOnly();
+    state.info = st;
+    showCluster();
+    if (before !== readOnly() && state.page !== "deploy") go(state.page); // buttons follow the role
+  } catch (e) { /* the next round tries again */ }
+}
+
+function showCluster() {
+  const badge = document.getElementById("cluster-badge");
+  const banner = document.getElementById("cluster-banner");
+  if (!badge || !banner) return;
+  if (!clusterOn()) { badge.replaceChildren(); banner.replaceChildren(); return; }
+  const c = state.info.cluster;
+  badge.replaceChildren(h("button", { class: "cluster-badge", title: t("cl.badge_title"), onclick: () => go("settings") },
+    clusterPill(c.state), h("span", {}, t("cl." + c.role))));
+  if (c.state === "active") { banner.replaceChildren(); return; }
+  const port = location.port ? ":" + location.port : "";
+  const text = { standby: t("cl.banner_standby"), fault: t("cl.banner_fault"), starting: t("cl.banner_starting"),
+    stopped: t("cl.banner_stopped"), conflict: t("cl.banner_conflict", { vip: c.vip, detail: c.detail || "?" }) }[c.state] || "";
+  const link = c.state === "standby"
+    ? [" ", h("a", { href: `${location.protocol}//${c.vip}${port}/` }, t("cl.banner_open"))] : [];
+  banner.replaceChildren(h("div", { class: "note " + (c.state === "standby" ? "info" : "bad") }, text, ...link));
 }
 
 function go(page) {
@@ -343,7 +387,7 @@ async function loadPrinters() {
 }
 
 async function pagePrinters(main) {
-  const add = h("button", { class: "btn primary", onclick: () => addPrinterDialog() }, icon("plus"), t("pr.add"));
+  const add = h("button", { class: "btn primary", disabled: readOnly(), onclick: () => addPrinterDialog() }, icon("plus"), t("pr.add"));
   const list = h("div", { class: "cards" });
   main.replaceChildren(pageHead(t("pr.title"), t("pr.sub"), add), list);
   const render = async () => {
@@ -354,7 +398,7 @@ async function pagePrinters(main) {
     if (!data.printers.length) {
       list.replaceChildren(h("div", { class: "card empty", style: "grid-column:1/-1" },
         h("h2", {}, t("pr.empty_title")), h("div", {}, t("pr.empty_text")),
-        h("button", { class: "btn primary", onclick: () => addPrinterDialog() }, icon("plus"), t("pr.empty_btn"))));
+        h("button", { class: "btn primary", disabled: readOnly(), onclick: () => addPrinterDialog() }, icon("plus"), t("pr.empty_btn"))));
       return;
     }
     list.replaceChildren(...data.printers.map(printerCard));
@@ -383,7 +427,7 @@ function printerCard(p) {
       p.shared = on;
       toast(t(on ? "pr.now_shared" : "pr.unshared", { name: p.display }));
     } catch (e) { input.checked = !on; toast(e.message, true); }
-  }, t("pr.shared"));
+  }, t("pr.shared"), readOnly());
   const menuBtn = h("button", { class: "btn icon", "aria-label": t("pr.more"), "aria-haspopup": "true" }, icon("dots"));
   const menu = h("div", { class: "menu" }, menuBtn);
   menuBtn.addEventListener("click", ev => { ev.stopPropagation(); openMenu(menu, p); });
@@ -918,7 +962,7 @@ async function pageSettings(main) {
 
   const host = h("input", { type: "text", value: s.public_host, placeholder: s.detected_host ? t("set.host_auto", { host: s.detected_host }) : "" });
   const hide = sw(s.hide_job_names, null, t("set.hide"));
-  const save = h("button", { class: "btn primary" }, t("common.save"));
+  const save = h("button", { class: "btn primary", disabled: readOnly() }, t("common.save"));
   save.addEventListener("click", () => busy(save, async () => {
     try { await api("PUT", "/api/settings", { public_host: host.value.trim(), hide_job_names: hide.input.checked }); toast(t("set.saved")); }
     catch (e) { toast(e.message, true); }
@@ -946,7 +990,7 @@ async function pageSettings(main) {
   }
 
   const file = h("input", { type: "file", accept: "application/json,.json", class: "hidden" });
-  const restoreBtn = h("button", { class: "btn", onclick: () => file.click() }, t("set.restore"));
+  const restoreBtn = h("button", { class: "btn", disabled: readOnly(), onclick: () => file.click() }, t("set.restore"));
   const backupBtn = h("button", { class: "btn" }, icon("download"), t("set.backup_dl"));
   backupBtn.addEventListener("click", () => busy(backupBtn, async () => {
     try {
@@ -981,7 +1025,45 @@ async function pageSettings(main) {
       row(t("set.supplies"), t("set.every", { n: Math.round(s.poll_interval / 60) })),
       row(t("set.ad"), s.ldap.enabled ? t("set.ad_on", { url: s.ldap.url, group: s.ldap.group }) : t("set.ad_off"))));
 
-  main.replaceChildren(pageHead(t("set.title"), null), h("div", { class: "stack", style: "max-width:760px" }, general, pwCard, backup, info));
+  main.replaceChildren(pageHead(t("set.title"), null),
+    h("div", { class: "stack", style: "max-width:760px" }, await clusterCard(row), general, pwCard, backup, info));
+}
+
+async function clusterCard(row) {
+  const title = h("h2", { style: "margin-bottom:10px" }, t("cl.title"));
+  const manual = h("a", { href: (state.info.source_url || "https://github.com/soleil0815/spoolcenter") +
+    (state.lang === "de" ? "/blob/main/docs/redundancy.de.md" : "/blob/main/docs/redundancy.md"),
+    target: "_blank", rel: "noopener noreferrer" }, t("cl.manual"));
+  if (!clusterOn()) {
+    return h("div", { class: "card pad", id: "cluster" }, title, h("p", { class: "muted small", style: "margin:0 0 8px" }, t("cl.off")), manual);
+  }
+  let c;
+  try { c = await api("GET", "/api/cluster"); }
+  catch (e) { return h("div", { class: "card pad", id: "cluster" }, title, h("div", { class: "note bad" }, e.message)); }
+  const when = ts => ts ? fmtTime(ts) : t("cl.never");
+  const partner = h("span", {}, c.peer, " ", h("span", { class: "pill " + (c.peer_reachable ? "ok" : "bad") },
+    t(c.peer_reachable ? "cl.reachable" : "cl.unreachable")));
+  const notes = [];
+  if (c.state === "active") notes.push(h("p", { class: "muted small", style: "margin:0 0 10px" }, t("cl.hint_active", { n: c.sync_interval })));
+  if (c.peer_version && c.peer_version !== c.version) notes.push(h("div", { class: "note warn" }, t("cl.version_diff", { peer: c.peer_version, own: c.version })));
+  if (c.last_error) notes.push(h("div", { class: "note bad" }, t("cl.error", { msg: c.last_error })));
+  let report = null;
+  if (c.last_report && c.last_report.length) {
+    report = h("details", { style: "margin-top:10px" }, h("summary", {}, t("cl.report")),
+      h("ul", { class: "small" }, c.last_report.map(r => h("li", {}, h("strong", {}, r.name), ": ",
+        t("cl.act_" + r.action), r.message ? " – " + r.message : ""))));
+  }
+  return h("div", { class: "card pad", id: "cluster" }, title, ...notes,
+    h("dl", { class: "meta", style: "display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:14px;margin:0" },
+      row(t("cl.state"), h("span", {}, clusterPill(c.state), " ", c.node)),
+      row(t("cl.role"), t("cl." + c.role)),
+      row(t("cl.vip"), c.vip_cidr),
+      row(t("cl.partner"), partner),
+      row(t("cl.partner_state"), c.peer_state ? clusterPill(c.peer_state) : "–"),
+      row(t("cl.last_contact"), when(c.last_contact)),
+      row(t("cl.last_sync"), when(c.last_sync)),
+      row(t("cl.interval"), t("cl.every_s", { n: c.sync_interval }))),
+    report, h("div", { style: "margin-top:10px" }, manual));
 }
 
 initLang();

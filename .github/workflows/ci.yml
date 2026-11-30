@@ -55,7 +55,7 @@ jobs:
       - name: Unit tests
         run: .venv/bin/python -m pytest -q
       - name: Check shell scripts (POSIX sh)
-        run: shellcheck -s sh docker/entrypoint.sh .github/scripts/*.sh
+        run: shellcheck -s sh docker/*.sh .github/scripts/*.sh
       - name: Check JavaScript syntax
         run: |
           node --check app/static/i18n.js
@@ -113,6 +113,8 @@ jobs:
         run: docker build --pull --build-arg "VERSION=${VERSION}" -t spoolcenter:ci .
       - name: Smoke test
         run: sh .github/scripts/smoke.sh spoolcenter:ci
+      - name: Redundancy test (two containers, failover)
+        run: sh .github/scripts/cluster-test.sh spoolcenter:ci
       - name: Save image
         env:
           ARCH: ${{ matrix.arch }}
