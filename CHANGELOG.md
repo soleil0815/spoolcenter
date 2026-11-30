@@ -6,6 +6,12 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Windows main script reads its printer list without Get-ItemPropertyValue,
+  which PowerShell logs as an error (event 4100) when a value is missing:
+  one registry key per printer under HKLM\SOFTWARE\SpoolCenter\Printers
+  with the value "Entry". Printers installed by 0.2.4 are not in this list
+  – remove them once so the script can install them again.
+
 ## 0.2.4 – 2026-11-30
 
 - Windows main script recognises its own printers again: Windows replaces

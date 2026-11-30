@@ -119,7 +119,7 @@ Wi-Fi add printers by their address.
   as a *computer startup script* (runs as SYSTEM) or as an Intune platform
   script in system context – not as a user logon script.
 - The script notes "its" printers in the registry
-  (`HKLM\SOFTWARE\SpoolCenter\Printers`, name → marker and address) – Windows
+  (`HKLM\SOFTWARE\SpoolCenter\Printers\<name>`, value `Entry` = marker and address) – Windows
   replaces the comment of an IPP printer with data from the printer. It never
   touches other printers with the same name, and installs one of its printers
   again if someone removed it. "Remove printers that

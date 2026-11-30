@@ -123,7 +123,7 @@ Gäste-WLAN die Drucker über ihre Adresse hinzufügen.
   Gruppenrichtlinie (läuft als SYSTEM) oder als Intune-Plattformskript in den
   Systemkontext – nicht als Anmeldeskript der Benutzer.
 - Das Skript merkt sich „seine“ Drucker in der Registry
-  (`HKLM\SOFTWARE\SpoolCenter\Printers`, Name → Kennung und Adresse) – den
+  (`HKLM\SOFTWARE\SpoolCenter\Printers\<Name>`, Wert `Entry` = Kennung und Adresse) – den
   Kommentar eines IPP-Druckers ersetzt Windows durch Angaben vom Drucker. Andere
   Drucker mit gleichem Namen fasst es nie an, und einen eigenen Drucker, den
   jemand entfernt hat, richtet es wieder ein. „Nicht mehr enthaltene Drucker
