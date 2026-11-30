@@ -61,7 +61,7 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Treiber nach Modell:** Für ältere Drucker lassen sich die installierten Treiber nach Modell durchsuchen, auch der HP-Treiber hpcups für praktisch alle HP-Drucker. Den Treiber kannst du später wechseln, ohne die Warteschlange neu anzulegen.
 
-**Eine Warteschlange pro Fach:** Voreinstellungen (Fach, Format, Duplex, Farbe) gelten pro Warteschlange. Für einen Drucker kannst du mehrere Warteschlangen anlegen, z. B. „Kyocera Fach 2 – Farbe – Duplex“ – über **Weitere Aktionen → Weitere Warteschlange für dieses Gerät …**.
+**Eine Warteschlange pro Fach:** Voreinstellungen (Fach, Format, Duplex, Farbe) gelten pro Warteschlange. Die Übersicht zeigt sie bei jedem Drucker unter **Standardwerte** – so siehst du ohne Bearbeiten, ob ein Drucker z. B. beidseitig oder schwarzweiß druckt. Steht ein Wert auf „Druckervorgabe“, erscheint dort, was der Treiber vorgibt. Für einen Drucker kannst du mehrere Warteschlangen anlegen, z. B. „Kyocera Fach 2 – Farbe – Duplex“ – über **Weitere Aktionen → Weitere Warteschlange für dieses Gerät …**.
 
 **Freigabe:** Der Schalter **Im Netz freigegeben** macht die Warteschlange für die Clients sichtbar. Freigegebene Drucker kündigt Spool Center per Bonjour/AirPrint an. Nicht freigegebene Warteschlangen nehmen keine Aufträge aus dem Netz an.
 

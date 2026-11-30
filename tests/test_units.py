@@ -533,3 +533,28 @@ def test_rename_updates_driver_info_and_templates(tmp_path):
     assert ts[t1]["printers"] == ["s-seminar2", "flur"] and ts[t1]["default"] == "s-seminar2"
     assert ts[t1]["remove_unlisted"] is True and ts[t1]["name"] == "Lehre"
     assert ts[t2] == {"id": t2, "name": "Andere", "printers": ["flur"], "default": "", "remove_unlisted": False}
+
+
+def test_overview_defaults_are_read_once_per_configuration(tmp_path, monkeypatch):
+    from app import main
+    from app.db import Database
+    monkeypatch.setattr(main, "DB", Database(str(tmp_path / "t.db")))
+    monkeypatch.setattr(main, "_defaults_cache", {})
+    calls = []
+
+    def options(name):
+        calls.append(name)
+        return {"defaults": {"sides": "two-sided-long-edge"}, "choices": {}}
+    monkeypatch.setattr(main.CUPS, "options", options)
+    assert main.queue_defaults("seminar") == {"sides": "two-sided-long-edge"}
+    assert main.queue_defaults("seminar") == {"sides": "two-sided-long-edge"} and calls == ["seminar"]
+    main.config_changed()                          # e.g. a default was changed: read again
+    main.queue_defaults("seminar")
+    assert calls == ["seminar", "seminar"]
+
+    def broken(name):
+        raise CupsError("cups_unreachable")
+    monkeypatch.setattr(main.CUPS, "options", broken)
+    main.config_changed()
+    assert main.queue_defaults("seminar") == {"sides": "two-sided-long-edge"}  # last known values
+    assert main.queue_defaults("unknown") == {}
