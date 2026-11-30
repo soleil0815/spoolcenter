@@ -61,7 +61,7 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Driver by model:** For older printers the installed drivers can be searched by model, including the HP driver hpcups for practically all HP printers. You can change the driver later without creating the queue again.
 
-**One queue per tray:** Defaults (tray, size, duplex, colour) apply per queue. You can create several queues for one printer, e.g. "Kyocera tray 2 – colour – duplex" – with **More actions → Another queue for this device …**.
+**One queue per tray:** Defaults (tray, size, duplex, colour) apply per queue. The overview shows them with each printer under **Defaults** – so you see without editing whether a printer prints e.g. two-sided or black and white. If a value is set to "Printer default", what the driver specifies is shown. You can create several queues for one printer, e.g. "Kyocera tray 2 – colour – duplex" – with **More actions → Another queue for this device …**.
 
 **Sharing:** The switch **Shared on the network** makes the queue visible to clients. Spool Center announces shared printers via Bonjour/AirPrint. Queues that are not shared accept no jobs from the network.
 

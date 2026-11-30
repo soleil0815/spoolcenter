@@ -455,6 +455,7 @@ function printerCard(p) {
     h("dt", {}, t("pr.device")), h("dd", {}, p.device_uri),
     showDriverName && p.driver_name ? [h("dt", {}, t("pr.driver")), h("dd", {}, p.driver_name)] : null,
     p.location ? [h("dt", {}, t("pr.location")), h("dd", {}, p.location)] : null,
+    defaultChips(p.defaults),
     h("dt", {}, t("pr.jobs")), h("dd", {}, p.queued ? t("pr.jobs_n", { n: p.queued }) : t("common.none")));
   const drvKey = { everywhere: "drv.everywhere", postscript: "drv.postscript", raw: "drv.raw", model: "drv.model" }[p.driver];
   return h("article", { class: "card pcard st-" + cls },
@@ -467,6 +468,14 @@ function printerCard(p) {
       h("code", {}, p.client_url),
       h("button", { class: "btn icon small", "aria-label": t("pr.copy_url"), onclick: () => copy(p.client_url) }, icon("copy"))) : null,
     h("div", { class: "foot" }, share.el, drvKey ? h("span", { class: "pill plain" }, t(drvKey)) : null));
+}
+
+/* What the queue prints with when the client sends nothing else: duplex, colour, paper, tray */
+function defaultChips(d) {
+  const items = [["sides", "def.sides"], ["print-color-mode", "def.color"], ["media", "def.media"], ["media-source", "def.tray"]]
+    .filter(([k]) => d && d[k])
+    .map(([k, title]) => h("span", { class: "pill plain", title: t(title) }, label(k, d[k])));
+  return items.length ? [h("dt", {}, t("def.legend")), h("dd", { class: "chips" }, items)] : null;
 }
 
 function closeMenus() { document.querySelectorAll(".menu .pop").forEach(m => m.remove()); }

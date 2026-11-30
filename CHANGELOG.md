@@ -6,6 +6,10 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Printer overview: each printer shows its defaults (duplex, colour, paper
+  size, tray) without opening Edit. Read from the printer description and
+  kept until the configuration changes (five minutes at most).
+
 ## 0.5.0 – 2026-11-30
 
 - Edit printer: the queue name can now be changed. CUPS cannot rename queues,

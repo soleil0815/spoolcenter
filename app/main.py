@@ -402,6 +402,28 @@ def change_password(body: PasswordIn, request: Request, s: Session = Depends(ses
 GENERIC_MODELS = ("Local Raw Printer", "Generic PostScript Printer")
 
 
+# Defaults of each queue (duplex, colour, paper, tray) for the overview. Reading them means fetching
+# the printer description from CUPS, so they are kept until the configuration changes (every change
+# made here or taken from the partner server changes the revision) or for five minutes at most.
+_defaults_cache: dict[str, tuple[float, float, dict[str, str]]] = {}
+_defaults_lock = threading.Lock()
+
+
+def queue_defaults(name: str) -> dict[str, str]:
+    rev, now = config_revision(), time.time()
+    with _defaults_lock:
+        hit = _defaults_cache.get(name)
+    if hit and hit[0] == rev and now - hit[1] < 300:
+        return hit[2]
+    try:
+        defaults = CUPS.options(name).get("defaults") or {}
+    except CupsError:
+        defaults = hit[2] if hit else {}
+    with _defaults_lock:
+        _defaults_cache[name] = (rev, now, defaults)
+    return defaults
+
+
 def _enrich(printers: list[dict[str, Any]], request: Request) -> list[dict[str, Any]]:
     host = public_host(request)
     with _markers_lock:
@@ -420,6 +442,7 @@ def _enrich(printers: list[dict[str, Any]], request: Request) -> list[dict[str, 
             p["model"] = ""  # only the driver's name is known, shown separately
         p["client_url"] = winscript.client_url(host, CFG.cups_port, p["name"])
         p["device"] = cache.get(p["name"])
+        p["defaults"] = {} if p["driver"] == "raw" else queue_defaults(p["name"])
     return printers
 
 
