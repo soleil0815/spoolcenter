@@ -6,6 +6,15 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Edit printer: the queue name can now be changed. CUPS cannot rename queues,
+  so Spool Center creates the queue anew under the new name (same address,
+  printer description and defaults), moves waiting jobs, keeps paused / not
+  accepting and removes the old queue; templates follow. A confirmation
+  explains that clients need the new address.
+- Driverless setup fails: the message now points to AirPrint – some printers
+  (e.g. smaller Lexmark models) only report the needed details with AirPrint
+  switched on. Also in the manual.
+
 ## 0.4.0 – 2026-11-30
 
 - Redundancy is now set up entirely in the web interface (Settings →

@@ -57,7 +57,7 @@ docker compose logs spoolcenter | grep "setup code"
 3. Spool Center queries the printer via IPP and shows model, colour, duplex and paper sources. If it only answers on port 9100 (raw printing, e.g. a printer on a router), you pick a driver by model.
 4. Enter the **display name** (what clients call the printer), the **queue name** (part of the address, no spaces) and the **location**, choose the defaults and click **Create**.
 
-**Without a driver (IPP Everywhere):** Modern printers need no manufacturer driver. Spool Center then chooses "driverless" – the best choice when the printer supports it.
+**Without a driver (IPP Everywhere):** Modern printers need no manufacturer driver. Spool Center then chooses "driverless" – the best choice when the printer supports it. Some printers only report the details needed for it with **AirPrint** switched on (e.g. smaller Lexmark models such as the MB2236adw; larger ones like the XC9235 also without). If Spool Center says "The printer does not provide everything needed for driverless printing", switch AirPrint on in the printer's web interface – or choose **PostScript**, which almost all laser printers support.
 
 **Driver by model:** For older printers the installed drivers can be searched by model, including the HP driver hpcups for practically all HP printers. You can change the driver later without creating the queue again.
 
@@ -67,7 +67,9 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Supply levels:** Toner, drum etc. appear as bars when the printer reports them via IPP. Spool Center queries them every five minutes (`POLL_INTERVAL` in `.env`).
 
-**More actions** per printer: **Edit …** (name, location, defaults, driver), **Print test page**, **Pause** and **Resume**, **Stop accepting jobs**, **Query supply levels now**, move or cancel all jobs, **Delete …**. If a printer's name changes, the Windows script sets it up under the new name on its next run.
+**More actions** per printer: **Edit …** (display name, queue name, location, defaults, driver), **Print test page**, **Pause** and **Resume**, **Stop accepting jobs**, **Query supply levels now**, move or cancel all jobs, **Delete …**. If a printer's name changes, the Windows script sets it up under the new name on its next run.
+
+**Changing the queue name:** CUPS cannot rename queues. Spool Center therefore creates the queue under the new name with the same address, printer description and all defaults, moves waiting jobs over, keeps "paused" and "not accepting jobs" and removes the old one. Templates are updated. Because the address `…/printers/NAME` changes, create the Windows scripts anew – they switch the printer on their next run. Macs and computers where the printer was added by hand add it again.
 
 ## Setting up the clients
 
@@ -290,6 +292,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 |---|---|
 | The container does not start, port 631 in use | Remove the server's CUPS completely (see Installation). |
 | Macs and iPhones find no printers | Printer shared? Same subnet? UDP 5353 open? If the server runs its own avahi-daemon, set `BONJOUR=host`. |
+| "The printer does not provide everything needed for driverless printing" | Switch AirPrint on in the printer's web interface (some printers only report the details with it) – or choose "PostScript" or a driver by model. |
 | "The printer answers neither via IPP nor raw printing" | Check the address; is the printer on? Firewall between server and printer (TCP 631, 9100)? |
 | The Windows script sets nothing up | Run it as a computer startup script or in the system context. Check the log under `%ProgramData%\SpoolCenter\`. |
 | Setup code lost | It is in the container log (line with "setup code") and in `data/app/setup-code.txt`. |

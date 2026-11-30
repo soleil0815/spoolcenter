@@ -57,7 +57,7 @@ docker compose logs spoolcenter | grep "setup code"
 3. Spool Center fragt den Drucker per IPP ab und zeigt Modell, Farbe, Duplex und Papierzufuhren. Antwortet er nur auf Port 9100 (Rohdruck, z. B. ein Drucker am Router), wählst du einen Treiber nach Modell.
 4. **Anzeigename** (so heißt der Drucker auf den Clients), **Warteschlangenname** (Teil der Adresse, ohne Leerzeichen) und **Standort** eintragen, Voreinstellungen wählen und **Anlegen** klicken.
 
-**Ohne Treiber (IPP Everywhere):** Moderne Drucker brauchen keinen Herstellertreiber. Spool Center wählt dann „treiberlos“ – das ist die beste Wahl, wenn der Drucker es kann.
+**Ohne Treiber (IPP Everywhere):** Moderne Drucker brauchen keinen Herstellertreiber. Spool Center wählt dann „treiberlos“ – das ist die beste Wahl, wenn der Drucker es kann. Manche Drucker liefern die dafür nötigen Angaben nur mit eingeschaltetem **AirPrint** (z. B. kleinere Lexmark-Modelle wie der MB2236adw, größere wie der XC9235 auch ohne). Meldet Spool Center „Der Drucker liefert nicht alle Angaben für den treiberlosen Betrieb“, schalte AirPrint in der Weboberfläche des Druckers ein – oder wähle **PostScript**, das fast alle Laserdrucker können.
 
 **Treiber nach Modell:** Für ältere Drucker lassen sich die installierten Treiber nach Modell durchsuchen, auch der HP-Treiber hpcups für praktisch alle HP-Drucker. Den Treiber kannst du später wechseln, ohne die Warteschlange neu anzulegen.
 
@@ -67,7 +67,9 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Füllstände:** Toner, Trommel usw. erscheinen als Balken, wenn der Drucker sie per IPP meldet. Spool Center fragt sie alle fünf Minuten ab (`POLL_INTERVAL` in der `.env`).
 
-**Weitere Aktionen** je Drucker: **Bearbeiten …** (Name, Standort, Standardwerte, Treiber), **Testseite drucken**, **Anhalten** und **Fortsetzen**, **Keine Aufträge mehr annehmen**, **Füllstände jetzt abfragen**, alle Aufträge umleiten oder abbrechen, **Löschen …**. Ändert sich der Name eines Druckers, richtet das Windows-Skript ihn beim nächsten Lauf unter dem neuen Namen ein.
+**Weitere Aktionen** je Drucker: **Bearbeiten …** (Anzeigename, Warteschlangenname, Standort, Standardwerte, Treiber), **Testseite drucken**, **Anhalten** und **Fortsetzen**, **Keine Aufträge mehr annehmen**, **Füllstände jetzt abfragen**, alle Aufträge umleiten oder abbrechen, **Löschen …**. Ändert sich der Name eines Druckers, richtet das Windows-Skript ihn beim nächsten Lauf unter dem neuen Namen ein.
+
+**Warteschlangenname ändern:** CUPS kann Warteschlangen nicht umbenennen. Spool Center legt die Warteschlange deshalb unter dem neuen Namen mit derselben Adresse, Druckerbeschreibung und allen Standardwerten neu an, schiebt wartende Aufträge hinüber, übernimmt „angehalten“ und „nimmt keine Aufträge an“ und entfernt die alte. Vorlagen werden angepasst. Weil sich die Adresse `…/printers/NAME` ändert, die Windows-Skripte neu erzeugen – sie stellen den Drucker beim nächsten Lauf um. Macs und Rechner, auf denen der Drucker von Hand hinzugefügt wurde, fügen ihn neu hinzu.
 
 ## Drucker auf den Clients einrichten
 
@@ -290,6 +292,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 |---|---|
 | Der Container startet nicht, Port 631 belegt | CUPS des Servers vollständig entfernen (siehe Installation). |
 | Macs und iPhones finden keine Drucker | Drucker freigegeben? Gleiches Subnetz? UDP 5353 offen? Läuft auf dem Server ein eigener avahi-daemon, `BONJOUR=host` setzen. |
+| „Der Drucker liefert nicht alle Angaben für den treiberlosen Betrieb“ | AirPrint in der Weboberfläche des Druckers einschalten (manche Drucker liefern die Angaben nur damit) – oder „PostScript“ bzw. einen Treiber nach Modell wählen. |
 | „Der Drucker antwortet weder per IPP noch per Rohdruck“ | Adresse prüfen, Drucker eingeschaltet? Firewall zwischen Server und Drucker (TCP 631, 9100)? |
 | Windows-Skript richtet nichts ein | Als Computer-Startskript bzw. im Systemkontext ausführen. Protokoll unter `%ProgramData%\SpoolCenter\` ansehen. |
 | Einrichtungscode verloren | Er steht im Protokoll des Containers (Zeile mit „setup code“) und in `data/app/setup-code.txt`. |

@@ -504,6 +504,7 @@ def add_printer(body: PrinterIn, s: Session = Depends(writable)) -> dict:
 
 
 class PrinterUpdate(BaseModel):
+    name: str = Field(default="", max_length=63)     # empty = keep the queue name
     display: str = Field(max_length=80)
     location: str = Field(default="", max_length=120)
     shared: bool
@@ -515,6 +516,16 @@ class PrinterUpdate(BaseModel):
 @app.put("/api/printers/{name}")
 def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(writable)) -> dict:
     current = _find(name)
+    new_name = body.name.strip() or name
+    if new_name != name:
+        try:
+            CUPS.rename(name, new_name)
+        finally:
+            config_changed()
+        DB.rename_queue(name, new_name)
+        log.info("%s: queue %s renamed to %s", s.username, name, new_name)
+        name, current = new_name, _find(new_name)
+        threading.Thread(target=refresh_markers, args=([name],), daemon=True).start()
     defaults = _clean_defaults(body.defaults)
     if body.driver:
         meta = DB.queue_meta(name) or {}
@@ -530,7 +541,7 @@ def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(writable
     finally:
         config_changed()
     log.info("%s: queue %s changed", s.username, name)
-    return {"ok": True, "skipped": skipped}
+    return {"ok": True, "skipped": skipped, "name": name}
 
 
 @app.get("/api/printers/{name}/options")

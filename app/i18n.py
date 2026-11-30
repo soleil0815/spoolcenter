@@ -59,9 +59,12 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "same_queue": ("Source and target are the same.", "Quelle und Ziel sind gleich."),
     "no_testpage": ("No test page found.", "Keine Testseite gefunden."),
     "ppd_failed": ("The printer does not provide everything needed for driverless printing. "
-                   "Please choose “PostScript” or a driver by model.",
+                   "Some printers (e.g. smaller Lexmark models) only do so with AirPrint switched on – check "
+                   "its web interface. Otherwise choose “PostScript” or a driver by model.",
                    "Der Drucker liefert nicht alle Angaben für den treiberlosen Betrieb. "
-                   "Bitte „PostScript“ oder einen Treiber nach Modell wählen."),
+                   "Manche Drucker (z. B. kleinere Lexmark-Modelle) tun das nur mit eingeschaltetem AirPrint – "
+                   "bitte in seiner Weboberfläche nachsehen. Sonst „PostScript“ oder einen Treiber nach Modell "
+                   "wählen."),
     "printer_unreachable": ("CUPS cannot reach the printer. Is it switched on and reachable on the network?",
                             "CUPS erreicht den Drucker nicht. Ist er eingeschaltet und im Netz erreichbar?"),
     "selection_invalid": ("Invalid selection.", "Ungültige Auswahl."),
