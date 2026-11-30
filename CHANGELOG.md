@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.6.0 – 2026-11-30
+
 - Printer swapped (same address, other model): new menu item "Read printer
   again …". Driverless queues ask the device again, others get a fresh
   description from their driver; defaults that still exist are kept, the
