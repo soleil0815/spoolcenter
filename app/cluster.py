@@ -1,15 +1,22 @@
 """Redundancy: two Spool Center servers share a floating address (keepalived/VRRP).
 
-The active server (the one holding the floating address) is the only one where the configuration
-can be changed. The standby server fetches the configuration from its partner and mirrors it.
+Set up in the web interface: one server is made the master and shows a pairing code; on the second
+server the master's address and the code are entered. Both then run keepalived (started by the
+entrypoint, which follows data/app/cluster.conf).
 
-Peer requests are signed with HMAC-SHA256 over a time stamp, a one-time value and the request
-(CLUSTER_KEY, identical on both servers), accepted only from the partner's address and only within
-a short time window; responses are signed the same way, so neither side acts on forged data.
+The server holding the floating address ("active") is the only one where the configuration can be
+changed. The other one ("standby") fetches the configuration from its partner and mirrors it.
+
+Peer requests are signed with HMAC-SHA256 over a time stamp, a one-time value, the request and its
+body (the key from the pairing code), accepted only from the partner's address (the pairing request
+itself: from any address, but only with the key) and only within a short time window; answers are
+signed the same way, so neither side acts on forged data.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import hmac
 import http.client
@@ -18,98 +25,291 @@ import json
 import os
 import re
 import secrets
+import socket
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 STATE_FILE = os.environ.get("CLUSTER_STATE_FILE", "/run/spoolcenter/cluster.state")
+CAPS_FILE = os.environ.get("CLUSTER_CAPS_FILE", "/run/spoolcenter/net_admin")
 MAX_SKEW = 120            # seconds a signed request may be old (or ahead)
 MAX_BODY = 8 * 1024 * 1024
+# Refusals that mean "this server does not know you as its partner" (as opposed to a clock problem)
+UNPAIRED_REASONS = ("cluster_off", "cluster_not_partner", "cluster_signature_wrong")
+# Other refusals the partner may give (only these keys are shown; the answer is not signed)
+PEER_REASONS = ("cluster_clock", "cluster_replay", "cluster_signature_missing", "cluster_not_master",
+                "cluster_already_paired", "cluster_other_net")
+CODE_PREFIX = "SPC1-"
 NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$")
 HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+KEY_RE = re.compile(r"^[0-9a-f]{64}$")
 
-# keepalived states (written by docker/cluster-notify.sh) -> what the interface shows
+# keepalived states (written by docker/cluster-notify.sh / the entrypoint) -> what the interface shows
 STATES = {"MASTER": "active", "BACKUP": "standby", "FAULT": "fault", "STOP": "stopped",
-          "CONFLICT": "conflict"}
+          "CONFLICT": "conflict", "NOCAP": "nocap", "STARTING": "starting", "OFF": "off"}
 
 
 class ClusterError(Exception):
-    pass
+    """Problem with redundancy; key = message key in app.i18n (shown to the user)."""
+
+    def __init__(self, key: str, detail: str = ""):
+        super().__init__(f"{key}: {detail}" if detail else key)
+        self.key = key
+        self.detail = detail
 
 
 @dataclass(frozen=True)
 class ClusterConfig:
-    enabled: bool = False
-    peer_host: str = ""
+    configured: bool = False
+    role: str = ""                # primary (master) or secondary
+    peer_ip: str = ""             # empty: master waiting for its standby
     peer_port: int = 8631
-    peer_ip: str = ""
-    own_ip: str = ""              # source address towards the partner (set by the entrypoint)
     key: bytes = b""
-    vip: str = ""                 # address only, without prefix
     vip_cidr: str = ""
-    role: str = "primary"
     name: str = "spoolcenter"
+    router_id: int = 51
     sync_interval: int = 30
 
     @property
+    def enabled(self) -> bool:
+        """Paired: keepalived runs and the configuration is synchronised."""
+        return self.configured and bool(self.peer_ip)
+
+    @property
+    def waiting(self) -> bool:
+        return self.configured and self.role == "primary" and not self.peer_ip
+
+    @property
+    def vip(self) -> str:
+        return self.vip_cidr.split("/")[0] if self.vip_cidr else ""
+
+    @property
     def peer_display(self) -> str:
-        return f"{self.peer_host}:{self.peer_port}"
+        return f"{self.peer_ip}:{self.peer_port}" if self.peer_ip else ""
 
 
-def load(web_port: int, env: dict[str, str] | None = None) -> ClusterConfig:
-    """Reads CLUSTER_* (checked once more by docker/entrypoint.sh before anything starts)."""
-    e = os.environ if env is None else env
-    peer = e.get("CLUSTER_PEER", "").strip()
-    key = e.get("CLUSTER_KEY", "").strip()
-    vip = e.get("CLUSTER_VIP", "").strip()
-    if not (peer or key or vip):
-        return ClusterConfig()
-    if not (peer and key and vip):
-        raise ClusterError("CLUSTER_PEER, CLUSTER_KEY and CLUSTER_VIP must be set together")
-    if len(key) < 32:
-        raise ClusterError("CLUSTER_KEY must be at least 32 characters long")
-    host, port = peer, web_port
-    m = re.match(r"^(.+):(\d{1,5})$", peer)
+# --- the configuration file (written by the web interface, read by the entrypoint as root) ---------
+
+def check_vip(value: str) -> str:
+    """'192.168.0.250/24' (an IPv4 host address with prefix 8-30), normalised."""
+    try:
+        iface = ipaddress.IPv4Interface(str(value).strip())
+    except ValueError as exc:
+        raise ClusterError("cluster_vip_invalid") from exc
+    if not 8 <= iface.network.prefixlen <= 30 or "/" not in str(value):
+        raise ClusterError("cluster_vip_invalid")
+    ip = iface.ip
+    if (ip in (iface.network.network_address, iface.network.broadcast_address) or ip.is_loopback
+            or ip.is_multicast or ip.is_link_local or ip.is_unspecified or ip.is_reserved):
+        raise ClusterError("cluster_vip_invalid")
+    return str(iface)
+
+
+def check_name(value: str) -> str:
+    name = str(value or "").strip().lower() or "spoolcenter"
+    if not NAME_RE.match(name):
+        raise ClusterError("cluster_name_invalid")
+    return name
+
+
+def parse_conf(text: str, sync_interval: int = 30) -> ClusterConfig:
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        if "=" in line and not line.startswith("#"):
+            k, v = line.split("=", 1)
+            values[k.strip()] = v.strip()
+    role = values.get("ROLE", "")
+    if role not in ("primary", "secondary") or not KEY_RE.match(values.get("KEY", "")):
+        raise ClusterError("cluster_conf_invalid")
+    peer = values.get("PEER", "")
+    if peer:
+        try:
+            peer = str(ipaddress.IPv4Address(peer))
+        except ValueError as exc:
+            raise ClusterError("cluster_conf_invalid") from exc
+    elif role == "secondary":
+        raise ClusterError("cluster_conf_invalid")
+    try:
+        port, rid = int(values.get("PEER_PORT", "8631")), int(values.get("ROUTER_ID", "51"))
+    except ValueError as exc:
+        raise ClusterError("cluster_conf_invalid") from exc
+    if not (1 <= port <= 65535 and 1 <= rid <= 255):
+        raise ClusterError("cluster_conf_invalid")
+    return ClusterConfig(True, role, peer, port, bytes.fromhex(values["KEY"]), check_vip(values.get("VIP", "")),
+                         check_name(values.get("NAME", "")), rid, sync_interval)
+
+
+def render_conf(cfg: ClusterConfig) -> str:
+    return ("# Spool Center redundancy – written by the web interface, do not edit\n"
+            f"ROLE={cfg.role}\nPEER={cfg.peer_ip}\nPEER_PORT={cfg.peer_port}\nKEY={cfg.key.hex()}\n"
+            f"VIP={cfg.vip_cidr}\nNAME={cfg.name}\nROUTER_ID={cfg.router_id}\n")
+
+
+class ConfStore:
+    """data/app/cluster.conf, re-read when it changes."""
+
+    def __init__(self, path: str, sync_interval: int = 30):
+        self.path = path
+        self.sync_interval = sync_interval
+        self._lock = threading.Lock()
+        self._cache: tuple[float, ClusterConfig] | None = None
+
+    def get(self) -> ClusterConfig:
+        try:
+            mtime = os.stat(self.path).st_mtime
+        except OSError:
+            return ClusterConfig(sync_interval=self.sync_interval)
+        with self._lock:
+            if self._cache and self._cache[0] == mtime:
+                return self._cache[1]
+            try:
+                with open(self.path, encoding="utf-8") as f:
+                    cfg = parse_conf(f.read(4096), self.sync_interval)
+            except (OSError, ClusterError):
+                cfg = ClusterConfig(sync_interval=self.sync_interval)
+            self._cache = (mtime, cfg)
+            return cfg
+
+    @property
+    def ready_path(self) -> str:
+        return os.path.join(os.path.dirname(self.path), "cluster.ready")
+
+    def mark_ready(self) -> bool:
+        """Tells the entrypoint that keepalived may run for the current setting: the partner confirmed
+        the pairing or cannot be reached (then this server must be able to take over). Until then a
+        server that was unpaired while it was off cannot take the floating address from the new pair."""
+        with self._lock:
+            try:
+                with open(self.path, "rb") as f:
+                    digest = hashlib.sha256(f.read()).hexdigest()
+            except OSError:
+                return False
+            try:
+                with open(self.ready_path, encoding="utf-8") as f:
+                    if f.read(100).strip() == digest:
+                        return False
+            except OSError:
+                pass
+            tmp = f"{self.ready_path}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(digest + "\n")
+            os.replace(tmp, self.ready_path)
+            return True
+
+    def save(self, cfg: ClusterConfig | None) -> None:
+        with self._lock:
+            self._cache = None
+            try:
+                os.remove(self.ready_path)
+            except FileNotFoundError:
+                pass
+            if cfg is None:
+                try:
+                    os.remove(self.path)
+                except FileNotFoundError:
+                    pass
+                return
+            tmp = f"{self.path}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(render_conf(cfg))
+            os.replace(tmp, self.path)
+
+
+def new_master(vip_cidr: str, name: str, sync_interval: int = 30) -> ClusterConfig:
+    return ClusterConfig(True, "primary", "", 8631, secrets.token_bytes(32), check_vip(vip_cidr), check_name(name),
+                         secrets.randbelow(254) + 1, sync_interval)
+
+
+# --- pairing code -------------------------------------------------------------------------------
+
+def make_code(cfg: ClusterConfig, web_port: int) -> str:
+    payload = {"k": cfg.key.hex(), "v": cfg.vip_cidr, "n": cfg.name, "r": cfg.router_id, "p": web_port}
+    raw = json.dumps(payload, separators=(",", ":")).encode()
+    return CODE_PREFIX + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def parse_code(code: str) -> dict[str, Any]:
+    code = re.sub(r"\s+", "", str(code or ""))
+    if not code.startswith(CODE_PREFIX) or len(code) > 600:
+        raise ClusterError("cluster_code_invalid")
+    body = code[len(CODE_PREFIX):]
+    try:
+        data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    except (binascii.Error, ValueError) as exc:
+        raise ClusterError("cluster_code_invalid") from exc
+    if not isinstance(data, dict) or not KEY_RE.match(str(data.get("k", ""))):
+        raise ClusterError("cluster_code_invalid")
+    try:
+        rid, port = int(data.get("r")), int(data.get("p"))
+    except (TypeError, ValueError) as exc:
+        raise ClusterError("cluster_code_invalid") from exc
+    if not (1 <= rid <= 255 and 1 <= port <= 65535):
+        raise ClusterError("cluster_code_invalid")
+    return {"key": bytes.fromhex(data["k"]), "vip_cidr": check_vip(str(data.get("v", ""))),
+            "name": check_name(str(data.get("n", ""))), "router_id": rid, "port": port}
+
+
+def split_address(address: str, default_port: int) -> tuple[str, int]:
+    """'192.168.0.247', '192.168.0.247:8631' or 'druck1.firma.local' → (host, port)"""
+    a = re.sub(r"^https?://", "", str(address or "").strip()).rstrip("/")
+    host, port = a, default_port
+    m = re.match(r"^(.+):(\d{1,5})$", a)
     if m:
         host, port = m.group(1), int(m.group(2))
     if not HOST_RE.match(host) or not 1 <= port <= 65535:
-        raise ClusterError("CLUSTER_PEER must be a host name or IPv4 address, optionally with :port")
+        raise ClusterError("cluster_address_invalid")
+    return host, port
+
+
+def resolve_ipv4(host: str) -> str:
     try:
-        iface = ipaddress.IPv4Interface(vip if "/" in vip else vip + "/24")
-    except ValueError as exc:
-        raise ClusterError("CLUSTER_VIP must be an IPv4 address with prefix, e.g. 192.168.0.250/24") from exc
-    role = e.get("CLUSTER_ROLE", "primary").strip().lower() or "primary"
-    if role not in ("primary", "secondary"):
-        raise ClusterError("CLUSTER_ROLE must be primary or secondary")
-    name = e.get("CLUSTER_NAME", "spoolcenter").strip().lower() or "spoolcenter"
-    if not NAME_RE.match(name):
-        raise ClusterError("CLUSTER_NAME: 1-40 characters a-z, 0-9 and -")
-    try:
-        interval = max(5, min(3600, int(e.get("CLUSTER_SYNC_INTERVAL", "30"))))
+        return str(ipaddress.IPv4Address(host))
     except ValueError:
-        interval = 30
-    peer_ip = e.get("CLUSTER_PEER_IP", "").strip()   # resolved by the entrypoint
-    if not peer_ip:
-        try:
-            peer_ip = str(ipaddress.IPv4Address(host))
-        except ValueError:
-            peer_ip = ""
-    own_ip = e.get("CLUSTER_OWN_IP", "").strip()
-    return ClusterConfig(True, host, port, peer_ip, own_ip, key.encode(), str(iface.ip), str(iface), role, name,
-                         interval)
-
-
-def local_state(path: str = STATE_FILE) -> tuple[str, str]:
-    """(state, detail): active, standby, fault, conflict, stopped or starting."""
+        pass
     try:
-        with open(path, encoding="utf-8") as f:
+        infos = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ClusterError("cluster_address_unknown", host) from exc
+    return infos[0][4][0]
+
+
+def own_ip_towards(ip: str) -> str:
+    """The address this server uses to reach ip (no packet is sent)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect((ip, 9))
+        return s.getsockname()[0]
+
+
+def in_vip_net(ip: str, vip_cidr: str) -> bool:
+    try:
+        return ipaddress.IPv4Address(ip) in ipaddress.IPv4Interface(vip_cidr).network
+    except ValueError:
+        return False
+
+
+# --- local state ----------------------------------------------------------------------------------
+
+def local_state(path: str | None = None) -> tuple[str, str]:
+    """(state, detail): active, standby, fault, conflict, nocap, stopped, off or starting."""
+    try:
+        with open(path or STATE_FILE, encoding="utf-8") as f:
             raw = f.read(200).split()
     except OSError:
         return "starting", ""
     if not raw:
         return "starting", ""
     return STATES.get(raw[0].upper(), "starting"), " ".join(raw[1:])[:120]
+
+
+def net_admin_available(path: str | None = None) -> bool:
+    try:
+        with open(path or CAPS_FILE, encoding="utf-8") as f:
+            return f.read(10).strip() == "1"
+    except OSError:
+        return False
 
 
 # --- signing ------------------------------------------------------------------------------------
@@ -122,11 +322,11 @@ def _mac(key: bytes, *parts: str | bytes) -> str:
     return h.hexdigest()
 
 
-def sign_request(key: bytes, method: str, path: str, now: float | None = None) -> dict[str, str]:
+def sign_request(key: bytes, method: str, path: str, body: bytes = b"", now: float | None = None) -> dict[str, str]:
     ts = str(int(now if now is not None else time.time()))
     nonce = secrets.token_hex(16)
     return {"X-Cluster-Time": ts, "X-Cluster-Nonce": nonce,
-            "X-Cluster-Signature": _mac(key, "req", ts, nonce, method.upper(), path)}
+            "X-Cluster-Signature": _mac(key, "req", ts, nonce, method.upper(), path, hashlib.sha256(body).hexdigest())}
 
 
 def sign_response(key: bytes, req_nonce: str, body: bytes) -> str:
@@ -151,61 +351,84 @@ class NonceCache:
             return True
 
 
-def verify_request(cfg: ClusterConfig, nonces: NonceCache, client_ip: str, method: str, path: str,
-                   headers: dict[str, str], now: float | None = None) -> str:
-    """Returns the request's one-time value, or raises ClusterError."""
+def verify_request(key: bytes, allowed_ip: str | None, nonces: NonceCache, client_ip: str, method: str, path: str,
+                   headers: dict[str, str], body: bytes = b"", now: float | None = None) -> str:
+    """Returns the request's one-time value, or raises ClusterError.
+
+    allowed_ip: the partner's address; None = any address (only the pairing request).
+    """
     now = now if now is not None else time.time()
-    if not cfg.enabled:
-        raise ClusterError("redundancy is off")
-    if not cfg.peer_ip or client_ip != cfg.peer_ip:
-        raise ClusterError("request not from the partner server")
+    if not key:
+        raise ClusterError("cluster_off")
+    if allowed_ip is not None and (not allowed_ip or client_ip != allowed_ip):
+        raise ClusterError("cluster_not_partner")
     ts, nonce, sig = (headers.get("x-cluster-time", ""), headers.get("x-cluster-nonce", ""),
                       headers.get("x-cluster-signature", ""))
     if not (ts.isdigit() and re.fullmatch(r"[0-9a-f]{32}", nonce) and re.fullmatch(r"[0-9a-f]{64}", sig)):
-        raise ClusterError("signature missing")
+        raise ClusterError("cluster_signature_missing")
     if abs(now - int(ts)) > MAX_SKEW:
-        raise ClusterError("time stamp too old or clocks differ by more than two minutes")
-    if not hmac.compare_digest(sig, _mac(cfg.key, "req", ts, nonce, method.upper(), path)):
-        raise ClusterError("wrong signature (CLUSTER_KEY differs?)")
+        raise ClusterError("cluster_clock")
+    expected = _mac(key, "req", ts, nonce, method.upper(), path, hashlib.sha256(body).hexdigest())
+    if not hmac.compare_digest(sig, expected):
+        raise ClusterError("cluster_signature_wrong")
     if not nonces.use(nonce, now):
-        raise ClusterError("request repeated")
+        raise ClusterError("cluster_replay")
     return nonce
 
 
-def fetch(cfg: ClusterConfig, path: str, timeout: float = 10.0) -> dict[str, Any]:
-    """Signed GET to the partner server; returns the verified JSON answer."""
-    headers = sign_request(cfg.key, "GET", path)
-    # Connect to the resolved address from this server's own address: the partner accepts requests
-    # only from there (on the active server the floating address is a second address on the same card)
-    conn = http.client.HTTPConnection(cfg.peer_ip or cfg.peer_host, cfg.peer_port, timeout=timeout,
-                                      source_address=(cfg.own_ip, 0) if cfg.own_ip else None)
+def request(key: bytes, host: str, port: int, method: str, path: str, data: dict[str, Any] | None = None,
+            source_ip: str = "", timeout: float = 10.0) -> dict[str, Any]:
+    """Signed request to the partner server; returns the verified JSON answer."""
+    body = json.dumps(data, separators=(",", ":")).encode() if data is not None else b""
+    headers = sign_request(key, method, path, body)
+    conn = http.client.HTTPConnection(host, port, timeout=timeout,
+                                      source_address=(source_ip, 0) if source_ip else None)
     try:
-        conn.request("GET", path, headers={**headers, "Accept": "application/json"})
+        conn.request(method, path, body=body or None,
+                     headers={**headers, "Accept": "application/json", "Content-Type": "application/json"})
         resp = conn.getresponse()
-        body = resp.read(MAX_BODY + 1)
+        raw = resp.read(MAX_BODY + 1)
     except (OSError, http.client.HTTPException) as exc:
-        raise ClusterError(f"partner not reachable: {exc}") from exc
+        raise ClusterError("cluster_unreachable", str(exc)[:200]) from exc
     finally:
         conn.close()
-    if len(body) > MAX_BODY:
-        raise ClusterError("answer too large")
+    if len(raw) > MAX_BODY:
+        raise ClusterError("cluster_bad_answer", "too large")
     if resp.status != 200:
-        detail = ""
+        detail = reason = ""
         try:
-            detail = str(json.loads(body).get("detail", ""))[:200]
+            answer = json.loads(raw)
+            detail, reason = str(answer.get("detail", ""))[:200], str(answer.get("reason", ""))
         except (ValueError, AttributeError):
             pass
-        raise ClusterError(f"partner answered {resp.status} {detail}".strip())
+        # The partner is not (or no longer) paired with this server: it has no redundancy set up, another
+        # key or another partner. (Unsigned, like every refusal – it can only lead to "not paired".)
+        if resp.status == 404 or (resp.status == 403 and reason in UNPAIRED_REASONS):
+            raise ClusterError("cluster_partner_unpaired", reason or "404")
+        if resp.status in (403, 409) and reason in PEER_REASONS:
+            raise ClusterError(reason)
+        raise ClusterError("cluster_refused", f"{resp.status} {detail}".strip())
     sig = resp.getheader("X-Cluster-Signature") or ""
-    if not hmac.compare_digest(sig, sign_response(cfg.key, headers["X-Cluster-Nonce"], body)):
-        raise ClusterError("answer not signed correctly (CLUSTER_KEY differs?)")
+    if not hmac.compare_digest(sig, sign_response(key, headers["X-Cluster-Nonce"], raw)):
+        raise ClusterError("cluster_signature_wrong")
     try:
-        data = json.loads(body)
+        result = json.loads(raw)
     except ValueError as exc:
-        raise ClusterError("answer is not JSON") from exc
-    if not isinstance(data, dict):
-        raise ClusterError("answer is not an object")
-    return data
+        raise ClusterError("cluster_bad_answer", "not JSON") from exc
+    if not isinstance(result, dict):
+        raise ClusterError("cluster_bad_answer", "not an object")
+    return result
+
+
+def fetch(cfg: ClusterConfig, path: str, timeout: float = 10.0) -> dict[str, Any]:
+    """Signed GET to the paired partner, sent from this server's own address towards it (the partner
+    accepts requests only from there; on the active server the floating address is a second address
+    on the same network card)."""
+    try:
+        source = own_ip_towards(cfg.peer_ip)
+    except OSError:
+        source = ""
+    return request(cfg.key, cfg.peer_ip, cfg.peer_port, "GET", path, source_ip=source, timeout=timeout)
 
 
 # --- what the interface shows -------------------------------------------------------------------
@@ -223,6 +446,13 @@ class SyncStatus:
     healed_fingerprint: str = ""
     healed_at: float = 0.0
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def reset(self) -> None:
+        with self.lock:
+            self.peer_reachable, self.peer_state, self.peer_version, self.peer_revision = False, "", "", 0.0
+            self.last_contact = self.last_sync = 0
+            self.last_error, self.last_report = "", []
+            self.healed_fingerprint, self.healed_at = "", 0.0
 
     def as_dict(self) -> dict[str, Any]:
         with self.lock:
@@ -268,3 +498,6 @@ def should_mirror(local: str, local_revision: float, peer_state: str, peer_revis
     if local_revision <= 0:
         return True
     return local != "active" and peer_state == "active"
+
+
+__all__ = ["ClusterConfig", "ClusterError", "ConfStore", "NonceCache", "SyncStatus", "replace"]

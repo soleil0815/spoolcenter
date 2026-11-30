@@ -1,6 +1,7 @@
 # Spool Center
 
-Changes: see [CHANGELOG.md](CHANGELOG.md). · [Deutsche Version](README.de.md)
+Changes: see [CHANGELOG.md](CHANGELOG.md). · [Deutsche Version](README.de.md) ·
+**Manual:** [online](app/static/help/manual.en.md) · [PDF](app/static/help/SpoolCenter-Manual.pdf) – also under *Help* in the web interface
 
 A modern print server built on CUPS – with a web interface that is actually
 pleasant to use. Enter a printer's IP address, Spool Center reads model, trays,
@@ -54,9 +55,11 @@ The web interface is available in **English and German**.
 - **Backup:** printers, defaults, settings and templates as a file.
 - **Sign-in:** local admin (always available, also as emergency login),
   optionally Active Directory.
-- **Redundancy (optional):** two servers share a floating address. If the
-  active one fails, the other takes over within seconds; the configuration is
-  copied automatically. See [Redundancy](#redundancy-two-servers).
+- **Redundancy (optional):** two servers share one address. If the active one
+  fails, the other takes over within seconds; the configuration is copied
+  automatically. Set up in the web interface with a pairing code. See
+  [Redundancy](#redundancy-two-servers).
+- **Help:** the complete manual in the web interface, also as a PDF.
 
 ## Quick start
 
@@ -154,7 +157,6 @@ All values with explanations are in `.env.example`. The most important ones:
 | `POLL_INTERVAL` | 300 | supply level polling in seconds |
 | `TRUST_PROXY` | false | set to `true` behind a reverse proxy |
 | `LDAP_*` | empty | Active Directory, see below |
-| `CLUSTER_*` | empty | Redundancy with two servers, see the [manual](docs/redundancy.md) |
 
 ### Active Directory
 
@@ -179,18 +181,19 @@ the proxy only.
 
 ## Redundancy (two servers)
 
-Two Spool Center servers can share a **floating address** that clients print
-to. keepalived (VRRP) inside the container moves it to the standby server
-within seconds if the active one fails. Printers, templates and settings are
-changed on the active server and copied to the standby server automatically;
-only the active server announces the printers via Bonjour, on both under the
-same name. The Windows scripts point to the floating address.
+Two Spool Center servers can share one **shared address** that clients print
+to. keepalived (VRRP) inside the container moves it to the other server within
+seconds if the active one fails. Printers, templates and settings are changed
+on the active server and copied to the passive one automatically; only the
+active server announces the printers via Bonjour, on both under the same name.
+The Windows scripts point to the shared address.
 
-In short: a third free address, the same `CLUSTER_KEY` and the partner's
-address in both `.env` files, `cap_add: [NET_ADMIN]` in `docker-compose.yml`.
-Everything else – requirements, step-by-step setup, keeping your current
-address, what happens when, security and troubleshooting – is in the manual:
-**[docs/redundancy.md](docs/redundancy.md)**.
+Everything is set up in the web interface, no files to edit: on the first
+server *Settings → Redundancy → Make master* with a free third address – it
+shows a pairing code. On the second server, enter the first server's address
+and the code and click *Pair*. Requirements, keeping your current address,
+what happens when, security and troubleshooting are in the manual, chapter
+**[Redundancy](app/static/help/manual.en.md#redundancy-two-servers)**.
 
 ## Data
 
@@ -200,10 +203,10 @@ Everything lives in `./data`:
 |---|---|
 | `data/cups` | CUPS configuration, queues, printer descriptions |
 | `data/spool` | waiting jobs and the job log |
-| `data/app` | admin account, sessions, settings, templates |
+| `data/app` | admin account, sessions, settings, templates, redundancy |
 
 Spool Center rewrites the CUPS configuration files at every start; settings
-belong in `.env`.
+for the start belong in `.env`, everything else is set in the web interface.
 
 ## Security
 
@@ -216,9 +219,10 @@ belong in `.env`.
 - Strict Content Security Policy, no external scripts or fonts.
 - The web interface runs as its own user without root privileges.
 - With redundancy: every request and answer between the two servers is signed
-  (HMAC-SHA256, `CLUSTER_KEY`) and only accepted from the partner's address,
-  VRRP only runs between the two servers. Details in the
-  [manual](docs/redundancy.md#security).
+  (HMAC-SHA256 with the random key from the pairing code) and, after pairing,
+  only accepted from the partner's address; VRRP only runs between the two
+  servers. Only the start script and keepalived keep `NET_ADMIN`. Details in
+  the manual, section "Security of the redundancy".
 
 ## Development
 
@@ -229,7 +233,12 @@ docker build -t spoolcenter:dev .
 ```
 
 `tests/smoke.py` runs against a started container, `tests/cluster_e2e.py` against two containers
-with a floating address (sync, failover, no taking back); both are part of CI.
+that it pairs through the web interface (pairing, sync, failover, no taking back, new code, making
+the standby master); both are part of CI.
+
+**Manual:** `app/static/help/manual.en.md` and `manual.de.md` are shown on the help page. After
+changing them (or their pictures), run `python3 scripts/build_manual.py` (needs Playwright with
+Chromium) to build the PDFs again – a test fails otherwise.
 
 **Screenshots on this page:** `python3 scripts/readme_screenshots.py --password …` (needs Playwright
 with Chromium) sets up neutral example printers – simulated by `scripts/ipp_sim.py`, no real printer

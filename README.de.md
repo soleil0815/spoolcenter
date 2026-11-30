@@ -1,6 +1,7 @@
 # Spool Center
 
-Änderungen siehe [CHANGELOG.md](CHANGELOG.md) (englisch). · [English version](README.md)
+Änderungen siehe [CHANGELOG.md](CHANGELOG.md) (englisch). · [English version](README.md) ·
+**Handbuch:** [online](app/static/help/manual.de.md) · [PDF](app/static/help/SpoolCenter-Handbuch.pdf) – auch unter *Hilfe* in der Weboberfläche
 
 Ein moderner Druckserver auf Basis von CUPS – mit einer Weboberfläche, die
 sich angenehm bedienen lässt. IP-Adresse eines Druckers eingeben, Spool Center
@@ -55,9 +56,11 @@ Die Weboberfläche gibt es auf **Deutsch und Englisch**.
 - **Sicherung:** Drucker, Voreinstellungen, Einstellungen und Vorlagen als Datei.
 - **Anmeldung:** lokaler Admin (immer verfügbar, auch als Notfallzugang),
   optional Active Directory.
-- **Redundanz (optional):** Zwei Server teilen sich eine wandernde Adresse.
-  Fällt der aktive aus, übernimmt der andere innerhalb von Sekunden; die
-  Konfiguration wird automatisch übertragen. Siehe [Redundanz](#redundanz-zwei-server).
+- **Redundanz (optional):** Zwei Server teilen sich eine Adresse. Fällt der
+  aktive aus, übernimmt der andere innerhalb von Sekunden; die Konfiguration
+  wird automatisch übertragen. Eingerichtet in der Weboberfläche mit einem
+  Kopplungscode. Siehe [Redundanz](#redundanz-zwei-server).
+- **Hilfe:** das vollständige Handbuch in der Weboberfläche, auch als PDF.
 
 ## Schnellstart
 
@@ -160,7 +163,6 @@ Alle Werte mit Erklärung stehen in `.env.example`. Die wichtigsten:
 | `POLL_INTERVAL` | 300 | Abfrage der Füllstände in Sekunden |
 | `TRUST_PROXY` | false | hinter einem Reverse Proxy auf `true` setzen |
 | `LDAP_*` | leer | Active Directory, siehe unten |
-| `CLUSTER_*` | leer | Redundanz mit zwei Servern, siehe [Handbuch](docs/redundancy.de.md) |
 
 ### Active Directory
 
@@ -185,19 +187,21 @@ der Firewall nur für den Proxy öffnen.
 
 ## Redundanz (zwei Server)
 
-Zwei Spool-Center-Server können sich eine **wandernde Adresse** teilen, an die
-die Clients drucken. keepalived (VRRP) im Container schiebt sie innerhalb von
-Sekunden zum Standby-Server, wenn der aktive ausfällt. Drucker, Vorlagen und
-Einstellungen werden am aktiven Server geändert und automatisch zum
-Standby-Server übertragen; nur der aktive Server kündigt die Drucker über
-Bonjour an, auf beiden unter demselben Namen. Die Windows-Skripte zeigen auf
-die wandernde Adresse.
+Zwei Spool-Center-Server können sich eine **gemeinsame Adresse** teilen, auf
+die die Clients drucken. keepalived (VRRP) im Container schiebt sie innerhalb
+von Sekunden zum anderen Server, wenn der aktive ausfällt. Drucker, Vorlagen
+und Einstellungen werden am aktiven Server geändert und automatisch zum
+passiven übertragen; nur der aktive Server kündigt die Drucker über Bonjour
+an, auf beiden unter demselben Namen. Die Windows-Skripte zeigen auf die
+gemeinsame Adresse.
 
-Kurz: eine dritte freie Adresse, derselbe `CLUSTER_KEY` und die Adresse des
-Partners in beiden `.env`-Dateien, `cap_add: [NET_ADMIN]` in der
-`docker-compose.yml`. Alles Weitere – Voraussetzungen, Einrichtung Schritt für
-Schritt, bisherige Adresse behalten, was wann passiert, Sicherheit und
-Fehlersuche – steht im Handbuch: **[docs/redundancy.de.md](docs/redundancy.de.md)**.
+Eingerichtet wird alles in der Weboberfläche, ohne Dateien zu bearbeiten: am
+ersten Server *Einstellungen → Redundanz → Zum Master machen* mit einer freien
+dritten Adresse – er zeigt einen Kopplungscode. Am zweiten Server die Adresse
+des ersten und den Code eintragen und *Koppeln* klicken. Voraussetzungen,
+bisherige Adresse behalten, was wann passiert, Sicherheit und Fehlersuche
+stehen im Handbuch, Kapitel
+**[Redundanz](app/static/help/manual.de.md#redundanz-zwei-server)**.
 
 ## Daten
 
@@ -207,10 +211,11 @@ Alles liegt in `./data`:
 |---|---|
 | `data/cups` | CUPS-Konfiguration, Warteschlangen, Druckerbeschreibungen |
 | `data/spool` | wartende Aufträge und das Auftragsprotokoll |
-| `data/app` | Admin-Konto, Sitzungen, Einstellungen, Vorlagen |
+| `data/app` | Admin-Konto, Sitzungen, Einstellungen, Vorlagen, Redundanz |
 
 Spool Center schreibt die CUPS-Konfigurationsdateien bei jedem Start neu;
-Einstellungen gehören in die `.env`.
+Einstellungen für den Start gehören in die `.env`, alles andere stellst du in
+der Weboberfläche ein.
 
 ## Sicherheit
 
@@ -223,9 +228,10 @@ Einstellungen gehören in die `.env`.
 - Strenge Content Security Policy, keine externen Skripte oder Schriften.
 - Die Weboberfläche läuft als eigener Benutzer ohne Root-Rechte.
 - Mit Redundanz: Jede Anfrage und Antwort zwischen den beiden Servern ist
-  signiert (HMAC-SHA256, `CLUSTER_KEY`) und wird nur von der Adresse des
-  Partners angenommen, VRRP läuft nur zwischen den beiden Servern. Einzelheiten
-  im [Handbuch](docs/redundancy.de.md#sicherheit).
+  signiert (HMAC-SHA256 mit dem zufälligen Schlüssel aus dem Kopplungscode) und
+  wird nach dem Koppeln nur von der Adresse des Partners angenommen; VRRP läuft
+  nur zwischen den beiden Servern. Nur das Startskript und keepalived behalten
+  `NET_ADMIN`. Einzelheiten im Handbuch, Abschnitt „Sicherheit der Redundanz“.
 
 ## Entwicklung
 
@@ -235,8 +241,13 @@ python -m pytest -q
 docker build -t spoolcenter:dev .
 ```
 
-`tests/smoke.py` läuft gegen einen gestarteten Container, `tests/cluster_e2e.py` gegen zwei Container
-mit wandernder Adresse (Abgleich, Ausfall, kein Zurückholen); beide gehören zur CI.
+`tests/smoke.py` läuft gegen einen gestarteten Container, `tests/cluster_e2e.py` gegen zwei Container,
+die es über die Weboberfläche koppelt (Kopplung, Abgleich, Ausfall, kein Zurückholen, neuer Code,
+Standby zum Master machen); beide gehören zur CI.
+
+**Handbuch:** `app/static/help/manual.de.md` und `manual.en.md` zeigt die Hilfeseite an. Nach einer
+Änderung daran (oder an den Bildern) `python3 scripts/build_manual.py` ausführen (braucht Playwright mit
+Chromium), damit die PDFs neu entstehen – sonst schlägt ein Test fehl.
 
 **Screenshots auf dieser Seite:** `python3 scripts/readme_screenshots.py --password …` (braucht Playwright
 mit Chromium) legt in einer frischen Testinstanz neutrale Beispieldrucker an – simuliert von

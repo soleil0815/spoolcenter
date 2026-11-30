@@ -1,8 +1,12 @@
 #!/bin/sh
 # Spool Center – container start (POSIX sh)
 #
-# Starts dbus/avahi (Bonjour), cupsd, the web interface and – with redundancy – keepalived, and
-# watches them. If a service dies, the container exits so that Docker restarts it.
+# Starts dbus/avahi (Bonjour), cupsd and the web interface and watches them. If a service dies, the
+# container exits so that Docker restarts it.
+#
+# Redundancy is set up in the web interface, which writes data/app/cluster.conf. This script (root)
+# follows that file: a master without partner holds the floating address itself, two paired servers
+# run keepalived, and avahi (Bonjour) runs only on the server holding the address.
 
 set -eu
 
@@ -18,14 +22,7 @@ APP_DIR="${APP_DIR:-/opt/spoolcenter}"
 TEMPLATES="${TEMPLATES:-/opt/spoolcenter/docker}"
 CUPS_SOCKET="${CUPS_SOCKET:-/run/cups/cups.sock}"
 RUNDIR="${SPOOLCENTER_RUN:-/run/spoolcenter}"
-CLUSTER_PEER="${CLUSTER_PEER:-}"
-CLUSTER_KEY="${CLUSTER_KEY:-}"
-CLUSTER_VIP="${CLUSTER_VIP:-}"
-CLUSTER_ROLE="${CLUSTER_ROLE:-primary}"
-CLUSTER_NAME="${CLUSTER_NAME:-spoolcenter}"
-CLUSTER_INTERFACE="${CLUSTER_INTERFACE:-}"
-CLUSTER_ROUTER_ID="${CLUSTER_ROUTER_ID:-51}"
-CLUSTER_SYNC_INTERVAL="${CLUSTER_SYNC_INTERVAL:-30}"
+AVAHI_CONF="${AVAHI_CONF:-/etc/avahi/avahi-daemon.conf}"
 
 say() { printf '%s spoolcenter: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 die() { say "ERROR: $*" >&2; exit 1; }
@@ -48,38 +45,18 @@ case "$BONJOUR" in
     false|0|no) BROWSING=No; OWN_AVAHI=0 ;;
     *) die "BONJOUR must be true, host or false" ;;
 esac
+if [ -n "${CLUSTER_PEER:-}${CLUSTER_KEY:-}${CLUSTER_VIP:-}" ]; then
+    say "WARNING: CLUSTER_PEER, CLUSTER_KEY and CLUSTER_VIP in .env are no longer used." \
+        "Set the redundancy up in the web interface: Settings → Redundancy. Then remove them from .env."
+fi
 # Several networks separated by spaces or commas: one line "Allow a b c"
 ALLOW_FROM=$(printf '%s' "$ALLOW_FROM" | tr ',' ' ')
-
-# --- redundancy (two servers, floating address) ---
-CLUSTER=0
-if [ -n "$CLUSTER_PEER$CLUSTER_KEY$CLUSTER_VIP" ]; then
-    [ -n "$CLUSTER_PEER" ] && [ -n "$CLUSTER_KEY" ] && [ -n "$CLUSTER_VIP" ] \
-        || die "Redundancy: CLUSTER_PEER, CLUSTER_KEY and CLUSTER_VIP must be set together"
-    [ "${#CLUSTER_KEY}" -ge 32 ] || die "Redundancy: CLUSTER_KEY must be at least 32 characters long"
-    printf '%s' "$CLUSTER_PEER" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?$' \
-        || die "Redundancy: CLUSTER_PEER must be a host name or IPv4 address, optionally with :port"
-    printf '%s' "$CLUSTER_VIP" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$' \
-        || die "Redundancy: CLUSTER_VIP must be an IPv4 address with prefix, e.g. 192.168.0.250/24"
-    case "$CLUSTER_ROLE" in primary) PRIORITY=150 ;; secondary) PRIORITY=100 ;;
-        *) die "Redundancy: CLUSTER_ROLE must be primary or secondary" ;; esac
-    printf '%s' "$CLUSTER_NAME" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$' \
-        || die "Redundancy: CLUSTER_NAME: 1-40 characters a-z, 0-9 and -"
-    case "$CLUSTER_ROUTER_ID" in ''|*[!0-9]*) die "Redundancy: CLUSTER_ROUTER_ID must be a number" ;; esac
-    [ "$CLUSTER_ROUTER_ID" -ge 1 ] && [ "$CLUSTER_ROUTER_ID" -le 255 ] || die "Redundancy: CLUSTER_ROUTER_ID outside 1-255"
-    case "$CLUSTER_SYNC_INTERVAL" in ''|*[!0-9]*) die "Redundancy: CLUSTER_SYNC_INTERVAL must be a number" ;; esac
-    if [ -n "$CLUSTER_INTERFACE" ]; then
-        printf '%s' "$CLUSTER_INTERFACE" | grep -Eq '^[A-Za-z0-9_.-]{1,15}$' \
-            || die "Redundancy: CLUSTER_INTERFACE invalid"
-    fi
-    [ "$BONJOUR" != host ] || die "Redundancy needs BONJOUR=true or false (with BONJOUR=host the server's avahi would announce the printers on both servers)"
-    CLUSTER=1
-fi
 
 # --- directories ---
 SERVERROOT="$DATA/cups"
 SPOOLDIR="$DATA/spool"
-mkdir -p "$SERVERROOT/ppd" "$SERVERROOT/ssl" "$SPOOLDIR/tmp" "$DATA/app" "$(dirname "$CUPS_SOCKET")"
+mkdir -p "$SERVERROOT/ppd" "$SERVERROOT/ssl" "$SPOOLDIR/tmp" "$DATA/app" "$(dirname "$CUPS_SOCKET")" "$RUNDIR"
+chmod 0755 "$RUNDIR"
 for f in raw.types raw.convs snmp.conf; do
     if [ ! -e "$SERVERROOT/$f" ] && [ -e "/etc/cups/$f" ]; then
         cp "/etc/cups/$f" "$SERVERROOT/$f"
@@ -100,6 +77,41 @@ if [ -n "$APP_USER" ]; then
 fi
 chmod 0700 "$DATA/app"
 
+# --- redundancy: the settings the web interface wrote (checked strictly: this script is root) ---
+CONF="$DATA/app/cluster.conf"
+STATE_FILE="$RUNDIR/cluster.state"
+C_ROLE="" C_PEER="" C_VIP="" C_NAME="" C_RID=""
+read_conf() {
+    C_ROLE="" C_PEER="" C_VIP="" C_NAME="" C_RID=""
+    [ -f "$CONF" ] || return 1
+    C_ROLE=$(sed -n 's/^ROLE=//p' "$CONF" | head -n 1)
+    C_PEER=$(sed -n 's/^PEER=//p' "$CONF" | head -n 1)
+    C_VIP=$(sed -n 's/^VIP=//p' "$CONF" | head -n 1)
+    C_NAME=$(sed -n 's/^NAME=//p' "$CONF" | head -n 1)
+    C_RID=$(sed -n 's/^ROUTER_ID=//p' "$CONF" | head -n 1)
+    case "$C_ROLE" in primary) ;; secondary) [ -n "$C_PEER" ] || return 1 ;; *) return 1 ;; esac
+    if [ -n "$C_PEER" ]; then
+        printf '%s' "$C_PEER" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || return 1
+    fi
+    printf '%s' "$C_VIP" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$' || return 1
+    printf '%s' "$C_NAME" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$' || return 1
+    case "$C_RID" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$C_RID" -ge 1 ] && [ "$C_RID" -le 255 ] || return 1
+    return 0
+}
+CLUSTER=0
+if read_conf; then CLUSTER=1; fi
+
+# keepalived needs CAP_NET_ADMIN to add the floating address (docker-compose.yml: cap_add NET_ADMIN)
+CAPS=$(sed -n 's/^CapEff:[[:space:]]*//p' /proc/self/status)
+NET_ADMIN=0
+[ $(( 0x${CAPS:-0} & 0x1000 )) -ne 0 ] && NET_ADMIN=1
+printf '%s\n' "$NET_ADMIN" > "$RUNDIR/net_admin"
+chmod 0644 "$RUNDIR/net_admin"
+# Only this script, ip and keepalived need it: CUPS, dbus, avahi and the web interface start without it
+DROP=""
+[ "$NET_ADMIN" = 1 ] && DROP="setpriv --bounding-set=-net_admin --"
+
 # --- write configuration ---
 render() {
     sed -e "s|@PORT@|$CUPS_PORT|g" \
@@ -117,17 +129,22 @@ render() {
     chmod 0640 "$2"
 }
 # Redundancy: the same Bonjour host name on both servers, so clients find the printers after a switch
-if [ "$CLUSTER" = 1 ]; then DNSSDHOST="DNSSDHostName $CLUSTER_NAME.local"; else DNSSDHOST="# DNSSDHostName: from avahi"; fi
+dnssd_line() {
+    if [ "$CLUSTER" = 1 ]; then DNSSDHOST="DNSSDHostName $C_NAME.local"; else DNSSDHOST="# DNSSDHostName: from avahi"; fi
+}
+dnssd_line
 render "$TEMPLATES/cupsd.conf.in" "$SERVERROOT/cupsd.conf"
 render "$TEMPLATES/cups-files.conf.in" "$SERVERROOT/cups-files.conf"
 
-# --- redundancy helpers ---
-STATE_FILE="$RUNDIR/cluster.state"
 write_state() {
     printf '%s %s\n' "$1" "${2:-$(date +%s)}" > "$STATE_FILE.tmp"
     chmod 0644 "$STATE_FILE.tmp"
     mv -f "$STATE_FILE.tmp" "$STATE_FILE"
 }
+current_state() { cut -d ' ' -f 1 "$STATE_FILE" 2>/dev/null || true; }
+
+# --- redundancy helpers ---
+IFACE="" OWN_IP="" VIP_ADDR="" STATIC_VIP="" KEEPALIVED="" CUPSD=""
 
 # MAC address that answers ARP for an address (empty if nobody answers)
 arp_mac() {
@@ -135,65 +152,84 @@ arp_mac() {
         | sed -n 's/.*\[\([0-9A-Fa-f:]\{17\}\)\].*/\1/p' | head -n 1 | tr 'A-F' 'a-f'
 }
 
-cluster_prepare() {
-    mkdir -p "$RUNDIR"
-    chmod 0755 "$RUNDIR"
-    write_state STARTING
-    PEER_HOST=${CLUSTER_PEER%:*}
-    if printf '%s' "$PEER_HOST" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
-        PEER_IP=$PEER_HOST
+# Network card and own address: towards the partner, or (master without partner) towards the
+# floating address – or the card that already carries it
+find_interface() {
+    VIP_ADDR=${C_VIP%/*}
+    IFACE=$(ip -4 -o addr show 2>/dev/null | awk -v a="$VIP_ADDR" '{split($4, p, "/"); if (p[1] == a) {print $2; exit}}')
+    if [ -n "$IFACE" ] && [ -z "$C_PEER" ]; then
+        OWN_IP=$(ip -4 -o addr show dev "$IFACE" 2>/dev/null \
+            | awk -v a="$VIP_ADDR" '{split($4, p, "/"); if (p[1] != a) {print p[1]; exit}}')
     else
-        PEER_IP=$(getent ahostsv4 "$PEER_HOST" | awk 'NR == 1 { print $1 }')
-        [ -n "$PEER_IP" ] || die "Redundancy: cannot resolve CLUSTER_PEER $PEER_HOST (an IP address avoids this)"
-    fi
-    if [ -n "$CLUSTER_INTERFACE" ]; then
-        IFACE=$CLUSTER_INTERFACE
-        OWN_IP=$(ip -4 -o addr show dev "$IFACE" scope global 2>/dev/null | awk '{ split($4, a, "/"); print a[1]; exit }')
-    else
-        ROUTE=$(ip -4 -o route get "$PEER_IP" 2>/dev/null || true)
+        ROUTE=$(ip -4 -o route get "${C_PEER:-$VIP_ADDR}" 2>/dev/null || true)
         IFACE=$(printf '%s\n' "$ROUTE" | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)
         OWN_IP=$(printf '%s\n' "$ROUTE" | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
     fi
-    [ -n "$IFACE" ] && [ -n "$OWN_IP" ] || die "Redundancy: no network interface towards $PEER_IP found (set CLUSTER_INTERFACE)"
-    VIP_ADDR=${CLUSTER_VIP%/*}
-    [ "$VIP_ADDR" != "$OWN_IP" ] && [ "$VIP_ADDR" != "$PEER_IP" ] \
-        || die "Redundancy: CLUSTER_VIP must be a third, free address – not the address of this server or the partner"
-    # keepalived needs CAP_NET_ADMIN to add the floating address (docker-compose.yml: cap_add NET_ADMIN)
-    CAPS=$(sed -n 's/^CapEff:[[:space:]]*//p' /proc/self/status)
-    [ $(( 0x$CAPS & 0x1000 )) -ne 0 ] || die "Redundancy needs the capability NET_ADMIN (docker-compose.yml: cap_add: [NET_ADMIN])"
-    export CLUSTER_PEER_IP="$PEER_IP" CLUSTER_OWN_IP="$OWN_IP"
-    say "Redundancy: $CLUSTER_ROLE server, interface $IFACE ($OWN_IP), partner $PEER_IP, floating address $CLUSTER_VIP"
+    [ -n "$IFACE" ] && [ -n "$OWN_IP" ] && [ "$IFACE" != lo ]
 }
 
-cluster_start() {
-    # A floating address left over from a hard stop is removed first
-    if ip -4 -o addr show dev "$IFACE" | grep -q " $VIP_ADDR/"; then
-        ip addr del "$CLUSTER_VIP" dev "$IFACE" 2>/dev/null || true
-        say "Redundancy: removed the floating address left over from the last run"
-    fi
-    # Is the floating address already used by another device (not the partner)?
+# 0 = the floating address is free (or answered by the partner); 1 = another device uses it
+vip_free() {
     # arping -D: 0 = nobody answered, 1 = someone answered, anything else = could not check
     RC=0
     arping -D -q -c 2 -w 3 -I "$IFACE" "$VIP_ADDR" >/dev/null 2>&1 || RC=$?
     if [ "$RC" -gt 1 ]; then
         say "WARNING: Redundancy: could not check whether $VIP_ADDR is free (arping exit code $RC)"
-    elif [ "$RC" = 1 ]; then
-        USED_BY=$(arp_mac "$VIP_ADDR")
-        PEER_MAC=$(arp_mac "$PEER_IP")
-        if [ -z "$USED_BY" ] || [ "$USED_BY" != "$PEER_MAC" ]; then
-            write_state CONFLICT "${USED_BY:-?}"
-            say "ERROR: Redundancy: the floating address $VIP_ADDR is already used by another device (${USED_BY:-unknown MAC}). This server stays passive – choose a free address and restart." >&2
+        return 0
+    fi
+    [ "$RC" = 0 ] && return 0
+    USED_BY=$(arp_mac "$VIP_ADDR")
+    if [ -n "$C_PEER" ] && [ -n "$USED_BY" ] && [ "$USED_BY" = "$(arp_mac "$C_PEER")" ]; then
+        return 0
+    fi
+    write_state CONFLICT "${USED_BY:-?}"
+    say "ERROR: Redundancy: the floating address $VIP_ADDR is already used by another device (${USED_BY:-unknown MAC}). This server does not take it – choose a free address." >&2
+    return 1
+}
+
+vip_present() { ip -4 -o addr show dev "$IFACE" 2>/dev/null | grep -q " $VIP_ADDR/"; }
+
+remove_static_vip() {
+    if [ -n "$STATIC_VIP" ]; then
+        # shellcheck disable=SC2086
+        ip addr del $STATIC_VIP 2>/dev/null || true
+        STATIC_VIP=""
+    fi
+}
+
+# A master without partner simply holds the floating address itself
+hold_static_vip() {
+    if ! vip_present; then
+        vip_free || return 0
+        if ! ip addr add "$C_VIP" dev "$IFACE"; then
+            say "ERROR: Redundancy: could not add $C_VIP to $IFACE" >&2
+            write_state FAULT add-address
             return 0
         fi
+        arping -U -c 3 -I "$IFACE" "$VIP_ADDR" >/dev/null 2>&1 || true
     fi
+    STATIC_VIP="$C_VIP dev $IFACE"
+    write_state MASTER
+    say "Redundancy: master, no standby paired yet – this server holds $C_VIP"
+}
+
+start_keepalived() {
+    # keepalived adds the address itself on the server that wins; a leftover copy would only confuse it
+    if vip_present; then ip addr del "$C_VIP" dev "$IFACE" 2>/dev/null || true; fi
+    vip_free || return 0
+    # The standby starts a little later, so that after pairing the master (higher priority) takes the
+    # address first – with nopreempt it would otherwise stay with whoever came first
+    case "$C_ROLE" in primary) PRIORITY=150; DELAY="" ;; *) PRIORITY=100; DELAY="vrrp_startup_delay 5" ;; esac
     KCONF="$RUNDIR/keepalived.conf"
+    old_umask=$(umask)
     umask 077
     cat > "$KCONF" <<KEOF
 global_defs {
-    router_id spoolcenter_$CLUSTER_NAME
+    router_id spoolcenter_$C_NAME
     enable_script_security
     script_user root
     vrrp_garp_master_refresh 60
+    $DELAY
 }
 vrrp_script spoolcenter_health {
     script "$TEMPLATES/cluster-check.sh $WEB_PORT"
@@ -206,16 +242,16 @@ vrrp_instance spoolcenter {
     state BACKUP
     nopreempt
     interface $IFACE
-    virtual_router_id $CLUSTER_ROUTER_ID
+    virtual_router_id $C_RID
     priority $PRIORITY
     advert_int 1
     unicast_src_ip $OWN_IP
     unicast_peer {
-        $PEER_IP
+        $C_PEER
     }
     check_unicast_src
     virtual_ipaddress {
-        $CLUSTER_VIP dev $IFACE
+        $C_VIP dev $IFACE
     }
     track_script {
         spoolcenter_health
@@ -223,33 +259,157 @@ vrrp_instance spoolcenter {
     notify "$TEMPLATES/cluster-notify.sh $STATE_FILE"
 }
 KEOF
-    umask 022
-    keepalived -t -f "$KCONF" >/dev/null 2>&1 || { keepalived -t -f "$KCONF" >&2 || true; die "Redundancy: keepalived configuration invalid (see above)"; }
+    umask "$old_umask"
+    if ! keepalived -t -f "$KCONF" >/dev/null 2>&1; then
+        keepalived -t -f "$KCONF" >&2 || true
+        say "ERROR: Redundancy: keepalived configuration invalid (see above)" >&2
+        write_state FAULT keepalived-config
+        return 0
+    fi
+    write_state STARTING
     keepalived --dont-fork --log-console --vrrp --use-file="$KCONF" \
         --pid="$RUNDIR/keepalived.pid" --vrrp_pid="$RUNDIR/vrrp.pid" &
-    PIDS="$PIDS $!"
-    say "Redundancy: keepalived started (priority $PRIORITY, no taking back after a switch)"
+    KEEPALIVED=$!
+    say "Redundancy: paired with $C_PEER – keepalived started ($C_ROLE, floating address $C_VIP on $IFACE)"
 }
 
-# Bonjour only on the active server: start or stop avahi to follow the keepalived state
-bonjour_follow_state() {
-    st=$(cut -d ' ' -f 1 "$STATE_FILE" 2>/dev/null || true)
-    if [ "$st" = MASTER ]; then
-        if ! avahi-daemon -c >/dev/null 2>&1; then
-            rm -f /run/avahi-daemon/pid
-            avahi-daemon -D --no-chroot --no-drop-root --no-rlimits >/dev/null 2>&1 \
-                && say "Redundancy: active – Bonjour announcements on"
-        fi
-    elif avahi-daemon -c >/dev/null 2>&1; then
-        avahi-daemon -k >/dev/null 2>&1 && say "Redundancy: not active – Bonjour announcements off"
+stop_keepalived() {
+    if [ -n "$KEEPALIVED" ]; then
+        kill "$KEEPALIVED" 2>/dev/null || true
+        wait "$KEEPALIVED" 2>/dev/null || true
+        KEEPALIVED=""
     fi
 }
 
-if [ "$CLUSTER" = 1 ]; then cluster_prepare; fi
+# Avahi: the same host name on both servers while redundancy is set up; the default otherwise
+avahi_name() {
+    if [ "$CLUSTER" = 1 ]; then
+        sed -i "s/^#\{0,1\}host-name=.*/host-name=$C_NAME/" "$AVAHI_CONF"
+    else
+        sed -i "s/^host-name=.*/#host-name=foo/" "$AVAHI_CONF"
+    fi
+}
+
+avahi_stop() {
+    avahi-daemon -k >/dev/null 2>&1 || true
+    i=0
+    while [ $i -lt 50 ] && avahi-daemon -c >/dev/null 2>&1; do sleep 0.1; i=$((i + 1)); done
+}
+
+# After a SIGHUP: wait until cupsd answers again (at most about 15 seconds)
+cups_wait_ready() {
+    sleep 1
+    i=0
+    while [ $i -lt 28 ] && ! lpstat -h "$CUPS_SOCKET" -r >/dev/null 2>&1; do sleep 0.5; i=$((i + 1)); done
+}
+
+# Bonjour only where the printers are: always without redundancy, otherwise on the server with the address
+bonjour_follow_state() {
+    want=1
+    if [ "$CLUSTER" = 1 ] && [ "$(current_state)" != MASTER ]; then want=0; fi
+    if [ "$want" = 1 ]; then
+        if ! avahi-daemon -c >/dev/null 2>&1; then
+            rm -f /run/avahi-daemon/pid
+            # shellcheck disable=SC2086
+            if $DROP avahi-daemon -D --no-chroot --no-drop-root --no-rlimits >/dev/null 2>&1; then
+                say "Bonjour/AirPrint announcements on"
+            fi
+        fi
+    elif avahi-daemon -c >/dev/null 2>&1; then
+        avahi-daemon -k >/dev/null 2>&1 && say "Redundancy: this server is not active – Bonjour announcements off"
+    fi
+}
+
+# The web interface confirms a pairing (the partner answered as partner, or cannot be reached) by
+# writing the checksum of cluster.conf to cluster.ready. Until then keepalived does not start, so a
+# server that was unpaired while it was off cannot take the floating address from the new pair.
+READY="$DATA/app/cluster.ready"
+PENDING=0
+# Confirmed anew at every start: the partner may have ended the pairing while this server was off
+rm -f "$READY"
+is_ready() {
+    [ -f "$READY" ] && [ "$(head -c 64 "$READY")" = "$(sha256sum "$CONF" | head -c 64)" ]
+}
+
+# Follow data/app/cluster.conf: called at start, when the file changes and when keepalived stopped
+apply_cluster() {
+    stop_keepalived
+    PENDING=0
+    CLUSTER=0
+    if read_conf; then
+        CLUSTER=1
+    elif [ -f "$CONF" ]; then
+        say "ERROR: Redundancy: $CONF is invalid – ignored" >&2
+    fi
+    # Keep an address this server holds alone only while the setting still names it
+    case "$STATIC_VIP" in "$C_VIP dev "*) [ "$CLUSTER" = 1 ] || remove_static_vip ;; *) remove_static_vip ;; esac
+    # Bonjour host name and the DNS-SD name of CUPS follow the setting. Order matters: avahi stops
+    # first, then cupsd reads its configuration again; avahi starting or stopping while cupsd reloads
+    # makes cupsd crash. bonjour_follow_state starts avahi again afterwards.
+    if [ "$OWN_AVAHI" = 1 ]; then
+        avahi_name
+        avahi_stop
+    fi
+    dnssd_line
+    if ! grep -qxF "$DNSSDHOST" "$SERVERROOT/cupsd.conf"; then
+        render "$TEMPLATES/cupsd.conf.in" "$SERVERROOT/cupsd.conf"
+        if [ -n "$CUPSD" ] && kill -HUP "$CUPSD" 2>/dev/null; then cups_wait_ready; fi
+    fi
+    if [ "$CLUSTER" = 0 ]; then
+        write_state OFF
+        return 0
+    fi
+    if [ "$BONJOUR" = host ]; then
+        remove_static_vip
+        say "ERROR: Redundancy needs BONJOUR=true or false (with BONJOUR=host the server's avahi would announce the printers on both servers)" >&2
+        write_state FAULT bonjour-host
+        return 0
+    fi
+    if [ "$NET_ADMIN" != 1 ]; then
+        remove_static_vip
+        say "ERROR: Redundancy needs the capability NET_ADMIN (docker-compose.yml: cap_add: [NET_ADMIN])" >&2
+        write_state NOCAP
+        return 0
+    fi
+    if ! find_interface; then
+        remove_static_vip
+        say "ERROR: Redundancy: no network card towards ${C_PEER:-${C_VIP%/*}} found" >&2
+        write_state FAULT no-interface
+        return 0
+    fi
+    if [ -z "$C_PEER" ]; then
+        hold_static_vip
+    elif ! is_ready; then
+        # Waiting for the confirmation: keep the address only if this server holds it already (the
+        # master that just got its standby); never take it now
+        PENDING=1
+        if [ -n "$STATIC_VIP" ]; then
+            write_state MASTER
+        else
+            # A copy left over from before a restart: the partner may hold the address by now
+            if vip_present; then ip addr del "$C_VIP" dev "$IFACE" 2>/dev/null || true; fi
+            write_state STARTING
+        fi
+        say "Redundancy: paired with $C_PEER – waiting for the partner's confirmation"
+    else
+        remove_static_vip
+        start_keepalived
+    fi
+}
 
 # --- services ---
 PIDS=""
+NAMES=""
+service_name() {
+    for entry in $NAMES; do
+        case "$entry" in "$1="*) printf '%s' "${entry#*=}"; return ;; esac
+    done
+    printf 'unknown'
+}
 stop_all() {
+    stop_keepalived
+    remove_static_vip
+    if [ "$OWN_AVAHI" = 1 ]; then avahi-daemon -k >/dev/null 2>&1 || true; fi
     for p in $PIDS; do kill "$p" 2>/dev/null || true; done
     for p in $PIDS; do wait "$p" 2>/dev/null || true; done
 }
@@ -259,19 +419,13 @@ if [ "$OWN_AVAHI" = 1 ]; then
     mkdir -p /run/dbus
     rm -f /run/dbus/pid /run/avahi-daemon/pid
     dbus-uuidgen --ensure
-    dbus-daemon --system --nofork --nopidfile &
+    # shellcheck disable=SC2086
+    $DROP dbus-daemon --system --nofork --nopidfile &
     PIDS="$PIDS $!"
+    NAMES="$NAMES $!=dbus"
     i=0
     while [ ! -S /run/dbus/system_bus_socket ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-    if [ "$CLUSTER" = 1 ]; then
-        # Both servers announce under the same name, but only the active one runs avahi (see below)
-        sed -i "s/^#\{0,1\}host-name=.*/host-name=$CLUSTER_NAME/" /etc/avahi/avahi-daemon.conf
-        say "Bonjour/AirPrint announcements as \"$CLUSTER_NAME\", only while this server is active"
-    else
-        avahi-daemon --no-chroot --no-drop-root --no-rlimits &
-        PIDS="$PIDS $!"
-        say "Bonjour/AirPrint announcements on (own avahi-daemon)"
-    fi
+    say "Bonjour/AirPrint announcements with own avahi-daemon"
 elif [ "$BROWSING" = Yes ]; then
     [ -S /run/dbus/system_bus_socket ] || die "BONJOUR=host, but /run/dbus is not mounted (see docker-compose.yml)"
     say "Bonjour/AirPrint announcements via the host's avahi-daemon"
@@ -286,9 +440,11 @@ if ! CHECK=$(cupsd -t -c "$SERVERROOT/cupsd.conf" -s "$SERVERROOT/cups-files.con
 fi
 
 rm -f "$CUPS_SOCKET"
-cupsd -f -c "$SERVERROOT/cupsd.conf" -s "$SERVERROOT/cups-files.conf" &
+# shellcheck disable=SC2086
+$DROP cupsd -f -c "$SERVERROOT/cupsd.conf" -s "$SERVERROOT/cups-files.conf" &
 CUPSD=$!
 PIDS="$PIDS $CUPSD"
+NAMES="$NAMES $CUPSD=cupsd"
 i=0
 while [ ! -S "$CUPS_SOCKET" ] && [ $i -lt 100 ]; do
     if ! kill -0 "$CUPSD" 2>/dev/null; then
@@ -304,34 +460,55 @@ say "CUPS is running, printing on port $CUPS_PORT"
 
 export CUPS_SOCKET CUPS_PORT WEB_PORT
 export SPOOLCENTER_DATA="$DATA/app"
-export CLUSTER_STATE_FILE="$RUNDIR/cluster.state"
+export CLUSTER_STATE_FILE="$STATE_FILE" CLUSTER_CAPS_FILE="$RUNDIR/net_admin"
 cd "$APP_DIR"
 if [ -n "$APP_USER" ]; then
-    setpriv --reuid="$APP_USER" --regid="$APP_USER" --init-groups --no-new-privs \
+    # shellcheck disable=SC2086
+    $DROP setpriv --reuid="$APP_USER" --regid="$APP_USER" --init-groups --no-new-privs \
         python3 -m uvicorn app.main:app --host 0.0.0.0 --port "$WEB_PORT" \
         --no-server-header --log-level warning &
 else
-    python3 -m uvicorn app.main:app --host 0.0.0.0 --port "$WEB_PORT" \
+    # shellcheck disable=SC2086
+    $DROP python3 -m uvicorn app.main:app --host 0.0.0.0 --port "$WEB_PORT" \
         --no-server-header --log-level warning &
 fi
 PIDS="$PIDS $!"
+NAMES="$NAMES $!=web-interface"
 say "Web interface on port $WEB_PORT"
 
-# --- redundancy: floating address with keepalived (VRRP, unicast between the two servers) ---
-if [ "$CLUSTER" = 1 ]; then
-    cluster_start
-fi
+# The floating address only once the web interface answers (keepalived's health check asks it)
+i=0
+while [ $i -lt 30 ] && ! "$TEMPLATES/cluster-check.sh" "$WEB_PORT" >/dev/null 2>&1; do sleep 1; i=$((i + 1)); done
+apply_cluster
+CONF_SUM=$(cksum "$CONF" 2>/dev/null || true)
 
-# --- watch: if a service dies, end the container ---
+# --- watch: follow the redundancy setting; if a service dies, end the container ---
+RETRY=0
 while :; do
-    if [ "$CLUSTER" = 1 ] && [ "$OWN_AVAHI" = 1 ]; then bonjour_follow_state || true; fi
+    SUM=$(cksum "$CONF" 2>/dev/null || true)
+    if [ "$SUM" != "$CONF_SUM" ]; then
+        CONF_SUM=$SUM
+        say "Redundancy setting changed"
+        apply_cluster
+    elif [ "$PENDING" = 1 ] && is_ready; then
+        apply_cluster
+    elif [ -n "$KEEPALIVED" ] && ! kill -0 "$KEEPALIVED" 2>/dev/null; then
+        say "Redundancy: keepalived stopped – starting it again"
+        KEEPALIVED=""
+        apply_cluster
+    elif [ "$CLUSTER" = 1 ] && [ "$(current_state)" = CONFLICT ]; then
+        # Try again every 10 seconds: the other device may have given the address back
+        RETRY=$((RETRY + 1))
+        if [ "$RETRY" -ge 5 ]; then RETRY=0; apply_cluster; fi
+    fi
+    if [ "$OWN_AVAHI" = 1 ]; then bonjour_follow_state || true; fi
     for p in $PIDS; do
         if ! kill -0 "$p" 2>/dev/null; then
-            say "A service died (PID $p), restarting the container"
+            say "A service died ($(service_name "$p"), PID $p), restarting the container"
             stop_all
             exit 1
         fi
     done
-    sleep 5 &
+    sleep 2 &
     wait $! || true
 done

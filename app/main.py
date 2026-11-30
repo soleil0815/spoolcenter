@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import socket
 import threading
 import time
@@ -21,6 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import cluster, config, device, hostnames, winscript
@@ -36,7 +38,18 @@ CFG = config.load()
 DB = Database(os.path.join(CFG.data_dir, "spoolcenter.db"))
 AUTH = Auth(DB, CFG)
 CUPS = Cups(CFG.cups_socket)
-CLUSTER = cluster.load(CFG.web_port)
+
+
+def _sync_interval() -> int:
+    try:
+        return min(3600, max(2, int(os.environ.get("CLUSTER_SYNC_INTERVAL", "30"))))
+    except ValueError:
+        return 30
+
+
+CLUSTER = cluster.ConfStore(os.path.join(CFG.data_dir, "cluster.conf"), _sync_interval())
+CLUSTER_LOCK = threading.RLock()   # changes to the pairing
+WAKE = threading.Event()           # wakes the redundancy worker early
 NONCES = cluster.NonceCache()
 SYNC = cluster.SyncStatus()
 MIRROR_LOCK = threading.Lock()
@@ -105,12 +118,14 @@ async def lifespan(_app: FastAPI):
         log.warning("=" * 60)
     threading.Thread(target=_poller, name="poller", daemon=True).start()
     threading.Thread(target=_warm_drivers, name="drivers", daemon=True).start()
-    if CLUSTER.enabled:
-        log.info("Redundancy on: %s server, partner %s, floating address %s",
-                 CLUSTER.role, CLUSTER.peer_display, CLUSTER.vip_cidr)
-        threading.Thread(target=_cluster_worker, name="cluster", daemon=True).start()
+    c = CLUSTER.get()
+    if c.configured:
+        log.info("Redundancy: %s server, partner %s, floating address %s",
+                 c.role, c.peer_display or "(none yet)", c.vip_cidr)
+    threading.Thread(target=_cluster_worker, name="cluster", daemon=True).start()
     yield
     _stop.set()
+    WAKE.set()
 
 
 app = FastAPI(title="Spool Center", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -209,10 +224,11 @@ def session(request: Request) -> Session:
 
 def writable(s: Session = Depends(session)) -> Session:
     """Configuration changes: with redundancy only on the active server."""
-    if CLUSTER.enabled:
+    c = CLUSTER.get()
+    if c.configured:
         state, _ = cluster.local_state()
         if state == "standby":
-            raise AppError("cluster_standby", status=409, active=CLUSTER.vip)
+            raise AppError("cluster_standby", status=409, active=c.vip)
         if state != "active":
             raise AppError("cluster_not_ready", status=409, state=state)
     return s
@@ -234,8 +250,9 @@ def public_host(request: Request) -> str:
     configured = DB.get_settings().get("public_host") or ""
     if configured:
         return configured
-    if CLUSTER.enabled:
-        return CLUSTER.vip  # clients always print to the floating address
+    c = CLUSTER.get()
+    if c.configured:
+        return c.vip  # clients always print to the floating address
     host = _host_only(request.headers.get("host", ""))
     try:
         return str(ipaddress.ip_address(host))
@@ -248,7 +265,7 @@ def public_host(request: Request) -> str:
 def _index_html() -> str:
     """index.html with a content hash on the asset links, so browsers fetch changed files after an update."""
     digest = hashlib.sha256()
-    for name in ("app.css", "i18n.js", "app.js"):
+    for name in ("app.css", "i18n.js", "md.js", "app.js", "help/manual.en.md", "help/manual.de.md"):
         with open(os.path.join(STATIC, name), "rb") as f:
             digest.update(f.read())
     with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as f:
@@ -867,59 +884,307 @@ def restore(body: RestoreIn, request: Request, s: Session = Depends(writable)) -
 
 
 # --- redundancy ----------------------------------------------------------------------------------
+#
+# Set up here in the web interface: "make master" creates a pairing code; on the second server the
+# master's address and the code are entered. data/app/cluster.conf holds the result; the entrypoint
+# (root) follows it with keepalived.
+
+class PeerRefused(Exception):
+    """A partner request that is not accepted; reason = message key, also sent to the asking server."""
+
+    def __init__(self, reason: str, status: int = 403):
+        super().__init__(reason)
+        self.reason = reason
+        self.status = status
+
+
+@app.exception_handler(PeerRefused)
+async def peer_refused(request: Request, exc: PeerRefused) -> JSONResponse:
+    return JSONResponse({"detail": tr("forbidden", lang(request)), "reason": exc.reason}, status_code=exc.status)
+
+
+def _cluster_error(exc: cluster.ClusterError, status: int = 400) -> AppError:
+    return AppError(exc.key, status=status, detail=exc.detail)
+
 
 def _cluster_brief() -> dict[str, Any]:
-    if not CLUSTER.enabled:
-        return {"enabled": False}
+    c = CLUSTER.get()
+    if not c.configured:
+        return {"configured": False, "enabled": False}
     state, detail = cluster.local_state()
-    return {"enabled": True, "state": state, "detail": detail, "role": CLUSTER.role, "vip": CLUSTER.vip,
-            "peer": CLUSTER.peer_display}
+    if state == "off":
+        state = "starting"   # set up a moment ago; the start script has not applied it yet
+    return {"configured": True, "enabled": c.enabled, "waiting": c.waiting, "state": state, "detail": detail,
+            "role": c.role, "vip": c.vip, "peer": c.peer_display}
 
 
 @app.get("/api/cluster")
-def cluster_status(s: Session = Depends(session)) -> dict[str, Any]:
-    if not CLUSTER.enabled:
-        return {"enabled": False}
-    return {**_cluster_brief(), "vip_cidr": CLUSTER.vip_cidr, "name": CLUSTER.name, "node": socket.gethostname(),
-            "sync_interval": CLUSTER.sync_interval, "revision": config_revision(), "version": config.VERSION,
-            **SYNC.as_dict()}
+def cluster_status(request: Request, s: Session = Depends(session)) -> dict[str, Any]:
+    c = CLUSTER.get()
+    server = request.scope.get("server") or ("", 0)
+    base = {**_cluster_brief(), "net_admin": cluster.net_admin_available(), "node": socket.gethostname(),
+            "own_ip": str(server[0] or ""), "version": config.VERSION}
+    if not c.configured:
+        return base
+    return {**base, "vip_cidr": c.vip_cidr, "name": c.name, "sync_interval": c.sync_interval,
+            "revision": config_revision(), **SYNC.as_dict()}
 
 
-def _peer_request(request: Request, path: str) -> str:
-    if not CLUSTER.enabled:
+class ClusterMasterBody(BaseModel):
+    vip: str = Field(max_length=40)
+    name: str = Field(default="spoolcenter", max_length=40)
+
+
+class ClusterJoinBody(BaseModel):
+    address: str = Field(max_length=260)
+    code: str = Field(max_length=700)
+
+
+def _check_vip_here(vip_cidr: str) -> None:
+    """The floating address must be a further address in this server's own network."""
+    vip = vip_cidr.split("/")[0]
+    try:
+        own = cluster.own_ip_towards(vip)
+    except OSError as exc:
+        raise AppError("cluster_vip_other_net", own="?") from exc
+    if own == vip:
+        raise AppError("cluster_vip_own")
+    if not cluster.in_vip_net(own, vip_cidr):
+        raise AppError("cluster_vip_other_net", own=own)
+
+
+def _first_revision() -> None:
+    # The master's configuration is the one both servers use: give it a revision even if nothing has
+    # been changed yet, so that the standby takes it (a revision of 0 is never taken)
+    if config_revision() <= 0:
+        config_changed()
+
+
+def _tell_partner(c: cluster.ClusterConfig, mode: str) -> bool:
+    """Best effort: tell the partner that the pairing ends ("end") or that the standby left ("left")."""
+    if not c.peer_ip:
+        return True
+    try:
+        source = cluster.own_ip_towards(c.peer_ip)
+    except OSError:
+        source = ""
+    try:
+        cluster.request(c.key, c.peer_ip, c.peer_port, "POST", "/api/cluster/leave", {"mode": mode},
+                        source_ip=source, timeout=5)
+    except cluster.ClusterError as exc:
+        log.warning("Redundancy: could not inform the partner %s: %s", c.peer_display, exc)
+        return False
+    return True
+
+
+@app.post("/api/cluster/master")
+def cluster_make_master(body: ClusterMasterBody, s: Session = Depends(session)) -> dict[str, Any]:
+    with CLUSTER_LOCK:
+        if CLUSTER.get().configured:
+            raise AppError("cluster_already", status=409)
+        try:
+            cfg = cluster.new_master(body.vip, body.name, CLUSTER.sync_interval)
+        except cluster.ClusterError as exc:
+            raise _cluster_error(exc) from exc
+        _check_vip_here(cfg.vip_cidr)
+        _first_revision()
+        CLUSTER.save(cfg)
+        SYNC.reset()
+    log.info("%s: this server is now the redundancy master (floating address %s)", s.username, cfg.vip_cidr)
+    return {"code": cluster.make_code(cfg, CFG.web_port), **_cluster_brief()}
+
+
+@app.post("/api/cluster/code")
+def cluster_new_code(s: Session = Depends(session)) -> dict[str, Any]:
+    """A new pairing code; a standby paired with the old one is disconnected."""
+    with CLUSTER_LOCK:
+        c = CLUSTER.get()
+        if not c.configured or c.role != "primary":
+            raise AppError("cluster_not_master", status=409)
+        informed = _tell_partner(c, "end")
+        cfg = cluster.replace(c, key=secrets.token_bytes(32), peer_ip="", peer_port=CFG.web_port)
+        CLUSTER.save(cfg)
+        SYNC.reset()
+    log.info("%s: new redundancy pairing code created", s.username)
+    return {"code": cluster.make_code(cfg, CFG.web_port), "partner_informed": informed, **_cluster_brief()}
+
+
+@app.post("/api/cluster/join")
+def cluster_join(body: ClusterJoinBody, s: Session = Depends(session)) -> dict[str, Any]:
+    """This server becomes the standby of the master at body.address."""
+    with CLUSTER_LOCK:
+        if CLUSTER.get().configured:
+            raise AppError("cluster_already", status=409)
+        try:
+            info = cluster.parse_code(body.code)
+            host, port = cluster.split_address(body.address, info["port"])
+            ip = cluster.resolve_ipv4(host)
+        except cluster.ClusterError as exc:
+            raise _cluster_error(exc) from exc
+        try:
+            own = cluster.own_ip_towards(ip)
+        except OSError as exc:
+            raise AppError("cluster_address_unknown", detail=host) from exc
+        if ip in (own, info["vip_cidr"].split("/")[0]):
+            raise AppError("cluster_join_self")
+        if not (cluster.in_vip_net(own, info["vip_cidr"]) and cluster.in_vip_net(ip, info["vip_cidr"])):
+            raise AppError("cluster_other_net")
+        try:
+            cluster.request(info["key"], ip, port, "POST", "/api/cluster/pair",
+                            {"port": CFG.web_port, "version": config.VERSION}, source_ip=own)
+        except cluster.ClusterError as exc:
+            if exc.key == "cluster_partner_unpaired":
+                key = "cluster_code_wrong" if exc.detail == "cluster_signature_wrong" else "cluster_join_not_master"
+                raise AppError(key, status=400) from exc
+            raise _cluster_error(exc, status=502 if exc.key == "cluster_unreachable" else 400) from exc
+        cfg = cluster.ClusterConfig(True, "secondary", ip, port, info["key"], info["vip_cidr"], info["name"],
+                                    info["router_id"], CLUSTER.sync_interval)
+        # Take the master's whole configuration (a revision of 0 takes it in any case)
+        DB.set_internal("config_revision", 0)
+        CLUSTER.save(cfg)
+        SYNC.reset()
+    log.info("%s: this server is now the standby of %s", s.username, cfg.peer_display)
+    WAKE.set()
+    return _cluster_brief()
+
+
+@app.post("/api/cluster/unpair")
+def cluster_unpair(s: Session = Depends(session)) -> dict[str, Any]:
+    with CLUSTER_LOCK:
+        c = CLUSTER.get()
+        if not c.configured:
+            return {"partner_informed": True, **_cluster_brief()}
+        informed = _tell_partner(c, "left" if c.role == "secondary" else "end")
+        CLUSTER.save(None)
+        SYNC.reset()
+    log.info("%s: redundancy removed on this server", s.username)
+    return {"partner_informed": informed, **_cluster_brief()}
+
+
+@app.post("/api/cluster/promote")
+def cluster_promote(s: Session = Depends(session)) -> dict[str, Any]:
+    """The standby becomes the master (e.g. the old master is gone for good); pair a new standby with the code."""
+    with CLUSTER_LOCK:
+        c = CLUSTER.get()
+        if not c.configured or c.role != "secondary":
+            raise AppError("cluster_not_standby", status=409)
+        informed = _tell_partner(c, "end")
+        cfg = cluster.replace(c, role="primary", peer_ip="", peer_port=CFG.web_port, key=secrets.token_bytes(32),
+                              router_id=secrets.randbelow(254) + 1)
+        _first_revision()
+        CLUSTER.save(cfg)
+        SYNC.reset()
+    log.info("%s: this standby is now the redundancy master", s.username)
+    return {"code": cluster.make_code(cfg, CFG.web_port), "partner_informed": informed, **_cluster_brief()}
+
+
+# --- requests from the partner server (signed, see app/cluster.py) ---
+
+async def _peer_verify(request: Request, path: str, any_address: bool = False) -> tuple[cluster.ClusterConfig, str, bytes]:
+    c = CLUSTER.get()
+    if not c.configured:
         raise AppError("not_found", status=404)
+    # read at most 4 KiB: these requests come before any sign-in
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > 4096:
+            raise PeerRefused("cluster_too_large", status=413)
     ip = request.client.host if request.client else ""
     try:
-        return cluster.verify_request(CLUSTER, NONCES, ip, "GET", path, dict(request.headers))
+        nonce = cluster.verify_request(c.key, None if any_address else c.peer_ip, NONCES, ip, request.method, path,
+                                       dict(request.headers), body)
     except cluster.ClusterError as exc:
         log.warning("Redundancy: request from %s refused: %s", ip, exc)
-        raise AppError("forbidden", status=403) from exc
+        raise PeerRefused(exc.key) from exc
+    return c, nonce, body
 
 
-def _signed(nonce: str, data: dict[str, Any]) -> Response:
+def _signed(key: bytes, nonce: str, data: dict[str, Any]) -> Response:
     body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
     return Response(body, media_type="application/json",
-                    headers={"X-Cluster-Signature": cluster.sign_response(CLUSTER.key, nonce, body)})
+                    headers={"X-Cluster-Signature": cluster.sign_response(key, nonce, body)})
 
 
-def _peer_brief() -> dict[str, Any]:
+def _peer_brief(c: cluster.ClusterConfig) -> dict[str, Any]:
     state, _ = cluster.local_state()
-    return {"state": state, "version": config.VERSION, "revision": config_revision(), "role": CLUSTER.role}
+    return {"state": state, "version": config.VERSION, "revision": config_revision(), "role": c.role}
 
 
 @app.get("/api/cluster/status", include_in_schema=False)
-def cluster_peer_status(request: Request) -> Response:
-    nonce = _peer_request(request, "/api/cluster/status")
-    return _signed(nonce, {**_peer_brief(), "fingerprint": cluster.fingerprint(config_snapshot())})
+async def cluster_peer_status(request: Request) -> Response:
+    c, nonce, _ = await _peer_verify(request, "/api/cluster/status")
+    return _signed(c.key, nonce, {**_peer_brief(c), "fingerprint": cluster.fingerprint(config_snapshot())})
 
 
 @app.get("/api/cluster/snapshot", include_in_schema=False)
-def cluster_peer_snapshot(request: Request) -> Response:
-    nonce = _peer_request(request, "/api/cluster/snapshot")
+async def cluster_peer_snapshot(request: Request) -> Response:
+    c, nonce, _ = await _peer_verify(request, "/api/cluster/snapshot")
     with MIRROR_LOCK:
-        brief = _peer_brief()
+        brief = _peer_brief(c)
         snap = config_snapshot()
-    return _signed(nonce, {**brief, "snapshot": snap})
+    return _signed(c.key, nonce, {**brief, "snapshot": snap})
+
+
+@app.post("/api/cluster/pair", include_in_schema=False)
+async def cluster_peer_pair(request: Request) -> Response:
+    """A server that knows the pairing code becomes this master's standby."""
+    c, nonce, body = await _peer_verify(request, "/api/cluster/pair", any_address=True)
+    ip = request.client.host if request.client else ""
+    return await run_in_threadpool(_pair, c, nonce, body, ip)   # takes CLUSTER_LOCK: not in the event loop
+
+
+def _pair(c: cluster.ClusterConfig, nonce: str, body: bytes, ip: str) -> Response:
+    if c.role != "primary":
+        raise PeerRefused("cluster_not_master", status=409)
+    try:
+        data = json.loads(body or b"{}")
+        port = int(data.get("port", CFG.web_port))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise PeerRefused("cluster_signature_missing") from exc
+    if not 1 <= port <= 65535:
+        raise PeerRefused("cluster_signature_missing")
+    if not cluster.in_vip_net(ip, c.vip_cidr) or ip == c.vip:
+        raise PeerRefused("cluster_other_net")
+    with CLUSTER_LOCK:
+        cur = CLUSTER.get()
+        if cur.key != c.key:
+            raise PeerRefused("cluster_signature_wrong")
+        if cur.peer_ip and cur.peer_ip != ip:
+            raise PeerRefused("cluster_already_paired", status=409)
+        CLUSTER.save(cluster.replace(cur, peer_ip=ip, peer_port=port))
+        # The standby just proved the pairing (signed with the key, from its own address): keepalived
+        # may start here right away, so that the master takes the address first
+        CLUSTER.mark_ready()
+        SYNC.reset()
+    log.info("Redundancy: %s is now the standby of this server", ip)
+    WAKE.set()
+    return _signed(c.key, nonce, {"ok": True, **_peer_brief(c)})
+
+
+@app.post("/api/cluster/leave", include_in_schema=False)
+async def cluster_peer_leave(request: Request) -> Response:
+    c, nonce, body = await _peer_verify(request, "/api/cluster/leave")
+    try:
+        mode = str(json.loads(body or b"{}").get("mode", ""))
+    except (ValueError, AttributeError):
+        mode = ""
+    log.info("Redundancy: the partner %s ended the pairing", c.peer_ip)
+    await run_in_threadpool(_drop_partner, c, "end" if mode == "end" else "left")
+    return _signed(c.key, nonce, {"ok": True})
+
+
+def _drop_partner(c: cluster.ClusterConfig, mode: str) -> None:
+    """The partner left: a master waits for a new standby, a standby (or mode "end") removes the setup."""
+    with CLUSTER_LOCK:
+        cur = CLUSTER.get()
+        if cur.key != c.key or cur.peer_ip != c.peer_ip:
+            return  # changed in the meantime
+        if mode == "end" or cur.role != "primary":
+            CLUSTER.save(None)
+        else:
+            CLUSTER.save(cluster.replace(cur, peer_ip="", peer_port=CFG.web_port))
+        SYNC.reset()
 
 
 def mirror(snap: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1018,15 +1283,28 @@ def _mirror_templates(templates: list[dict[str, Any]]) -> None:
             DB.save_template(cur["id"], name, data)
 
 
-def cluster_sync_once() -> None:
-    """One round: ask the partner, mirror its configuration if this server should."""
+def _ready(c: cluster.ClusterConfig) -> None:
+    with CLUSTER_LOCK:
+        if CLUSTER.get() == c and CLUSTER.mark_ready():
+            log.info("Redundancy: pairing with %s confirmed, the floating address is managed together", c.peer_ip)
+
+
+def cluster_sync_once(c: cluster.ClusterConfig) -> bool:
+    """One round: ask the partner, mirror its configuration if this server should.
+
+    Returns False if the partner says it is no longer paired with this server.
+    """
     now = int(time.time())
     try:
-        peer = cluster.fetch(CLUSTER, "/api/cluster/status")
+        peer = cluster.fetch(c, "/api/cluster/status")
     except cluster.ClusterError as exc:
         with SYNC.lock:
             SYNC.peer_reachable, SYNC.peer_state, SYNC.last_error = False, "", str(exc)[:300]
-        return
+        if exc.key == "cluster_partner_unpaired":
+            return False
+        _ready(c)  # partner unreachable: this server must be able to take over
+        return True
+    _ready(c)
     peer_state = str(peer.get("state", ""))
     try:
         peer_rev = float(peer.get("revision") or 0)
@@ -1039,25 +1317,27 @@ def cluster_sync_once() -> None:
     heal = False
     if not cluster.should_mirror(state, config_revision(), peer_state, peer_rev):
         if state != "standby" or peer_rev != config_revision():
-            return
+            return True
         with SYNC.lock:
             healed_fp, healed_at = SYNC.healed_fingerprint, SYNC.healed_at
         heal = cluster.should_heal(state, peer_state, peer_rev, str(peer.get("fingerprint", "")),
                                    cluster.fingerprint(config_snapshot()), healed_fp, healed_at, time.time())
         if not heal:
-            return
+            return True
         log.warning("Redundancy: configuration differs from the active server – repairing")
-    data = cluster.fetch(CLUSTER, "/api/cluster/snapshot", timeout=30)
+    data = cluster.fetch(c, "/api/cluster/snapshot", timeout=30)
     try:
         rev = float(data.get("revision") or 0)
     except (TypeError, ValueError):
         rev = 0.0
     if not heal and not cluster.should_mirror(state, config_revision(), str(data.get("state", "")), rev):
-        return
+        return True
     snapshot = data.get("snapshot") if isinstance(data.get("snapshot"), dict) else {}
     with SYNC.lock:
         SYNC.healed_fingerprint, SYNC.healed_at = cluster.fingerprint(snapshot), time.time()
     with MIRROR_LOCK:
+        if CLUSTER.get().key != c.key:
+            return True  # pairing changed meanwhile
         report = mirror(snapshot)
         errors = [r for r in report if r["action"] == "error"]
         if not errors:  # otherwise the next round tries again
@@ -1069,16 +1349,34 @@ def cluster_sync_once() -> None:
         log.info("Redundancy: configuration taken from the partner (%d changes, %d errors)",
                  len(report) - len(errors), len(errors))
     threading.Thread(target=refresh_markers, daemon=True).start()
+    return True
 
 
 def _cluster_worker() -> None:
+    """Runs always; works while this server is paired. Two answers in a row saying "not paired with you"
+    (the partner removed the pairing or got a new code while this server was off) end the pairing here too."""
     _stop.wait(3)
+    strikes = 0
     while not _stop.is_set():
-        try:
-            cluster_sync_once()
-        except cluster.ClusterError as exc:
-            with SYNC.lock:
-                SYNC.last_error = str(exc)[:300]
-        except Exception:  # the background worker must never die
-            log.exception("Redundancy: synchronisation failed")
-        _stop.wait(CLUSTER.sync_interval)
+        c = CLUSTER.get()
+        wait = c.sync_interval
+        if c.enabled:
+            try:
+                if cluster_sync_once(c):
+                    strikes = 0
+                else:
+                    strikes += 1
+                    wait = 5
+                    if strikes >= 2:
+                        strikes = 0
+                        log.warning("Redundancy: the partner %s is no longer paired with this server", c.peer_ip)
+                        _drop_partner(c, "left")
+            except cluster.ClusterError as exc:
+                with SYNC.lock:
+                    SYNC.last_error = str(exc)[:300]
+            except Exception:  # the background worker must never die
+                log.exception("Redundancy: synchronisation failed")
+        else:
+            strikes = 0
+        WAKE.wait(wait)
+        WAKE.clear()

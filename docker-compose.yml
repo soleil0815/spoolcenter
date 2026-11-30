@@ -18,10 +18,12 @@ services:
     env_file:
       - path: .env
         required: false
-    # Only with redundancy (CLUSTER_* in .env, see docs/redundancy.md):
-    # keepalived adds the floating address to the server's network card.
-    # cap_add:
-    #   - NET_ADMIN
+    # For redundancy (two servers, set up in the web interface under Settings):
+    # keepalived adds the shared address to the server's network card. Only the
+    # start script and keepalived keep this right; CUPS, Bonjour and the web
+    # interface run without it. Remove these two lines if you never use redundancy.
+    cap_add:
+      - NET_ADMIN
     volumes:
       - ./data:/data
       # Only with BONJOUR=host (the server already runs its own avahi-daemon):
