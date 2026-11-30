@@ -38,13 +38,14 @@ TEXT = {
         "ok": "OK: $($p.Name) is already installed",
         "skip": "SKIPPED: $($p.Name) exists but does not belong to Spool Center",
         "renew": "RENEW: $($p.Name) (address changed)",
+        "readd": "MISSING: $($p.Name) was removed, installing it again",
         "new": "NEW: $($p.Name) -> $($p.Url)",
         "error": "ERROR: $($p.Name): $($_.Exception.Message)",
-        "removed": "REMOVED: $($Old.Name)",
-        "remove_error": "ERROR removing $($Old.Name): $($_.Exception.Message)",
+        "removed": "REMOVED: $OldName",
+        "remove_error": "ERROR removing $($OldName): $($_.Exception.Message)",
         "done": "Done, errors: $Errors",
-        "comment_marker": "# The comment stores marker and address. This way the script recognises\n"
-                          "    # its own printers and notices when the address has changed.",
+        "comment_registry": "# The script notes its printers with marker and address in the registry. Windows replaces\n"
+                            "# the printer comment with data from the printer, so the comment cannot be used for this.",
         "comment_legacy": "# Otherwise Windows picks the default printer itself (\"last used\")",
         "comment_wait": "# Wait a moment in case the startup script is still installing the printer",
         "comment_cim": "# Printers are read, added and removed through their CIM classes: the printer cmdlets load a\n# generated module that PowerShell writes to its log as warnings.",
@@ -72,13 +73,14 @@ TEXT = {
         "ok": "OK: $($p.Name) ist schon eingerichtet",
         "skip": "UEBERSPRUNGEN: $($p.Name) gibt es schon, gehoert aber nicht zu Spool Center",
         "renew": "ERNEUERN: $($p.Name) (Adresse geaendert)",
+        "readd": "FEHLT: $($p.Name) wurde entfernt, wird neu eingerichtet",
         "new": "NEU: $($p.Name) -> $($p.Url)",
         "error": "FEHLER: $($p.Name): $($_.Exception.Message)",
-        "removed": "ENTFERNT: $($Old.Name)",
-        "remove_error": "FEHLER beim Entfernen: $($Old.Name): $($_.Exception.Message)",
+        "removed": "ENTFERNT: $OldName",
+        "remove_error": "FEHLER beim Entfernen: $($OldName): $($_.Exception.Message)",
         "done": "Fertig, Fehler: $Errors",
-        "comment_marker": "# Der Kommentar merkt sich Kennung und Adresse. So erkennt das Skript\n"
-                          "    # seine eigenen Drucker und bemerkt, wenn sich die Adresse geändert hat.",
+        "comment_registry": "# Das Skript merkt sich seine Drucker mit Kennung und Adresse in der Registry. Den Kommentar\n"
+                            "# des Druckers ersetzt Windows durch Angaben vom Drucker, er taugt dafür nicht.",
         "comment_legacy": "# Sonst wählt Windows den Standarddrucker selbst (\"zuletzt verwendet\")",
         "comment_wait": "# Kurz warten, falls das Startskript den Drucker gerade erst anlegt",
         "comment_cim": "# Drucker werden über ihre CIM-Klassen gelesen, angelegt und entfernt: Die Drucker-Cmdlets laden\n# ein erzeugtes Modul, das PowerShell als Warnungen protokolliert.",
@@ -149,31 +151,41 @@ $Errors = 0
 Write-Log "{t["start"]}"
 
 {t["comment_cim"]}
+{t["comment_registry"]}
+$Key = 'HKLM:\\SOFTWARE\\SpoolCenter\\Printers'
+if (-not (Test-Path -Path $Key)) {{ New-Item -Path $Key -Force | Out-Null }}
+$Known = @{{}}
+foreach ($n in @((Get-Item -Path $Key).Property)) {{
+    $Known[$n] = [string](Get-ItemPropertyValue -Path $Key -Name $n)
+}}
 $Installed = @(Get-CimInstance -ClassName Win32_Printer)
 
 foreach ($p in $Printers) {{
-    {t["comment_marker"]}
-    $Comment = "$Marker | $($p.Url)"
+    $Entry = "$Marker | $($p.Url)"
+    $Ours = "$($Known[$p.Name])" -like "$Marker | *"
     try {{
         $existing = @($Installed | Where-Object {{ $_.Name -eq $p.Name }})[0]
         if ($existing) {{
-            if ($existing.Comment -eq $Comment) {{
-                Write-Log "{t["ok"]}"
+            if (-not $Ours) {{
+                Write-Log "{t["skip"]}"
                 continue
             }}
-            if (-not ($existing.Comment -like "$Marker | *")) {{
-                Write-Log "{t["skip"]}"
+            if ($Known[$p.Name] -eq $Entry) {{
+                Write-Log "{t["ok"]}"
                 continue
             }}
             Write-Log "{t["renew"]}"
             $existing | Remove-CimInstance
+        }} elseif ($Ours) {{
+            Write-Log "{t["readd"]}"
         }}
-        $NewPrinter = @{{ Name = $p.Name; IppURL = $p.Url; Comment = $Comment }}
+        $NewPrinter = @{{ Name = $p.Name; IppURL = $p.Url }}
         if ($p.Location) {{ $NewPrinter.Location = $p.Location }}
         $null = Invoke-CimMethod -Namespace root/StandardCimv2 -ClassName MSFT_Printer -MethodName AddByAdaptivePort -Arguments $NewPrinter
         if (-not @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $p.Name }})) {{
             throw "{t["not_created"]}"
         }}
+        New-ItemProperty -Path $Key -Name $p.Name -Value $Entry -PropertyType String -Force | Out-Null
         Write-Log "{t["new"]}"
     }} catch {{
         $Errors++
@@ -183,18 +195,17 @@ foreach ($p in $Printers) {{
 
 if ($RemoveUnlisted) {{
     $Names = @($Printers | ForEach-Object {{ $_.Name }})
-    @(Get-CimInstance -ClassName Win32_Printer) |
-        Where-Object {{ $_.Comment -like "$Marker | *" -and $Names -notcontains $_.Name }} |
-        ForEach-Object {{
-            $Old = $_
-            try {{
-                $Old | Remove-CimInstance
-                Write-Log "{t["removed"]}"
-            }} catch {{
-                $Errors++
-                Write-Log "{t["remove_error"]}"
-            }}
+    foreach ($OldName in @($Known.Keys)) {{
+        if ($Names -contains $OldName -or -not ("$($Known[$OldName])" -like "$Marker | *")) {{ continue }}
+        try {{
+            @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $OldName }}) | Remove-CimInstance
+            Remove-ItemProperty -Path $Key -Name $OldName
+            Write-Log "{t["removed"]}"
+        }} catch {{
+            $Errors++
+            Write-Log "{t["remove_error"]}"
         }}
+    }}
 }}
 
 Write-Log "{t["done"]}"

@@ -6,6 +6,16 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Windows main script recognises its own printers again: Windows replaces
+  the comment of an IPP printer with data from the printer (the printer
+  name), so the second run reported "does not belong to Spool Center", an
+  address change was never applied and "remove printers no longer
+  included" found nothing. The script now notes its printers in
+  HKLM\SOFTWARE\SpoolCenter\Printers once Windows has created them.
+  Printers installed by 0.2.2 or 0.2.3 are not in that list – remove them
+  once so the script can install them again.
+- Main script: an own printer that someone removed is installed again.
+
 ## 0.2.3 – 2026-11-29
 
 - Windows scripts no longer use Select-Object -First: it ends the pipeline

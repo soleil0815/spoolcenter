@@ -122,8 +122,11 @@ Gäste-WLAN die Drucker über ihre Adresse hinzufügen.
   Administratorrechte, gehört also als *Computer-Startskript* in die
   Gruppenrichtlinie (läuft als SYSTEM) oder als Intune-Plattformskript in den
   Systemkontext – nicht als Anmeldeskript der Benutzer.
-- Das Skript erkennt „seine“ Drucker am Kommentar („Spool Center …“). Andere
-  Drucker mit gleichem Namen fasst es nie an. „Nicht mehr enthaltene Drucker
+- Das Skript merkt sich „seine“ Drucker in der Registry
+  (`HKLM\SOFTWARE\SpoolCenter\Printers`, Name → Kennung und Adresse) – den
+  Kommentar eines IPP-Druckers ersetzt Windows durch Angaben vom Drucker. Andere
+  Drucker mit gleichem Namen fasst es nie an, und einen eigenen Drucker, den
+  jemand entfernt hat, richtet es wieder ein. „Nicht mehr enthaltene Drucker
   entfernen“ löscht nur Spool-Center-Drucker dieses Servers.
 - Protokoll auf dem Client: `%ProgramData%\SpoolCenter\verteilung.log`
   (`deployment.log` bei auf Englisch erzeugten Skripten).
