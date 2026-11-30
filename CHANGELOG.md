@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.2.4 – 2026-11-30
+
 - Windows main script recognises its own printers again: Windows replaces
   the comment of an IPP printer with data from the printer (the printer
   name), so the second run reported "does not belong to Spool Center", an
