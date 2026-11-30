@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.3.0 – 2026-11-30
+
 - Redundancy (optional): two servers share a floating address (keepalived/VRRP
   inside the container, unicast between the two). If the active server fails,
   the standby server takes over within seconds; it does not hand the address
