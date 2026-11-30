@@ -118,8 +118,11 @@ Wi-Fi add printers by their address.
   built-in IPP class driver (the same as `Add-Printer -IppURL`). It needs administrator rights, so use it
   as a *computer startup script* (runs as SYSTEM) or as an Intune platform
   script in system context – not as a user logon script.
-- The script recognises "its" printers by their comment ("Spool Center …").
-  It never touches other printers with the same name. "Remove printers that
+- The script notes "its" printers in the registry
+  (`HKLM\SOFTWARE\SpoolCenter\Printers`, name → marker and address) – Windows
+  replaces the comment of an IPP printer with data from the printer. It never
+  touches other printers with the same name, and installs one of its printers
+  again if someone removed it. "Remove printers that
   are no longer included" only deletes Spool Center printers of this server.
 - Log on the client: `%ProgramData%\SpoolCenter\deployment.log`
   (`verteilung.log` for scripts generated in German).

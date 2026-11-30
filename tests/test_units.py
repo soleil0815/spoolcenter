@@ -372,16 +372,32 @@ def test_windows_scripts_avoid_logged_modules_and_com():
     assert "Add-Printer" not in m
     # Add-Printer -IppURL maps to MSFT_Printer.AddByAdaptivePort (PrintManagement\MSFT_Printer_v1.0.cdxml)
     assert ("-ClassName MSFT_Printer -MethodName AddByAdaptivePort" in m and "IppURL = $p.Url" in m
-            and "Name = $p.Name" in m and "Comment = $Comment" in m)
+            and "Name = $p.Name" in m)
     assert "Get-CimInstance -ClassName Win32_Printer" in m and "Remove-CimInstance" in m
     assert "Invoke-CimMethod -MethodName SetDefaultPrinter" in u
 
 
 def test_remove_error_names_the_printer_not_the_error_record():
-    # inside catch, $_ is the error record - the printer name has to come from the saved object
+    # inside catch, $_ is the error record - the printer name has to come from the loop variable
     m = winscript.machine_script("Office", "druck.local", [{"name": "A", "url": "u"}], True, "de")
     tail = m[m.index("if ($RemoveUnlisted)"):]
-    assert "$Old = $_" in tail and "$($_.Name)" not in tail
+    assert "foreach ($OldName in" in tail and "$($_.Name)" not in tail
+    # "$OldName:" would be read as a scope-qualified variable
+    assert "$OldName:" not in tail
+
+
+def test_windows_script_recognises_its_printers_by_registry_not_comment():
+    # Windows replaces the comment of an IPP printer with data from the printer (seen on Windows 11:
+    # comment = printer name), so the second run reported "does not belong to Spool Center"
+    m = winscript.machine_script("Office", "192.0.2.5", [{"name": "A", "url": "http://s:631/printers/A"}], True)
+    assert "$_.Comment" not in m and "Comment =" not in m
+    assert "$Key = 'HKLM:\\SOFTWARE\\SpoolCenter\\Printers'" in m
+    assert "New-ItemProperty -Path $Key -Name $p.Name -Value $Entry -PropertyType String -Force" in m
+    # recorded only after Windows really created the printer
+    assert m.index("throw \"Windows did not create the printer\"") < m.index("New-ItemProperty")
+    assert "Remove-ItemProperty -Path $Key -Name $OldName" in m
+    # same rules as before: unknown printers stay untouched, an own printer that vanished comes back
+    assert 'if (-not $Ours)' in m and "} elseif ($Ours) {" in m
 
 
 def test_windows_scripts_avoid_select_first():
