@@ -290,6 +290,19 @@ avahi_name() {
     fi
 }
 
+avahi_stop() {
+    avahi-daemon -k >/dev/null 2>&1 || true
+    i=0
+    while [ $i -lt 50 ] && avahi-daemon -c >/dev/null 2>&1; do sleep 0.1; i=$((i + 1)); done
+}
+
+# After a SIGHUP: wait until cupsd answers again (at most about 15 seconds)
+cups_wait_ready() {
+    sleep 1
+    i=0
+    while [ $i -lt 28 ] && ! lpstat -h "$CUPS_SOCKET" -r >/dev/null 2>&1; do sleep 0.5; i=$((i + 1)); done
+}
+
 # Bonjour only where the printers are: always without redundancy, otherwise on the server with the address
 bonjour_follow_state() {
     want=1
@@ -330,15 +343,17 @@ apply_cluster() {
     fi
     # Keep an address this server holds alone only while the setting still names it
     case "$STATIC_VIP" in "$C_VIP dev "*) [ "$CLUSTER" = 1 ] || remove_static_vip ;; *) remove_static_vip ;; esac
-    # Bonjour host name and the DNS-SD name of CUPS follow the setting (cupsd reads its configuration again)
+    # Bonjour host name and the DNS-SD name of CUPS follow the setting. Order matters: avahi stops
+    # first, then cupsd reads its configuration again; avahi starting or stopping while cupsd reloads
+    # makes cupsd crash. bonjour_follow_state starts avahi again afterwards.
+    if [ "$OWN_AVAHI" = 1 ]; then
+        avahi_name
+        avahi_stop
+    fi
     dnssd_line
     if ! grep -qxF "$DNSSDHOST" "$SERVERROOT/cupsd.conf"; then
         render "$TEMPLATES/cupsd.conf.in" "$SERVERROOT/cupsd.conf"
-        if [ -n "$CUPSD" ]; then kill -HUP "$CUPSD" 2>/dev/null || true; fi
-    fi
-    if [ "$OWN_AVAHI" = 1 ]; then
-        avahi_name
-        avahi-daemon -k >/dev/null 2>&1 || true
+        if [ -n "$CUPSD" ] && kill -HUP "$CUPSD" 2>/dev/null; then cups_wait_ready; fi
     fi
     if [ "$CLUSTER" = 0 ]; then
         write_state OFF
@@ -384,6 +399,13 @@ apply_cluster() {
 
 # --- services ---
 PIDS=""
+NAMES=""
+service_name() {
+    for entry in $NAMES; do
+        case "$entry" in "$1="*) printf '%s' "${entry#*=}"; return ;; esac
+    done
+    printf 'unknown'
+}
 stop_all() {
     stop_keepalived
     remove_static_vip
@@ -400,6 +422,7 @@ if [ "$OWN_AVAHI" = 1 ]; then
     # shellcheck disable=SC2086
     $DROP dbus-daemon --system --nofork --nopidfile &
     PIDS="$PIDS $!"
+    NAMES="$NAMES $!=dbus"
     i=0
     while [ ! -S /run/dbus/system_bus_socket ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
     say "Bonjour/AirPrint announcements with own avahi-daemon"
@@ -421,6 +444,7 @@ rm -f "$CUPS_SOCKET"
 $DROP cupsd -f -c "$SERVERROOT/cupsd.conf" -s "$SERVERROOT/cups-files.conf" &
 CUPSD=$!
 PIDS="$PIDS $CUPSD"
+NAMES="$NAMES $CUPSD=cupsd"
 i=0
 while [ ! -S "$CUPS_SOCKET" ] && [ $i -lt 100 ]; do
     if ! kill -0 "$CUPSD" 2>/dev/null; then
@@ -449,6 +473,7 @@ else
         --no-server-header --log-level warning &
 fi
 PIDS="$PIDS $!"
+NAMES="$NAMES $!=web-interface"
 say "Web interface on port $WEB_PORT"
 
 # The floating address only once the web interface answers (keepalived's health check asks it)
@@ -479,7 +504,7 @@ while :; do
     if [ "$OWN_AVAHI" = 1 ]; then bonjour_follow_state || true; fi
     for p in $PIDS; do
         if ! kill -0 "$p" 2>/dev/null; then
-            say "A service died (PID $p), restarting the container"
+            say "A service died ($(service_name "$p"), PID $p), restarting the container"
             stop_all
             exit 1
         fi

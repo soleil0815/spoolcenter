@@ -368,18 +368,28 @@ function showCluster() {
   banner.replaceChildren(h("div", { class: "note " + (c.state === "standby" ? "info" : "bad") }, text, ...link));
 }
 
-const PAGE_VIEWS = new Map([["printers", pagePrinters], ["jobs", pageJobs], ["log", pageLog], ["deploy", pageDeploy],
-  ["settings", pageSettings], ["help", pageHelp]]);
+/* The page name comes from the address bar: only these names, everything else shows the printers */
+function pageView(page) {
+  switch (page) {
+    case "jobs": return pageJobs;
+    case "log": return pageLog;
+    case "deploy": return pageDeploy;
+    case "settings": return pageSettings;
+    case "help": return pageHelp;
+    default: return pagePrinters;
+  }
+}
 
 function go(page) {
-  if (!PAGE_VIEWS.has(page)) page = "printers";
+  const view = pageView(page);
+  if (view === pagePrinters) page = "printers";
   state.page = page;
   clearInterval(state.timer);
   if (location.hash !== "#" + page) history.replaceState(null, "", "#" + page);
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", b.dataset.page === page ? "page" : "false"));
   const main = document.querySelector("main");
   main.replaceChildren(h("div", { class: "muted" }, t("common.loading")));
-  PAGE_VIEWS.get(page)(main);
+  view(main);
 }
 
 function pageHead(title, sub, ...actions) {
