@@ -447,7 +447,7 @@ class _RenameCups(Cups):
 
     def __init__(self, queues, ppd="*PPD-Adobe: \"4.3\"\n"):
         super().__init__("/tmp/none.sock")
-        self.queues, self.ppd, self.calls = queues, ppd, []
+        self.queues, self.ppd, self.calls, self.ppd_file = queues, ppd, [], ""
 
     def printers(self):
         return [dict(q) for q in self.queues]
@@ -458,8 +458,10 @@ class _RenameCups(Cups):
     def _run(self, args, timeout=30):
         self.calls.append(list(args))
         if args[0] == "lpadmin" and args[2] not in [q["name"] for q in self.queues] and "-v" in args:
-            if "-P" in args:  # the copied printer description must exist while lpadmin runs
-                assert open(args[args.index("-P") + 1], encoding="utf-8").read() == self.ppd
+            if "-P" in args and self.ppd_file:  # the copied description exists while lpadmin runs
+                assert args[args.index("-P") + 1] == self.ppd_file
+                with open(self.ppd_file, encoding="utf-8") as f:
+                    assert f.read() == self.ppd
             self.queues.append({**self.queues[0], "name": args[2]})
         if args[0] == "lpadmin" and args[1] == "-x":
             self.queues = [q for q in self.queues if q["name"] != args[2]]
@@ -473,14 +475,18 @@ def _queue(name, **kw):
     return q
 
 
-def test_rename_copies_the_queue_moves_jobs_and_keeps_its_state():
+def test_rename_copies_the_queue_moves_jobs_and_keeps_its_state(tmp_path, monkeypatch):
+    from app import cups as cups_mod
     c = _RenameCups([_queue("seminar", accepting=False, state="stopped", queued=2)])
+    c.ppd_file = str(tmp_path / "copy.ppd")
+    monkeypatch.setattr(cups_mod.tempfile, "mkstemp",
+                        lambda **kw: (os.open(c.ppd_file, os.O_WRONLY | os.O_CREAT, 0o600), c.ppd_file))
     c.rename("seminar", "s-seminar2")
     create = c.calls[0]
     assert create[:3] == ["lpadmin", "-p", "s-seminar2"] and create[-1] == "-E"
     assert create[create.index("-v") + 1] == "socket://192.0.2.50:9100" and "-P" in create
     assert create[create.index("-D") + 1] == "Seminarraum 2" and "printer-is-shared=true" in create
-    assert not os.path.exists(create[create.index("-P") + 1])        # temporary copy removed
+    assert create[create.index("-P") + 1] == c.ppd_file and not (tmp_path / "copy.ppd").exists()  # copy removed
     assert c.calls[1:] == [["cupsreject", "s-seminar2"], ["lpmove", "seminar", "s-seminar2"],
                            ["cupsdisable", "s-seminar2"], ["lpadmin", "-x", "seminar"]]
     assert [q["name"] for q in c.queues] == ["s-seminar2"]
