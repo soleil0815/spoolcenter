@@ -727,6 +727,7 @@ async function editPrinterDialog(p) {
   try { opts = await api("GET", `/api/printers/${encodeURIComponent(p.name)}/options`); }
   catch (e) { toast(e.message, true); }
   const display = h("input", { type: "text", value: p.display, maxlength: "80" });
+  const queue = h("input", { type: "text", value: p.name, maxlength: "63", spellcheck: "false", autocomplete: "off" });
   const location = h("input", { type: "text", value: p.location, maxlength: "120" });
   const shared = sw(p.shared, null, t("pr.shared"));
   const defs = defaultsFieldset(opts.choices || {}, opts.defaults || {});
@@ -740,15 +741,19 @@ async function editPrinterDialog(p) {
       h("div", {}, h("h3", {}, p.name), h("div", { class: "small muted" }, p.device_uri),
         opts.driver_name ? h("div", { class: "small muted" }, t("drvp.current") + ": " + opts.driver_name) : null)),
     field(t("add.display"), display, t("edit.display_hint")),
+    field(t("add.queue"), queue, t("edit.queue_hint")),
     field(t("add.location"), location), picker.el, defs.el, shared.el,
   ], [h("button", { class: "btn", onclick: () => d.close() }, t("common.cancel")), save]);
   save.addEventListener("click", () => busy(save, async () => {
     const drv = picker.value();
     if (!drv) { toast(t("drvp.pick"), true); return; }
     const changed = drv.driver !== startDriver || (drv.driver === "model" && drv.ppd !== (opts.ppd || ""));
+    const newName = queue.value.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(newName)) { toast(t("add.queue_invalid"), true); queue.focus(); return; }
+    if (newName !== p.name && !await confirmBox(t("edit.rename_t"), t("edit.rename_q", { old: p.name, name: newName }), t("common.save"))) return;
     try {
       const res = await api("PUT", `/api/printers/${encodeURIComponent(p.name)}`, {
-        display: display.value.trim(), location: location.value.trim(), shared: shared.input.checked,
+        name: newName, display: display.value.trim(), location: location.value.trim(), shared: shared.input.checked,
         defaults: defs.values(), driver: changed ? drv.driver : "", ppd: changed ? drv.ppd : "",
       });
       toast((res.skipped || []).length ? t("edit.skipped") : t("edit.saved"));

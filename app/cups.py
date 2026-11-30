@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from typing import Any
@@ -413,6 +414,64 @@ class Cups:
         self._run(["lpadmin", "-p", name, "-D", display, "-L", location,
                    "-o", f"printer-is-shared={'true' if shared else 'false'}"])
         return self.apply_defaults(name, defaults)
+
+    def rename(self, old: str, new: str) -> None:
+        """Gives a queue a new name. CUPS cannot rename queues: a new queue is created with the same
+        address, printer description (including its defaults), name, location and sharing; waiting
+        jobs move over, paused / not accepting carries over, then the old queue is removed."""
+        self._check_name(old)
+        self._check_name(new)
+        if new == old:
+            return
+        if new.lower() == old.lower():
+            # CUPS compares names without case: take a detour over a free name
+            detour = next(f"{new[:50]}-renaming{i or ''}" for i in range(100)
+                          if not self._exists(f"{new[:50]}-renaming{i or ''}"))
+            self.rename(old, detour)
+            self.rename(detour, new)
+            return
+        if self._exists(new):
+            raise CupsError("queue_exists")
+        cur = next((p for p in self.printers() if p["name"] == old), None)
+        if cur is None:
+            raise CupsError("not_found", status=404)
+        ppd = self.get_ppd(old)
+        tmp = ""
+        try:
+            if ppd:
+                fd, tmp = tempfile.mkstemp(prefix="sc-rename-", suffix=".ppd")
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(ppd)
+                model = ["-P", tmp]
+            else:
+                model = ["-m", "raw"]
+            self.validate(new, cur["display"], cur["location"])
+            args = ["lpadmin", "-p", new, "-v", cur["device_uri"], *model,
+                    "-D", cur["display"], "-L", cur["location"],
+                    "-o", f"printer-is-shared={'true' if cur['shared'] else 'false'}",
+                    "-o", "printer-error-policy=retry-job", "-E"]
+            try:
+                self._run(args, timeout=90)
+            except CupsError:
+                if self._exists(new):
+                    try:
+                        self._run(["lpadmin", "-x", new])
+                    except CupsError:
+                        pass
+                raise
+        finally:
+            if tmp:
+                os.remove(tmp)
+        if not cur["accepting"]:
+            self._run(["cupsreject", new])
+        if cur["queued"]:
+            self._run(["lpmove", old, new])
+        if cur["state"] == "stopped":
+            self._run(["cupsdisable", new])
+        self._run(["lpadmin", "-x", old])
+
+    def _exists(self, name: str) -> bool:
+        return any(p["name"].lower() == name.lower() for p in self.printers())
 
     def change_driver(self, name: str, driver: str, ppd: str, uri: str) -> None:
         """Switches the driver of an existing queue (device address stays)."""

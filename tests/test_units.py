@@ -438,3 +438,92 @@ def test_cups_runs_only_known_programs(monkeypatch):
     with pytest.raises(CupsError) as e:
         c._run(["/bin/sh", "-c", "id"])
     assert e.value.key == "tool_missing"
+
+
+# --- renaming a queue ---
+
+class _RenameCups(Cups):
+    """Cups with a fake queue list; records the commands instead of running them."""
+
+    def __init__(self, queues, ppd="*PPD-Adobe: \"4.3\"\n"):
+        super().__init__("/tmp/none.sock")
+        self.queues, self.ppd, self.calls = queues, ppd, []
+
+    def printers(self):
+        return [dict(q) for q in self.queues]
+
+    def get_ppd(self, name):
+        return self.ppd
+
+    def _run(self, args, timeout=30):
+        self.calls.append(list(args))
+        if args[0] == "lpadmin" and args[2] not in [q["name"] for q in self.queues] and "-v" in args:
+            if "-P" in args:  # the copied printer description must exist while lpadmin runs
+                assert open(args[args.index("-P") + 1], encoding="utf-8").read() == self.ppd
+            self.queues.append({**self.queues[0], "name": args[2]})
+        if args[0] == "lpadmin" and args[1] == "-x":
+            self.queues = [q for q in self.queues if q["name"] != args[2]]
+        return ""
+
+
+def _queue(name, **kw):
+    q = {"name": name, "display": "Seminarraum 2", "location": "Raum 2", "device_uri": "socket://192.0.2.50:9100",
+         "shared": True, "accepting": True, "state": "idle", "queued": 0}
+    q.update(kw)
+    return q
+
+
+def test_rename_copies_the_queue_moves_jobs_and_keeps_its_state():
+    c = _RenameCups([_queue("seminar", accepting=False, state="stopped", queued=2)])
+    c.rename("seminar", "s-seminar2")
+    create = c.calls[0]
+    assert create[:3] == ["lpadmin", "-p", "s-seminar2"] and create[-1] == "-E"
+    assert create[create.index("-v") + 1] == "socket://192.0.2.50:9100" and "-P" in create
+    assert create[create.index("-D") + 1] == "Seminarraum 2" and "printer-is-shared=true" in create
+    assert not os.path.exists(create[create.index("-P") + 1])        # temporary copy removed
+    assert c.calls[1:] == [["cupsreject", "s-seminar2"], ["lpmove", "seminar", "s-seminar2"],
+                           ["cupsdisable", "s-seminar2"], ["lpadmin", "-x", "seminar"]]
+    assert [q["name"] for q in c.queues] == ["s-seminar2"]
+
+
+def test_rename_raw_queue_case_only_and_refusals():
+    c = _RenameCups([_queue("rawq")], ppd=None)
+    c.rename("rawq", "RawQ")                                             # case only: over a detour
+    names = [a[2] for a in c.calls if a[:2] == ["lpadmin", "-p"]]
+    assert names == ["RawQ-renaming", "RawQ"] and all("raw" in a for a in c.calls if a[:2] == ["lpadmin", "-p"])
+    assert [q["name"] for q in c.queues] == ["RawQ"]
+    c = _RenameCups([_queue("a"), _queue("b")])
+    with pytest.raises(CupsError) as e:
+        c.rename("a", "B")
+    assert e.value.key == "queue_exists"
+    for bad in ("bad name", "-x", "a/b", ""):
+        with pytest.raises(CupsError):
+            c.rename("a", bad)
+    assert c.calls == []
+
+
+def test_rename_removes_a_half_created_queue():
+    class Failing(_RenameCups):
+        def _run(self, args, timeout=30):
+            if args[:3] == ["lpadmin", "-p", "new"]:
+                self.queues.append({**self.queues[0], "name": "new"})
+                raise CupsError("tool_failed")
+            return super()._run(args, timeout)
+    c = Failing([_queue("old")])
+    with pytest.raises(CupsError):
+        c.rename("old", "new")
+    assert [q["name"] for q in c.queues] == ["old"]
+
+
+def test_rename_updates_driver_info_and_templates(tmp_path):
+    from app.db import Database
+    db = Database(str(tmp_path / "t.db"))
+    db.set_queue_meta("seminar", "postscript", 1, "Lexmark MB2236adw")
+    t1 = db.save_template(None, "Lehre", {"printers": ["seminar", "flur"], "default": "seminar", "remove_unlisted": True})
+    t2 = db.save_template(None, "Andere", {"printers": ["flur"], "default": "", "remove_unlisted": False})
+    db.rename_queue("seminar", "s-seminar2")
+    assert db.queue_meta("seminar") is None and db.queue_meta("s-seminar2")["model"] == "Lexmark MB2236adw"
+    ts = {t["id"]: t for t in db.templates()}
+    assert ts[t1]["printers"] == ["s-seminar2", "flur"] and ts[t1]["default"] == "s-seminar2"
+    assert ts[t1]["remove_unlisted"] is True and ts[t1]["name"] == "Lehre"
+    assert ts[t2] == {"id": t2, "name": "Andere", "printers": ["flur"], "default": "", "remove_unlisted": False}

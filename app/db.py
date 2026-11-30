@@ -139,6 +139,19 @@ class Database:
                      "model = CASE WHEN ? IS NULL THEN queues.model ELSE excluded.model END",
                      (name, driver, model or "", ppd, now, model))
 
+    def rename_queue(self, old: str, new: str) -> None:
+        """A queue got a new name: its driver info and the templates follow."""
+        self.execute("UPDATE queues SET name = ? WHERE name = ?", (new, old))
+        for t in self.templates():
+            printers = t.get("printers") or []
+            if old not in printers and t.get("default") != old:
+                continue
+            data = {k: v for k, v in t.items() if k not in ("id", "name")}
+            data["printers"] = [new if p == old else p for p in printers]
+            if data.get("default") == old:
+                data["default"] = new
+            self.save_template(t["id"], t["name"], data)
+
     def delete_queue(self, name: str) -> None:
         self.execute("DELETE FROM queues WHERE name = ?", (name,))
 
