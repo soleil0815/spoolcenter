@@ -209,8 +209,8 @@ def main() -> None:
     wait("A active and paired", lambda: a.cluster()["state"] == "active" and a.cluster()["enabled"], 60)
     wait("B standby", lambda: b.cluster()["state"] == "standby", 60)
     wait("A's printer on B, B's own gone", lambda: printer_names(b) == {"office"}, sync)
-    if node_behind(args.vip, (args.data_a,)) != node_a:
-        fail("the shared address does not lead to server A")
+    # while pairing, keepalived takes the address over (a few seconds without it); then A holds it
+    wait("shared address on A (keepalived)", lambda: node_behind(args.vip, (args.data_a,)) == node_a, 30)
     check_bonjour(args.exec_a, args.exec_b)
 
     step("change the configuration on A")

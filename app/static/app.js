@@ -368,14 +368,18 @@ function showCluster() {
   banner.replaceChildren(h("div", { class: "note " + (c.state === "standby" ? "info" : "bad") }, text, ...link));
 }
 
+const PAGE_VIEWS = new Map([["printers", pagePrinters], ["jobs", pageJobs], ["log", pageLog], ["deploy", pageDeploy],
+  ["settings", pageSettings], ["help", pageHelp]]);
+
 function go(page) {
+  if (!PAGE_VIEWS.has(page)) page = "printers";
   state.page = page;
   clearInterval(state.timer);
   if (location.hash !== "#" + page) history.replaceState(null, "", "#" + page);
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", b.dataset.page === page ? "page" : "false"));
   const main = document.querySelector("main");
   main.replaceChildren(h("div", { class: "muted" }, t("common.loading")));
-  ({ printers: pagePrinters, jobs: pageJobs, log: pageLog, deploy: pageDeploy, settings: pageSettings, help: pageHelp })[page](main);
+  PAGE_VIEWS.get(page)(main);
 }
 
 function pageHead(title, sub, ...actions) {
