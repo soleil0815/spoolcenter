@@ -1,7 +1,8 @@
 # Spool Center – a modern CUPS print server with a web interface
 #
-# One container: CUPS (printing for clients), avahi (Bonjour/AirPrint) and the
-# web interface. CUPS is administered only through its local socket.
+# One container: CUPS (printing for clients), avahi (Bonjour/AirPrint), the web
+# interface and – only with redundancy switched on – keepalived for the floating
+# address. CUPS is administered only through its local socket.
 
 ARG BASE_IMAGE=debian:trixie-slim
 FROM ${BASE_IMAGE}
@@ -15,6 +16,7 @@ RUN apt-get update \
         printer-driver-hpcups \
         ghostscript poppler-utils fonts-dejavu-core \
         avahi-daemon dbus libnss-mdns \
+        keepalived iproute2 iputils-arping \
         python3 python3-venv \
         ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/* \
@@ -41,7 +43,8 @@ RUN python3 -m venv /opt/venv \
 
 COPY app /opt/spoolcenter/app
 COPY docker /opt/spoolcenter/docker
-RUN chmod 0755 /opt/spoolcenter/docker/entrypoint.sh \
+RUN chmod 0755 /opt/spoolcenter/docker/entrypoint.sh /opt/spoolcenter/docker/cluster-notify.sh \
+        /opt/spoolcenter/docker/cluster-check.sh \
  && /opt/venv/bin/python -m compileall -q /opt/spoolcenter/app
 
 # Version and build name, set by the release / security update workflows ("dev" for local builds)

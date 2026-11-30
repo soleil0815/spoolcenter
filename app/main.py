@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import config, device, hostnames, winscript
+from . import cluster, config, device, hostnames, winscript
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, search_drivers
 from .db import Database
@@ -35,6 +36,10 @@ CFG = config.load()
 DB = Database(os.path.join(CFG.data_dir, "spoolcenter.db"))
 AUTH = Auth(DB, CFG)
 CUPS = Cups(CFG.cups_socket)
+CLUSTER = cluster.load(CFG.web_port)
+NONCES = cluster.NonceCache()
+SYNC = cluster.SyncStatus()
+MIRROR_LOCK = threading.Lock()
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 COOKIE = "sc_session"
 
@@ -100,6 +105,10 @@ async def lifespan(_app: FastAPI):
         log.warning("=" * 60)
     threading.Thread(target=_poller, name="poller", daemon=True).start()
     threading.Thread(target=_warm_drivers, name="drivers", daemon=True).start()
+    if CLUSTER.enabled:
+        log.info("Redundancy on: %s server, partner %s, floating address %s",
+                 CLUSTER.role, CLUSTER.peer_display, CLUSTER.vip_cidr)
+        threading.Thread(target=_cluster_worker, name="cluster", daemon=True).start()
     yield
     _stop.set()
 
@@ -198,10 +207,35 @@ def session(request: Request) -> Session:
     return s
 
 
+def writable(s: Session = Depends(session)) -> Session:
+    """Configuration changes: with redundancy only on the active server."""
+    if CLUSTER.enabled:
+        state, _ = cluster.local_state()
+        if state == "standby":
+            raise AppError("cluster_standby", status=409, active=CLUSTER.vip)
+        if state != "active":
+            raise AppError("cluster_not_ready", status=409, state=state)
+    return s
+
+
+def config_revision() -> float:
+    try:
+        return float(DB.get_internal("config_revision", 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def config_changed() -> None:
+    """Marks the configuration as changed, so the standby server fetches it."""
+    DB.set_internal("config_revision", max(time.time(), config_revision() + 0.001))
+
+
 def public_host(request: Request) -> str:
     configured = DB.get_settings().get("public_host") or ""
     if configured:
         return configured
+    if CLUSTER.enabled:
+        return CLUSTER.vip  # clients always print to the floating address
     host = _host_only(request.headers.get("host", ""))
     try:
         return str(ipaddress.ip_address(host))
@@ -271,6 +305,7 @@ def state(request: Request) -> dict[str, Any]:
         "ldap": CFG.ldap_enabled,
         "license": "AGPL-3.0-or-later",
         "source_url": CFG.source_url,
+        "cluster": _cluster_brief() if s else None,
     }
 
 
@@ -437,7 +472,7 @@ def _clean_defaults(d: dict[str, str], driver: str = "") -> dict[str, str]:
 
 
 @app.post("/api/printers")
-def add_printer(body: PrinterIn, s: Session = Depends(session)) -> dict:
+def add_printer(body: PrinterIn, s: Session = Depends(writable)) -> dict:
     if body.driver not in DRIVERS:
         raise AppError("driver_unknown")
     uri = build_uri(body.host, body.kind, body.port, body.path, body.tls)
@@ -445,6 +480,7 @@ def add_printer(body: PrinterIn, s: Session = Depends(session)) -> dict:
     skipped = CUPS.add(body.name, body.display.strip(), body.location.strip(), uri, body.driver,
                        body.shared, _clean_defaults(body.defaults, body.driver), ppd)
     DB.set_queue_meta(body.name, body.driver, int(time.time()), body.model.strip()[:120], ppd)
+    config_changed()
     log.info("%s: queue %s created (%s, %s %s)", s.username, body.name, uri, body.driver, ppd)
     threading.Thread(target=refresh_markers, args=([body.name],), daemon=True).start()
     return {"ok": True, "skipped": skipped}
@@ -460,7 +496,7 @@ class PrinterUpdate(BaseModel):
 
 
 @app.put("/api/printers/{name}")
-def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(session)) -> dict:
+def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(writable)) -> dict:
     current = _find(name)
     defaults = _clean_defaults(body.defaults)
     if body.driver:
@@ -471,8 +507,11 @@ def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(session)
             DB.set_queue_meta(name, body.driver, int(time.time()), None, ppd)
             defaults = _clean_defaults(body.defaults, body.driver)  # new driver, new defaults
             log.info("%s: driver of %s changed to %s %s", s.username, name, body.driver, ppd)
-    skipped = CUPS.modify(name, body.display.strip(), body.location.strip(), body.shared,
-                          defaults if body.driver != "raw" else {})
+    try:
+        skipped = CUPS.modify(name, body.display.strip(), body.location.strip(), body.shared,
+                              defaults if body.driver != "raw" else {})
+    finally:
+        config_changed()
     log.info("%s: queue %s changed", s.username, name)
     return {"ok": True, "skipped": skipped}
 
@@ -490,18 +529,20 @@ class SharedIn(BaseModel):
 
 
 @app.post("/api/printers/{name}/shared")
-def set_shared(name: str, body: SharedIn, s: Session = Depends(session)) -> dict:
+def set_shared(name: str, body: SharedIn, s: Session = Depends(writable)) -> dict:
     _find(name)
     CUPS.set_shared(name, body.shared)
+    config_changed()
     log.info("%s: %s %s", s.username, name, "shared" if body.shared else "unshared")
     return {"ok": True}
 
 
 @app.delete("/api/printers/{name}")
-def delete_printer(name: str, s: Session = Depends(session)) -> dict:
+def delete_printer(name: str, s: Session = Depends(writable)) -> dict:
     _find(name)
     CUPS.delete(name)
     DB.delete_queue(name)
+    config_changed()
     with _markers_lock:
         _markers.pop(name, None)
     log.info("%s: queue %s deleted", s.username, name)
@@ -513,8 +554,13 @@ class ActionIn(BaseModel):
     target: str = Field(default="", max_length=63)
 
 
+STATE_ACTIONS = ("pause", "resume", "reject", "accept")
+
+
 @app.post("/api/printers/{name}/action")
 def printer_action(name: str, body: ActionIn, s: Session = Depends(session)) -> dict:
+    if body.action in STATE_ACTIONS:
+        writable(s)
     _find(name)
     result: dict[str, Any] = {"ok": True}
     if body.action == "test":
@@ -526,6 +572,8 @@ def printer_action(name: str, body: ActionIn, s: Session = Depends(session)) -> 
         CUPS.move_jobs(name, body.target)
     else:
         CUPS.action(name, body.action)
+        if body.action in STATE_ACTIONS:
+            config_changed()
     log.info("%s: action %s on %s %s", s.username, body.action, name, result.get("job", ""))
     return result
 
@@ -609,12 +657,13 @@ def get_settings(request: Request, s: Session = Depends(session)) -> dict:
 
 
 @app.put("/api/settings")
-def put_settings(body: SettingsIn, s: Session = Depends(session)) -> dict:
+def put_settings(body: SettingsIn, s: Session = Depends(writable)) -> dict:
     host = body.public_host.strip()
     if host:
         host = device.normalize_host(host)
     DB.set_setting("public_host", host)
     DB.set_setting("hide_job_names", body.hide_job_names)
+    config_changed()
     log.info("%s: settings changed", s.username)
     return {"ok": True}
 
@@ -672,18 +721,19 @@ def _template_data(body: TemplateIn) -> dict:
 
 
 @app.post("/api/templates")
-def create_template(body: TemplateIn, s: Session = Depends(session)) -> dict:
+def create_template(body: TemplateIn, s: Session = Depends(writable)) -> dict:
     try:
         tid = DB.save_template(None, body.name.strip(), _template_data(body))
     except Exception as exc:
         if "UNIQUE" in str(exc):
             raise AppError("template_exists") from exc
         raise
+    config_changed()
     return {"ok": True, "id": tid}
 
 
 @app.put("/api/templates/{tid}")
-def update_template(tid: int, body: TemplateIn, s: Session = Depends(session)) -> dict:
+def update_template(tid: int, body: TemplateIn, s: Session = Depends(writable)) -> dict:
     try:
         DB.save_template(tid, body.name.strip(), _template_data(body))
     except KeyError as exc:
@@ -692,13 +742,15 @@ def update_template(tid: int, body: TemplateIn, s: Session = Depends(session)) -
         if "UNIQUE" in str(exc):
             raise AppError("template_exists") from exc
         raise
+    config_changed()
     return {"ok": True}
 
 
 @app.delete("/api/templates/{tid}")
-def delete_template(tid: int, s: Session = Depends(session)) -> dict:
+def delete_template(tid: int, s: Session = Depends(writable)) -> dict:
     if not DB.delete_template(tid):
         raise AppError("template_not_found", status=404)
+    config_changed()
     return {"ok": True}
 
 
@@ -711,11 +763,10 @@ def _safe_options(name: str) -> dict[str, str]:
         return {}
 
 
-@app.get("/api/backup")
-def backup(s: Session = Depends(session)) -> Response:
-    printers = CUPS.printers()
+def config_snapshot() -> dict[str, Any]:
+    """Everything an administrator configures: backup file and redundancy use the same data."""
     entries = []
-    for p in printers:
+    for p in CUPS.printers():
         if p["is_class"]:
             continue
         meta = DB.queue_meta(p["name"]) or {}
@@ -724,8 +775,9 @@ def backup(s: Session = Depends(session)) -> Response:
             "device_uri": p["device_uri"], "driver": meta.get("driver") or "everywhere",
             "ppd": meta.get("ppd", ""), "model": meta.get("model", ""),
             "shared": p["shared"], "defaults": _safe_options(p["name"]),
+            "enabled": p["state"] != "stopped", "accepting": p["accepting"],
         })
-    data = {
+    return {
         "format": "spoolcenter-backup",
         "version": 1,
         "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -733,6 +785,11 @@ def backup(s: Session = Depends(session)) -> Response:
         "printers": entries,
         "templates": [{k: v for k, v in t.items() if k != "id"} for t in DB.templates()],
     }
+
+
+@app.get("/api/backup")
+def backup(s: Session = Depends(session)) -> Response:
+    data = config_snapshot()
     stamp = time.strftime("%Y%m%d-%H%M")
     return Response(json.dumps(data, indent=2, ensure_ascii=False), media_type="application/json",
                     headers={"Content-Disposition": f'attachment; filename="spoolcenter-{stamp}.json"'})
@@ -757,8 +814,18 @@ def _uri_parts(uri: str) -> tuple[str, str, int, str, bool]:
     raise device.DeviceError("uri_unsupported", uri=uri[:100])
 
 
+def _apply_settings(st: dict[str, Any]) -> None:
+    if isinstance(st.get("hide_job_names"), bool):
+        DB.set_setting("hide_job_names", st["hide_job_names"])
+    if isinstance(st.get("public_host"), str):
+        try:
+            DB.set_setting("public_host", device.normalize_host(st["public_host"]) if st["public_host"] else "")
+        except AppError:
+            pass
+
+
 @app.post("/api/restore")
-def restore(body: RestoreIn, request: Request, s: Session = Depends(session)) -> dict:
+def restore(body: RestoreIn, request: Request, s: Session = Depends(writable)) -> dict:
     if body.format != "spoolcenter-backup" or body.version != 1:
         raise AppError("not_a_backup")
     lg = lang(request)
@@ -778,17 +845,14 @@ def restore(body: RestoreIn, request: Request, s: Session = Depends(session)) ->
                      build_uri(host, kind, port, path, tls), driver, bool(p.get("shared")),
                      _clean_defaults({str(k): str(v) for k, v in defaults.items()}, driver), ppd)
             DB.set_queue_meta(name, driver, int(time.time()), str(p.get("model", ""))[:120], ppd)
+            if p.get("enabled") is False:
+                CUPS.action(name, "pause")
+            if p.get("accepting") is False:
+                CUPS.action(name, "reject")
             report.append({"name": name, "ok": True, "message": tr("restore_created", lg)})
         except AppError as exc:
             report.append({"name": name, "ok": False, "message": exc.text(lg)})
-    st = body.settings or {}
-    if isinstance(st.get("hide_job_names"), bool):
-        DB.set_setting("hide_job_names", st["hide_job_names"])
-    if isinstance(st.get("public_host"), str):
-        try:
-            DB.set_setting("public_host", device.normalize_host(st["public_host"]) if st["public_host"] else "")
-        except AppError:
-            pass
+    _apply_settings(body.settings or {})
     known = {t["name"] for t in DB.templates()}
     for t in body.templates:
         try:
@@ -797,5 +861,224 @@ def restore(body: RestoreIn, request: Request, s: Session = Depends(session)) ->
             continue
         if tin.name not in known:
             DB.save_template(None, tin.name, _template_data(tin))
+    config_changed()
     log.info("%s: backup restored (%d printers)", s.username, len(body.printers))
     return {"report": report}
+
+
+# --- redundancy ----------------------------------------------------------------------------------
+
+def _cluster_brief() -> dict[str, Any]:
+    if not CLUSTER.enabled:
+        return {"enabled": False}
+    state, detail = cluster.local_state()
+    return {"enabled": True, "state": state, "detail": detail, "role": CLUSTER.role, "vip": CLUSTER.vip,
+            "peer": CLUSTER.peer_display}
+
+
+@app.get("/api/cluster")
+def cluster_status(s: Session = Depends(session)) -> dict[str, Any]:
+    if not CLUSTER.enabled:
+        return {"enabled": False}
+    return {**_cluster_brief(), "vip_cidr": CLUSTER.vip_cidr, "name": CLUSTER.name, "node": socket.gethostname(),
+            "sync_interval": CLUSTER.sync_interval, "revision": config_revision(), "version": config.VERSION,
+            **SYNC.as_dict()}
+
+
+def _peer_request(request: Request, path: str) -> str:
+    if not CLUSTER.enabled:
+        raise AppError("not_found", status=404)
+    ip = request.client.host if request.client else ""
+    try:
+        return cluster.verify_request(CLUSTER, NONCES, ip, "GET", path, dict(request.headers))
+    except cluster.ClusterError as exc:
+        log.warning("Redundancy: request from %s refused: %s", ip, exc)
+        raise AppError("forbidden", status=403) from exc
+
+
+def _signed(nonce: str, data: dict[str, Any]) -> Response:
+    body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+    return Response(body, media_type="application/json",
+                    headers={"X-Cluster-Signature": cluster.sign_response(CLUSTER.key, nonce, body)})
+
+
+def _peer_brief() -> dict[str, Any]:
+    state, _ = cluster.local_state()
+    return {"state": state, "version": config.VERSION, "revision": config_revision(), "role": CLUSTER.role}
+
+
+@app.get("/api/cluster/status", include_in_schema=False)
+def cluster_peer_status(request: Request) -> Response:
+    nonce = _peer_request(request, "/api/cluster/status")
+    return _signed(nonce, {**_peer_brief(), "fingerprint": cluster.fingerprint(config_snapshot())})
+
+
+@app.get("/api/cluster/snapshot", include_in_schema=False)
+def cluster_peer_snapshot(request: Request) -> Response:
+    nonce = _peer_request(request, "/api/cluster/snapshot")
+    with MIRROR_LOCK:
+        brief = _peer_brief()
+        snap = config_snapshot()
+    return _signed(nonce, {**brief, "snapshot": snap})
+
+
+def mirror(snap: dict[str, Any]) -> list[dict[str, Any]]:
+    """Makes the local configuration equal to the partner's (printers, settings, templates)."""
+    if snap.get("format") != "spoolcenter-backup" or snap.get("version") != 1:
+        raise AppError("not_a_backup")
+    wanted: dict[str, dict[str, Any]] = {}
+    for p in snap.get("printers") or []:
+        if isinstance(p, dict) and isinstance(p.get("name"), str):
+            wanted[p["name"]] = p
+    report: list[dict[str, Any]] = []
+    local = {p["name"]: p for p in CUPS.printers() if not p["is_class"]}
+    for name in sorted(set(local) - set(wanted)):
+        try:
+            CUPS.delete(name)
+            DB.delete_queue(name)
+            with _markers_lock:
+                _markers.pop(name, None)
+            report.append({"name": name, "action": "deleted"})
+        except AppError as exc:
+            report.append({"name": name, "action": "error", "message": exc.text("en")})
+    for name, p in wanted.items():
+        try:
+            action = _mirror_printer(name, p, local.get(name))
+            if action:
+                report.append({"name": name, "action": action})
+        except AppError as exc:
+            report.append({"name": name, "action": "error", "message": exc.text("en")})
+    _apply_settings(snap.get("settings") if isinstance(snap.get("settings"), dict) else {})
+    _mirror_templates([t for t in snap.get("templates") or [] if isinstance(t, dict)])
+    return report
+
+
+def _mirror_printer(name: str, p: dict[str, Any], cur: dict[str, Any] | None) -> str:
+    kind, host, port, path, tls = _uri_parts(str(p.get("device_uri", "")))
+    uri = build_uri(host, kind, port, path, tls)
+    driver = str(p.get("driver") or "everywhere")
+    if driver not in DRIVERS:
+        raise AppError("driver_unknown")
+    ppd = str(p.get("ppd", "")) if driver == "model" else ""
+    display, location = str(p.get("display") or name), str(p.get("location") or "")
+    shared, model = bool(p.get("shared")), str(p.get("model", ""))[:120]
+    raw_defaults = p.get("defaults") if isinstance(p.get("defaults"), dict) else {}
+    defaults = _clean_defaults({str(k): str(v) for k, v in raw_defaults.items()})
+    action = ""
+    if cur is None:
+        CUPS.add(name, display, location, uri, driver, shared, defaults, ppd)
+        DB.set_queue_meta(name, driver, int(time.time()), model, ppd)
+        cur = {"state": "idle", "accepting": True}
+        action = "created"
+    else:
+        meta = DB.queue_meta(name) or {}
+        if cur["device_uri"] != uri:
+            CUPS.set_device(name, uri)
+            action = "changed"
+        if driver != (meta.get("driver") or "everywhere") or ppd != meta.get("ppd", ""):
+            CUPS.change_driver(name, driver, ppd, uri)
+            action = "changed"
+        if action or model != meta.get("model", ""):
+            DB.set_queue_meta(name, driver, int(time.time()), model, ppd)
+        current_defaults = _clean_defaults(_safe_options(name)) if driver != "raw" else {}
+        wanted_defaults = defaults if driver != "raw" else {}
+        if (action or display != cur["display"] or location != cur["location"] or shared != cur["shared"]
+                or any(current_defaults.get(k) != v for k, v in wanted_defaults.items())):
+            CUPS.modify(name, display, location, shared, wanted_defaults)
+            action = "changed"
+    enabled, accepting = p.get("enabled", True) is not False, p.get("accepting", True) is not False
+    if enabled != (cur["state"] != "stopped"):
+        CUPS.action(name, "resume" if enabled else "pause")
+        action = action or "changed"
+    if accepting != bool(cur["accepting"]):
+        CUPS.action(name, "accept" if accepting else "reject")
+        action = action or "changed"
+    return action
+
+
+def _mirror_templates(templates: list[dict[str, Any]]) -> None:
+    wanted = {}
+    for t in templates:
+        try:
+            tin = TemplateIn(**{k: t.get(k) for k in ("name", "printers", "default", "remove_unlisted")
+                                if t.get(k) is not None})
+        except Exception:
+            continue
+        wanted[tin.name] = tin
+    current = {t["name"]: t for t in DB.templates()}
+    for name, t in current.items():
+        if name not in wanted:
+            DB.delete_template(t["id"])
+    for name, tin in wanted.items():
+        data = _template_data(tin)
+        cur = current.get(name)
+        if cur is None:
+            DB.save_template(None, name, data)
+        elif {k: cur.get(k) for k in data} != data:
+            DB.save_template(cur["id"], name, data)
+
+
+def cluster_sync_once() -> None:
+    """One round: ask the partner, mirror its configuration if this server should."""
+    now = int(time.time())
+    try:
+        peer = cluster.fetch(CLUSTER, "/api/cluster/status")
+    except cluster.ClusterError as exc:
+        with SYNC.lock:
+            SYNC.peer_reachable, SYNC.peer_state, SYNC.last_error = False, "", str(exc)[:300]
+        return
+    peer_state = str(peer.get("state", ""))
+    try:
+        peer_rev = float(peer.get("revision") or 0)
+    except (TypeError, ValueError):
+        peer_rev = 0.0
+    with SYNC.lock:
+        SYNC.peer_reachable, SYNC.peer_state, SYNC.last_contact = True, peer_state, now
+        SYNC.peer_version, SYNC.peer_revision, SYNC.last_error = str(peer.get("version", ""))[:40], peer_rev, ""
+    state, _ = cluster.local_state()
+    heal = False
+    if not cluster.should_mirror(state, config_revision(), peer_state, peer_rev):
+        if state != "standby" or peer_rev != config_revision():
+            return
+        with SYNC.lock:
+            healed_fp, healed_at = SYNC.healed_fingerprint, SYNC.healed_at
+        heal = cluster.should_heal(state, peer_state, peer_rev, str(peer.get("fingerprint", "")),
+                                   cluster.fingerprint(config_snapshot()), healed_fp, healed_at, time.time())
+        if not heal:
+            return
+        log.warning("Redundancy: configuration differs from the active server – repairing")
+    data = cluster.fetch(CLUSTER, "/api/cluster/snapshot", timeout=30)
+    try:
+        rev = float(data.get("revision") or 0)
+    except (TypeError, ValueError):
+        rev = 0.0
+    if not heal and not cluster.should_mirror(state, config_revision(), str(data.get("state", "")), rev):
+        return
+    snapshot = data.get("snapshot") if isinstance(data.get("snapshot"), dict) else {}
+    with SYNC.lock:
+        SYNC.healed_fingerprint, SYNC.healed_at = cluster.fingerprint(snapshot), time.time()
+    with MIRROR_LOCK:
+        report = mirror(snapshot)
+        errors = [r for r in report if r["action"] == "error"]
+        if not errors:  # otherwise the next round tries again
+            DB.set_internal("config_revision", rev)
+    with SYNC.lock:
+        SYNC.last_sync, SYNC.last_report = int(time.time()), report[:200]
+        SYNC.last_error = "; ".join(f"{r['name']}: {r.get('message', '')}" for r in errors)[:300]
+    if report:
+        log.info("Redundancy: configuration taken from the partner (%d changes, %d errors)",
+                 len(report) - len(errors), len(errors))
+    threading.Thread(target=refresh_markers, daemon=True).start()
+
+
+def _cluster_worker() -> None:
+    _stop.wait(3)
+    while not _stop.is_set():
+        try:
+            cluster_sync_once()
+        except cluster.ClusterError as exc:
+            with SYNC.lock:
+                SYNC.last_error = str(exc)[:300]
+        except Exception:  # the background worker must never die
+            log.exception("Redundancy: synchronisation failed")
+        _stop.wait(CLUSTER.sync_interval)

@@ -80,6 +80,14 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "template_exists": ("A template with this name already exists.", "Eine Vorlage mit diesem Namen gibt es schon."),
     "template_not_found": ("Template not found.", "Vorlage nicht gefunden."),
     "not_a_backup": ("This is not a Spool Center backup.", "Das ist keine Spool-Center-Sicherung."),
+    "not_found": ("Not found.", "Nicht gefunden."),
+    "forbidden": ("Access denied.", "Zugriff verweigert."),
+    "cluster_standby": ("This server is on standby. Please make changes on the active server ({active}) – "
+                        "they are copied here automatically.",
+                        "Dieser Server ist im Standby. Änderungen bitte am aktiven Server ({active}) vornehmen – "
+                        "sie werden automatisch hierher übertragen."),
+    "cluster_not_ready": ("Redundancy: this server is not active right now ({state}). Changes are not possible.",
+                          "Redundanz: Dieser Server ist gerade nicht aktiv ({state}). Änderungen sind nicht möglich."),
     "restore_exists": ("already exists, skipped", "gibt es schon, übersprungen"),
     "restore_created": ("created", "angelegt"),
     "input_invalid": ("Invalid input: {fields}", "Eingabe ungültig: {fields}"),

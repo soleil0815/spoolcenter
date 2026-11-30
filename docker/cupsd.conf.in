@@ -15,6 +15,7 @@ ServerTokens ProductOnly
 # Bonjour/AirPrint: announce shared queues on the network
 Browsing @BROWSING@
 BrowseLocalProtocols dnssd
+@DNSSDHOST@
 DefaultShared No
 
 DefaultAuthType Basic
@@ -23,6 +24,8 @@ PreserveJobHistory @HISTORY@
 PreserveJobFiles No
 MaxJobs 5000
 IdleExitTimeout 0
+# Write printer changes to disk at once (default: up to 30 s later – a crash in between loses them)
+DirtyCleanInterval 0
 
 <Location />
   Order allow,deny

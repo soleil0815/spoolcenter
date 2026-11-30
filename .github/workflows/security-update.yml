@@ -86,6 +86,14 @@ jobs:
         run: docker build --pull --no-cache --build-arg "VERSION=${NAME}" -t spoolcenter:security .
       - name: Smoke test
         run: sh .github/scripts/smoke.sh spoolcenter:security
+      - name: Redundancy test (two containers, failover)
+        run: |
+          # releases before the redundancy feature have no such test
+          if [ -f .github/scripts/cluster-test.sh ]; then
+            sh .github/scripts/cluster-test.sh spoolcenter:security
+          else
+            echo "release without redundancy – skipped"
+          fi
       - name: What changed compared with the published image?
         run: |
           set -eu

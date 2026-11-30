@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS templates (
     name TEXT NOT NULL UNIQUE,
     data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS internal (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 # Columns added after the first release: (table, column, definition)
@@ -107,6 +111,20 @@ class Database:
         self.execute("INSERT INTO settings(key, value) VALUES(?, ?) "
                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                      (key, json.dumps(value)))
+
+    # --- internal values (not part of settings or backups) ---
+    def get_internal(self, key: str, default: Any = None) -> Any:
+        row = self.one("SELECT value FROM internal WHERE key = ?", (key,))
+        if not row:
+            return default
+        try:
+            return json.loads(row["value"])
+        except ValueError:
+            return default
+
+    def set_internal(self, key: str, value: Any) -> None:
+        self.execute("INSERT INTO internal(key, value) VALUES(?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, json.dumps(value)))
 
     # --- extra queue data ---
     def queue_meta(self, name: str) -> dict[str, str] | None:

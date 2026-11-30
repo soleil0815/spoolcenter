@@ -55,6 +55,9 @@ Die Weboberfläche gibt es auf **Deutsch und Englisch**.
 - **Sicherung:** Drucker, Voreinstellungen, Einstellungen und Vorlagen als Datei.
 - **Anmeldung:** lokaler Admin (immer verfügbar, auch als Notfallzugang),
   optional Active Directory.
+- **Redundanz (optional):** Zwei Server teilen sich eine wandernde Adresse.
+  Fällt der aktive aus, übernimmt der andere innerhalb von Sekunden; die
+  Konfiguration wird automatisch übertragen. Siehe [Redundanz](#redundanz-zwei-server).
 
 ## Schnellstart
 
@@ -157,6 +160,7 @@ Alle Werte mit Erklärung stehen in `.env.example`. Die wichtigsten:
 | `POLL_INTERVAL` | 300 | Abfrage der Füllstände in Sekunden |
 | `TRUST_PROXY` | false | hinter einem Reverse Proxy auf `true` setzen |
 | `LDAP_*` | leer | Active Directory, siehe unten |
+| `CLUSTER_*` | leer | Redundanz mit zwei Servern, siehe [Handbuch](docs/redundancy.de.md) |
 
 ### Active Directory
 
@@ -178,6 +182,22 @@ Spool Center selbst spricht HTTP. Für HTTPS einen Reverse Proxy davorsetzen und
 `TRUST_PROXY=true` setzen, damit Cookies als `Secure` markiert werden und
 Herkunftsprüfung und Anmeldebremse den echten Client sehen. Port 8631 dann in
 der Firewall nur für den Proxy öffnen.
+
+## Redundanz (zwei Server)
+
+Zwei Spool-Center-Server können sich eine **wandernde Adresse** teilen, an die
+die Clients drucken. keepalived (VRRP) im Container schiebt sie innerhalb von
+Sekunden zum Standby-Server, wenn der aktive ausfällt. Drucker, Vorlagen und
+Einstellungen werden am aktiven Server geändert und automatisch zum
+Standby-Server übertragen; nur der aktive Server kündigt die Drucker über
+Bonjour an, auf beiden unter demselben Namen. Die Windows-Skripte zeigen auf
+die wandernde Adresse.
+
+Kurz: eine dritte freie Adresse, derselbe `CLUSTER_KEY` und die Adresse des
+Partners in beiden `.env`-Dateien, `cap_add: [NET_ADMIN]` in der
+`docker-compose.yml`. Alles Weitere – Voraussetzungen, Einrichtung Schritt für
+Schritt, bisherige Adresse behalten, was wann passiert, Sicherheit und
+Fehlersuche – steht im Handbuch: **[docs/redundancy.de.md](docs/redundancy.de.md)**.
 
 ## Daten
 
@@ -202,6 +222,10 @@ Einstellungen gehören in die `.env`.
   Änderung, Bremse nach wiederholten Fehlanmeldungen.
 - Strenge Content Security Policy, keine externen Skripte oder Schriften.
 - Die Weboberfläche läuft als eigener Benutzer ohne Root-Rechte.
+- Mit Redundanz: Jede Anfrage und Antwort zwischen den beiden Servern ist
+  signiert (HMAC-SHA256, `CLUSTER_KEY`) und wird nur von der Adresse des
+  Partners angenommen, VRRP läuft nur zwischen den beiden Servern. Einzelheiten
+  im [Handbuch](docs/redundancy.de.md#sicherheit).
 
 ## Entwicklung
 
@@ -211,7 +235,8 @@ python -m pytest -q
 docker build -t spoolcenter:dev .
 ```
 
-`tests/smoke.py` läuft gegen einen gestarteten Container und gehört zur CI.
+`tests/smoke.py` läuft gegen einen gestarteten Container, `tests/cluster_e2e.py` gegen zwei Container
+mit wandernder Adresse (Abgleich, Ausfall, kein Zurückholen); beide gehören zur CI.
 
 **Screenshots auf dieser Seite:** `python3 scripts/readme_screenshots.py --password …` (braucht Playwright
 mit Chromium) legt in einer frischen Testinstanz neutrale Beispieldrucker an – simuliert von

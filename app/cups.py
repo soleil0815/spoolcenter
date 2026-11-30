@@ -450,6 +450,11 @@ class Cups:
             self._run(["lpadmin", "-p", name, *args])
         return skipped
 
+    def set_device(self, name: str, uri: str) -> None:
+        """New device address (uri built from checked parts by the caller)."""
+        self._check_name(name)
+        self._run(["lpadmin", "-p", name, "-v", uri])
+
     def set_shared(self, name: str, shared: bool) -> None:
         self._check_name(name)
         self._run(["lpadmin", "-p", name, "-o", f"printer-is-shared={'true' if shared else 'false'}"])
