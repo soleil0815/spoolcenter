@@ -192,11 +192,35 @@ def test_safe_title_blocks_comment_escape():
 def test_machine_script_contains_printers():
     s = winscript.machine_script("Verwaltung", "druck.local", [
         {"name": "Büro", "url": "http://druck.local:631/printers/Buero", "location": "EG"}], True)
-    assert "@{ Name = 'Büro'; Url = 'http://druck.local:631/printers/Buero'; Location = 'EG' }" in s
+    assert "@{ Name = 'Büro'; Url = 'http://druck.local:631/printers/Buero'; Location = 'EG'; Version = '' }" in s
     assert "$RemoveUnlisted = $true" in s
     assert "-MethodName AddByAdaptivePort -Arguments $NewPrinter" in s
     de = winscript.machine_script("Verwaltung", "druck.local", [{"name": "x", "url": "u"}], False, "de")
     assert "verteilung.log" in de and "$RemoveUnlisted = $false" in de
+
+
+def test_machine_script_sets_a_read_again_printer_up_anew():
+    s = winscript.machine_script("Lehre", "druck.local", [
+        {"name": "Seminar", "url": "http://druck.local:631/printers/s", "location": "", "generation": 3},
+        {"name": "Flur", "url": "http://druck.local:631/printers/f", "location": "", "generation": 1}], False)
+    assert "Url = 'http://druck.local:631/printers/s'; Location = ''; Version = '3' }" in s
+    # version 1 is left out: the entry stays "<marker> | <url>", as written by earlier scripts
+    assert "Url = 'http://druck.local:631/printers/f'; Location = ''; Version = '' }" in s
+    assert '$Entry = "$Marker | $($p.Url)"\n    if ($p.Version) { $Entry = "$Entry | $($p.Version)" }' in s
+
+
+def test_printer_version_counts_and_follows_renames(tmp_path):
+    from app.db import Database
+    db = Database(str(tmp_path / "t.db"))
+    assert db.queue_generation("seminar") == 1
+    db.set_queue_meta("seminar", "everywhere", 1)
+    db.set_queue_generation("seminar", 2)
+    db.set_queue_meta("seminar", "postscript", 2)            # driver info does not reset it
+    assert db.queue_generation("seminar") == 2
+    db.rename_queue("seminar", "s2")
+    assert db.queue_generation("s2") == 2 and db.queue_generation("seminar") == 1
+    db.set_queue_generation("neu", 0)                          # never below 1; row created if missing
+    assert db.queue_generation("neu") == 1 and db.queue_meta("neu")["driver"] == ""
 
 
 def test_client_url_ipv6():

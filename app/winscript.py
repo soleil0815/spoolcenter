@@ -37,7 +37,7 @@ TEXT = {
         "start": "Start: $($Printers.Count) printers",
         "ok": "OK: $($p.Name) is already installed",
         "skip": "SKIPPED: $($p.Name) exists but does not belong to Spool Center",
-        "renew": "RENEW: $($p.Name) (address changed)",
+        "renew": "RENEW: $($p.Name) (address or printer changed)",
         "readd": "MISSING: $($p.Name) was removed, installing it again",
         "new": "NEW: $($p.Name) -> $($p.Url)",
         "error": "ERROR: $($p.Name): $($_.Exception.Message)",
@@ -73,7 +73,7 @@ TEXT = {
         "start": "Start: $($Printers.Count) Drucker",
         "ok": "OK: $($p.Name) ist schon eingerichtet",
         "skip": "UEBERSPRUNGEN: $($p.Name) gibt es schon, gehoert aber nicht zu Spool Center",
-        "renew": "ERNEUERN: $($p.Name) (Adresse geaendert)",
+        "renew": "ERNEUERN: $($p.Name) (Adresse oder Drucker geaendert)",
         "readd": "FEHLT: $($p.Name) wurde entfernt, wird neu eingerichtet",
         "new": "NEU: $($p.Name) -> $($p.Url)",
         "error": "FEHLER: $($p.Name): $($_.Exception.Message)",
@@ -121,8 +121,12 @@ def machine_script(title: str, server_id: str, printers: list[dict], remove_unli
     title = safe_title(title)
     rows = []
     for p in printers:
-        rows.append("    @{ Name = %s; Url = %s; Location = %s }" % (
-            ps_quote(p["name"]), ps_quote(p["url"]), ps_quote(p.get("location", ""))))
+        # Version: counts "read again" on the server (device swapped); 1 is left out, so printers set up
+        # by earlier scripts keep their entry
+        version = int(p.get("generation") or 1)
+        rows.append("    @{ Name = %s; Url = %s; Location = %s; Version = %s }" % (
+            ps_quote(p["name"]), ps_quote(p["url"]), ps_quote(p.get("location", "")),
+            ps_quote(str(version) if version > 1 else "")))
     printer_list = ",\n".join(rows)
     return f"""#Requires -Version 5.1
 <#
@@ -164,6 +168,7 @@ $Installed = @(Get-CimInstance -ClassName Win32_Printer)
 
 foreach ($p in $Printers) {{
     $Entry = "$Marker | $($p.Url)"
+    if ($p.Version) {{ $Entry = "$Entry | $($p.Version)" }}
     $Ours = "$($Known[$p.Name])" -like "$Marker | *"
     try {{
         $existing = @($Installed | Where-Object {{ $_.Name -eq $p.Name }})[0]

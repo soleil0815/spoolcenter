@@ -67,7 +67,9 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Füllstände:** Toner, Trommel usw. erscheinen als Balken, wenn der Drucker sie per IPP meldet. Spool Center fragt sie alle fünf Minuten ab (`POLL_INTERVAL` in der `.env`).
 
-**Weitere Aktionen** je Drucker: **Bearbeiten …** (Anzeigename, Warteschlangenname, Standort, Standardwerte, Treiber), **Testseite drucken**, **Anhalten** und **Fortsetzen**, **Keine Aufträge mehr annehmen**, **Füllstände jetzt abfragen**, alle Aufträge umleiten oder abbrechen, **Löschen …**. Ändert sich der Name eines Druckers, richtet das Windows-Skript ihn beim nächsten Lauf unter dem neuen Namen ein.
+**Weitere Aktionen** je Drucker: **Bearbeiten …** (Anzeigename, Warteschlangenname, Standort, Standardwerte, Treiber), **Testseite drucken**, **Anhalten** und **Fortsetzen**, **Keine Aufträge mehr annehmen**, **Füllstände jetzt abfragen**, **Drucker neu einlesen …**, alle Aufträge umleiten oder abbrechen, **Löschen …**. Ändert sich der Name eines Druckers, richtet das Windows-Skript ihn beim nächsten Lauf unter dem neuen Namen ein.
+
+**Drucker getauscht:** Bekommt ein neues Gerät die Adresse des alten (anderes Modell, mehr Fächer …), wähle **Weitere Aktionen → Drucker neu einlesen …**. Treiberlose Warteschlangen fragen das Gerät neu ab, die übrigen bekommen eine frische Beschreibung ihres Treibers; Standardwerte, die es weiterhin gibt, bleiben erhalten. Danach die Windows-Skripte neu erzeugen und verteilen: Beim nächsten Lauf richten sie genau diesen Drucker auf den Rechnern einmal neu ein, damit Windows die neuen Fächer und Möglichkeiten kennt – eigene Einstellungen der Benutzer für diesen Drucker gehen dabei verloren. Dasselbe passiert, wenn du den Treiber eines Druckers wechselst.
 
 **Warteschlangenname ändern:** CUPS kann Warteschlangen nicht umbenennen. Spool Center legt die Warteschlange deshalb unter dem neuen Namen mit derselben Adresse, Druckerbeschreibung und allen Standardwerten neu an, schiebt wartende Aufträge hinüber, übernimmt „angehalten“ und „nimmt keine Aufträge an“ und entfernt die alte. Vorlagen werden angepasst. Weil sich die Adresse `…/printers/NAME` ändert, die Windows-Skripte neu erzeugen – sie stellen den Drucker beim nächsten Lauf um. Macs und Rechner, auf denen der Drucker von Hand hinzugefügt wurde, fügen ihn neu hinzu.
 
@@ -108,9 +110,9 @@ Die Druckerverteilung der Gruppenrichtlinien kennt keine IPP-Drucker. Spool Cent
 
 **Vorlagen:** Zusammenstellungen lassen sich unter einem Namen speichern („Verwaltung“, „Labor“ …) und später wieder laden, ändern oder löschen.
 
-**Was das Hauptskript tut:** Es richtet die Drucker für den ganzen Rechner als IPP-Drucker mit dem eingebauten IPP-Klassentreiber ein. Es darf bei jedem Start laufen: Vorhandenes bleibt, geänderte Adressen werden erneuert, ein eigener Drucker, den jemand entfernt hat, wird wieder eingerichtet.
+**Was das Hauptskript tut:** Es richtet die Drucker für den ganzen Rechner als IPP-Drucker mit dem eingebauten IPP-Klassentreiber ein. Es darf bei jedem Start laufen: Vorhandenes bleibt unverändert – auch die Einstellungen, die Benutzer selbst gemacht haben. Neu eingerichtet wird ein Drucker nur, wenn sich seine Adresse geändert hat oder er auf dem Server neu eingelesen bzw. sein Treiber gewechselt wurde; ein eigener Drucker, den jemand entfernt hat, wird wieder eingerichtet.
 
-**Eigene Drucker erkennen:** Das Skript merkt sich „seine“ Drucker in der Registry unter `HKLM\SOFTWARE\SpoolCenter\Printers\<Name>` (Wert `Entry` = Kennung und Adresse). Andere Drucker mit gleichem Namen fasst es nie an, und „Nicht mehr enthaltene Drucker entfernen“ löscht nur Spool-Center-Drucker dieses Servers.
+**Eigene Drucker erkennen:** Das Skript merkt sich „seine“ Drucker in der Registry unter `HKLM\SOFTWARE\SpoolCenter\Printers\<Name>` (Wert `Entry` = Kennung, Adresse und – nach einem Neueinlesen – die Version des Druckers). Andere Drucker mit gleichem Namen fasst es nie an, und „Nicht mehr enthaltene Drucker entfernen“ löscht nur Spool-Center-Drucker dieses Servers.
 
 **Protokoll auf dem Client:** `%ProgramData%\SpoolCenter\verteilung.log` (`deployment.log` bei Skripten, die auf Englisch erzeugt wurden).
 

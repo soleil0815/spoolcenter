@@ -6,6 +6,16 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Printer swapped (same address, other model): new menu item "Read printer
+  again …". Driverless queues ask the device again, others get a fresh
+  description from their driver; defaults that still exist are kept, the
+  stored model is updated. The printer's version goes up, so Windows scripts
+  created afterwards set this one printer up anew on the computers (with the
+  new trays and options). Changing a printer's driver does the same. Printers
+  never read again keep their registry entry – no reinstall after updating.
+- Redundancy: the version is copied to the standby, which reads the printer
+  again too.
+
 ## 0.5.1 – 2026-11-30
 
 - Printer overview: each printer shows its defaults (duplex, colour, paper

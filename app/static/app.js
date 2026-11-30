@@ -494,6 +494,7 @@ function openMenu(menu, p) {
     act(t(paused ? "menu.resume" : "menu.pause"), () => printerAction(p, paused ? "resume" : "pause", t(paused ? "msg.resumed" : "msg.paused"))),
     act(t(p.accepting ? "menu.reject" : "menu.accept"), () => printerAction(p, p.accepting ? "reject" : "accept", t("common.done"))),
     act(t("menu.refresh"), () => printerAction(p, "refresh", t("msg.queried"))),
+    act(t("menu.reread"), () => rereadPrinter(p)),
     p.queued ? act(t("menu.move"), () => moveJobsDialog(p)) : null,
     p.queued ? act(t("menu.cancel_all"), async () => {
       if (await confirmBox(t("msg.cancel_all_t"), t("msg.cancel_all_q", { n: p.queued, name: p.display }), t("menu.cancel_all"), true)) {
@@ -511,6 +512,17 @@ async function printerAction(p, action, okMsg) {
   try {
     await api("POST", `/api/printers/${encodeURIComponent(p.name)}/action`, { action });
     toast(okMsg);
+    if (state.page === "printers") go("printers");
+  } catch (e) { toast(e.message, true); }
+}
+
+/* Device swapped (same address): read its description again; scripts then set it up anew */
+async function rereadPrinter(p) {
+  if (!await confirmBox(t("msg.reread_t"), t("msg.reread_q", { name: p.display }), t("msg.reread_btn"))) return;
+  toast(t("msg.reread_wait"));
+  try {
+    const res = await api("POST", `/api/printers/${encodeURIComponent(p.name)}/reread`);
+    toast(t("msg.reread_ok", { name: p.display }) + skippedText(res.skipped));
     if (state.page === "printers") go("printers");
   } catch (e) { toast(e.message, true); }
 }
