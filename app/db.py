@@ -10,6 +10,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from typing import Any
 
 _SCHEMA = """
@@ -53,6 +54,8 @@ CREATE TABLE IF NOT EXISTS internal (
 _MIGRATIONS = [
     ("queues", "model", "TEXT NOT NULL DEFAULT ''"),
     ("queues", "ppd", "TEXT NOT NULL DEFAULT ''"),
+    # counts "printer read again" (device swapped): the Windows script sets the printer up anew
+    ("queues", "generation", "INTEGER NOT NULL DEFAULT 1"),
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -138,6 +141,16 @@ class Database:
                      "ON CONFLICT(name) DO UPDATE SET driver = excluded.driver, ppd = excluded.ppd, "
                      "model = CASE WHEN ? IS NULL THEN queues.model ELSE excluded.model END",
                      (name, driver, model or "", ppd, now, model))
+
+    def queue_generation(self, name: str) -> int:
+        row = self.one("SELECT generation FROM queues WHERE name = ?", (name,))
+        return int(row["generation"]) if row else 1
+
+    def set_queue_generation(self, name: str, generation: int) -> None:
+        """generation 1 is the start; the row is created if a queue has none yet."""
+        self.execute("INSERT INTO queues(name, driver, created, generation) VALUES(?, '', ?, ?) "
+                     "ON CONFLICT(name) DO UPDATE SET generation = excluded.generation",
+                     (name, int(time.time()), max(1, int(generation))))
 
     def rename_queue(self, old: str, new: str) -> None:
         """A queue got a new name: its driver info and the templates follow."""

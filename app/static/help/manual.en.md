@@ -67,7 +67,9 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Supply levels:** Toner, drum etc. appear as bars when the printer reports them via IPP. Spool Center queries them every five minutes (`POLL_INTERVAL` in `.env`).
 
-**More actions** per printer: **Edit …** (display name, queue name, location, defaults, driver), **Print test page**, **Pause** and **Resume**, **Stop accepting jobs**, **Query supply levels now**, move or cancel all jobs, **Delete …**. If a printer's name changes, the Windows script sets it up under the new name on its next run.
+**More actions** per printer: **Edit …** (display name, queue name, location, defaults, driver), **Print test page**, **Pause** and **Resume**, **Stop accepting jobs**, **Query supply levels now**, **Read printer again …**, move or cancel all jobs, **Delete …**. If a printer's name changes, the Windows script sets it up under the new name on its next run.
+
+**Printer swapped:** If a new device gets the old one's address (other model, more trays …), choose **More actions → Read printer again …**. Driverless queues ask the device again, the others get a fresh description from their driver; defaults that still exist are kept. Then create the Windows scripts anew and deploy them: on their next run they set exactly this printer up once more on the computers, so that Windows knows the new trays and options – settings users made for this printer are reset. The same happens when you change a printer's driver.
 
 **Changing the queue name:** CUPS cannot rename queues. Spool Center therefore creates the queue under the new name with the same address, printer description and all defaults, moves waiting jobs over, keeps "paused" and "not accepting jobs" and removes the old one. Templates are updated. Because the address `…/printers/NAME` changes, create the Windows scripts anew – they switch the printer on their next run. Macs and computers where the printer was added by hand add it again.
 
@@ -108,9 +110,9 @@ Group Policy printer deployment does not know IPP printers. Spool Center therefo
 
 **Templates:** Selections can be saved under a name ("Administration", "Lab" …) and loaded, changed or deleted later.
 
-**What the main script does:** It sets the printers up for the whole computer as IPP printers with the built-in IPP class driver. It may run at every start: what exists stays, changed addresses are renewed, and a printer of its own that someone removed is set up again.
+**What the main script does:** It sets the printers up for the whole computer as IPP printers with the built-in IPP class driver. It may run at every start: what exists stays unchanged – including settings users made themselves. A printer is only set up anew if its address changed or it was read again or got another driver on the server; a printer of its own that someone removed is set up again.
 
-**Recognising its own printers:** The script remembers "its" printers in the registry under `HKLM\SOFTWARE\SpoolCenter\Printers\<name>` (value `Entry` = identifier and address). It never touches other printers with the same name, and "Remove printers that are no longer included" only removes Spool Center printers of this server.
+**Recognising its own printers:** The script remembers "its" printers in the registry under `HKLM\SOFTWARE\SpoolCenter\Printers\<name>` (value `Entry` = identifier, address and – after reading it again – the printer's version). It never touches other printers with the same name, and "Remove printers that are no longer included" only removes Spool Center printers of this server.
 
 **Log on the client:** `%ProgramData%\SpoolCenter\deployment.log` (`verteilung.log` for scripts created in German).
 

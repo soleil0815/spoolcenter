@@ -556,6 +556,7 @@ def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(writable
         if body.driver != meta.get("driver") or ppd != meta.get("ppd", ""):
             CUPS.change_driver(name, body.driver, ppd, current["device_uri"])
             DB.set_queue_meta(name, body.driver, int(time.time()), None, ppd)
+            DB.set_queue_generation(name, DB.queue_generation(name) + 1)  # other options on the computers
             defaults = _clean_defaults(body.defaults, body.driver)  # new driver, new defaults
             log.info("%s: driver of %s changed to %s %s", s.username, name, body.driver, ppd)
     try:
@@ -565,6 +566,46 @@ def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(writable
         config_changed()
     log.info("%s: queue %s changed", s.username, name)
     return {"ok": True, "skipped": skipped, "name": name}
+
+
+def _generation(p: dict[str, Any]) -> int:
+    try:
+        return min(1_000_000, max(1, int(p.get("generation") or 1)))
+    except (TypeError, ValueError):
+        return 1
+
+
+@app.post("/api/printers/{name}/reread")
+def reread_printer(name: str, s: Session = Depends(writable)) -> dict:
+    """The device was swapped (same address, other model, more trays …): read its description again.
+
+    Driverless queues ask the device again, the others get a fresh copy of their driver's
+    description; defaults that still exist are kept. The printer's version goes up, so Windows
+    scripts created from now on set it up anew on the computers (with its new trays and options).
+    """
+    current = _find(name)
+    meta = DB.queue_meta(name) or {}
+    driver = meta.get("driver") or ("everywhere" if current["device_uri"].startswith("ipp") else "raw")
+    ppd = meta.get("ppd", "") if driver == "model" else ""
+    skipped: list[str] = []
+    try:
+        if driver != "raw":
+            before = _safe_options(name)
+            CUPS.change_driver(name, driver, ppd, current["device_uri"])
+            skipped = CUPS.apply_defaults(name, before)
+        model = None   # the new device's model, if it tells (otherwise the stored one stays)
+        try:
+            model = str(device.probe(_uri_parts(current["device_uri"])[1]).get("model") or "")[:120] or None
+        except AppError:
+            pass
+        DB.set_queue_meta(name, driver, int(time.time()), model, ppd)
+        generation = DB.queue_generation(name) + 1
+        DB.set_queue_generation(name, generation)
+    finally:
+        config_changed()
+    log.info("%s: printer %s read again (version %d)", s.username, name, generation)
+    threading.Thread(target=refresh_markers, args=([name],), daemon=True).start()
+    return {"ok": True, "skipped": skipped, "generation": generation}
 
 
 @app.get("/api/printers/{name}/options")
@@ -739,7 +780,8 @@ def make_script(body: ScriptIn, request: Request, s: Session = Depends(session))
         if not p:
             raise AppError("queue_missing", name=name)
         chosen.append({"name": p["display"], "url": winscript.client_url(host, CFG.cups_port, name),
-                       "location": p["location"], "shared": p["shared"]})
+                       "location": p["location"], "shared": p["shared"],
+                       "generation": DB.queue_generation(name)})
     if not chosen:
         raise AppError("pick_printer")
     result = {
@@ -827,6 +869,7 @@ def config_snapshot() -> dict[str, Any]:
             "ppd": meta.get("ppd", ""), "model": meta.get("model", ""),
             "shared": p["shared"], "defaults": _safe_options(p["name"]),
             "enabled": p["state"] != "stopped", "accepting": p["accepting"],
+            "generation": DB.queue_generation(p["name"]),
         })
     return {
         "format": "spoolcenter-backup",
@@ -896,6 +939,7 @@ def restore(body: RestoreIn, request: Request, s: Session = Depends(writable)) -
                      build_uri(host, kind, port, path, tls), driver, bool(p.get("shared")),
                      _clean_defaults({str(k): str(v) for k, v in defaults.items()}, driver), ppd)
             DB.set_queue_meta(name, driver, int(time.time()), str(p.get("model", ""))[:120], ppd)
+            DB.set_queue_generation(name, _generation(p))
             if p.get("enabled") is False:
                 CUPS.action(name, "pause")
             if p.get("accepting") is False:
@@ -1263,10 +1307,12 @@ def _mirror_printer(name: str, p: dict[str, Any], cur: dict[str, Any] | None) ->
     shared, model = bool(p.get("shared")), str(p.get("model", ""))[:120]
     raw_defaults = p.get("defaults") if isinstance(p.get("defaults"), dict) else {}
     defaults = _clean_defaults({str(k): str(v) for k, v in raw_defaults.items()})
+    generation = _generation(p)
     action = ""
     if cur is None:
         CUPS.add(name, display, location, uri, driver, shared, defaults, ppd)
         DB.set_queue_meta(name, driver, int(time.time()), model, ppd)
+        DB.set_queue_generation(name, generation)
         cur = {"state": "idle", "accepting": True}
         action = "created"
     else:
@@ -1277,6 +1323,12 @@ def _mirror_printer(name: str, p: dict[str, Any], cur: dict[str, Any] | None) ->
         if driver != (meta.get("driver") or "everywhere") or ppd != meta.get("ppd", ""):
             CUPS.change_driver(name, driver, ppd, uri)
             action = "changed"
+        elif generation > DB.queue_generation(name) and driver != "raw":
+            CUPS.change_driver(name, driver, ppd, uri)   # read again on the active server: here too
+            action = "changed"
+        if generation != DB.queue_generation(name):
+            DB.set_queue_generation(name, generation)
+            action = action or "changed"
         if action or model != meta.get("model", ""):
             DB.set_queue_meta(name, driver, int(time.time()), model, ppd)
         current_defaults = _clean_defaults(_safe_options(name)) if driver != "raw" else {}
