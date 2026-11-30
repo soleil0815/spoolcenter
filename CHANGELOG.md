@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.4.0 – 2026-11-30
+
 - Redundancy is now set up entirely in the web interface (Settings →
   Redundancy): "Make master" on one server shows a pairing code (shown once,
   contains a random key); on the second server, enter the master's address
