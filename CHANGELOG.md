@@ -6,6 +6,23 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Redundancy is now set up entirely in the web interface (Settings →
+  Redundancy): "Make master" on one server shows a pairing code (shown once,
+  contains a random key); on the second server, enter the master's address
+  and the code and click "Pair". The standby takes over the master's whole
+  configuration. Buttons for a new pairing code (disconnects the standby),
+  ending the redundancy, removing the pairing and making the standby the
+  master. A server that was unpaired while it was off notices it at start and
+  does not take the shared address. The CLUSTER_* settings in .env are gone
+  (0.3.0 was out only for hours; set the redundancy up again in the web
+  interface).
+- docker-compose.yml grants NET_ADMIN by default; only the start script and
+  keepalived keep it – CUPS, dbus, avahi and the web interface start without
+  it.
+- New page Help with the complete manual (English and German), also as PDF
+  (SpoolCenter-Manual.pdf, SpoolCenter-Handbuch.pdf) – replaces
+  docs/redundancy.md.
+
 ## 0.3.0 – 2026-11-30
 
 - Redundancy (optional): two servers share a floating address (keepalived/VRRP

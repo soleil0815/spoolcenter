@@ -1,24 +1,30 @@
 """End-to-end test of the redundancy with two running Spool Center servers.
 
 Used by CI (.github/scripts/cluster-test.sh, two containers on a Docker network) – never against real
-servers. Checks: roles after the start, configuration copied to the standby server, standby is read-only,
-failover when the active server stops, no taking back of the floating address when it returns, and the
-returned server takes over the changes made in the meantime.
+servers. Checks: pairing in the web interface (master with code, standby joins and takes the master's
+configuration; wrong code refused), configuration copied to the standby, standby is read-only, failover
+when the active server stops, no taking back of the shared address when it returns, the returned server
+takes over the changes made in the meantime, Bonjour only on the active server, a new pairing code
+disconnects the standby, and a standby made master takes the shared address.
 
     python3 tests/cluster_e2e.py --a URL --b URL --vip URL --data-a DIR --data-b DIR \\
-        --stop-a "shell command" --start-a "shell command"
+        --stop-a "shell command" --start-a "shell command" [--exec-a "docker exec NAME" --exec-b ...]
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import secrets
+import shlex
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 from http.cookiejar import CookieJar
+from urllib.parse import urlsplit
 
 PASSWORD = "cluster-test-password"
 
@@ -117,34 +123,97 @@ def new_printer(name: str, display: str) -> dict:
             "defaults": {}}
 
 
+def bonjour_runs(prefix: str) -> bool:
+    cmd = shlex.split(prefix) + ["avahi-daemon", "-c"]
+    return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0
+
+
+def check_bonjour(active: str, passive: str) -> None:
+    """Only the active server announces the printers."""
+    if not active:
+        return
+    wait("Bonjour on the active server", lambda: bonjour_runs(active), 20)
+    wait("Bonjour off on the passive server", lambda: not bonjour_runs(passive), 20)
+
+
+def foreign_code(vip_cidr: str) -> str:
+    raw = json.dumps({"k": secrets.token_hex(32), "v": vip_cidr, "n": "spoolcenter", "r": 7, "p": 8631})
+    return "SPC1-" + base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def node_behind(url: str, data_dirs: tuple[str, ...]) -> str:
+    """The host name of the server answering at url (signs in with whichever data folder fits)."""
+    for d in data_dirs:
+        c = Client(url)
+        try:
+            c.setup_or_login(d)
+            return c.cluster()["node"]
+        except SystemExit:
+            continue
+    raise ConnectionError(f"nobody answers at {url}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     for opt in ("--a", "--b", "--vip", "--data-a", "--data-b", "--stop-a", "--start-a"):
         ap.add_argument(opt, required=True)
+    ap.add_argument("--prefix", type=int, default=24)
+    ap.add_argument("--exec-a", default="")
+    ap.add_argument("--exec-b", default="")
     ap.add_argument("--interval", type=int, default=5)
     args = ap.parse_args()
     sync = 4 * args.interval + 20
+    ip_a = urlsplit(args.a).hostname
+    vip_cidr = f"{urlsplit(args.vip).hostname}/{args.prefix}"
 
-    step("both servers answer")
+    step("both servers answer, redundancy is off")
     for base in (args.a, args.b):
         wait(f"{base} healthy", lambda b=base: healthy(b), 120)
     a, b = Client(args.a), Client(args.b)
     a.setup_or_login(args.data_a)
     b.setup_or_login(args.data_b)
-
-    step("roles: A active, B standby, floating address on A")
-    wait("A active", lambda: a.cluster()["state"] == "active", 60)
-    wait("B standby", lambda: b.cluster()["state"] == "standby", 60)
+    if a.cluster()["configured"] or b.cluster()["configured"]:
+        fail("redundancy is on before it was set up")
+    if not a.cluster()["net_admin"]:
+        fail("the container has no NET_ADMIN")
     node_a, node_b = a.cluster()["node"], b.cluster()["node"]
-    v = Client(args.vip)
-    v.setup_or_login(args.data_a)
-    if v.cluster()["node"] != node_a:
-        fail("the floating address does not lead to server A")
+
+    step("A keeps its configuration, B has its own")
+    for c, name in ((a, "office"), (b, "only-b")):
+        st, res = c.call("POST", "/api/printers", new_printer(name, name.title()))
+        if st != 200:
+            fail(f"creating {name}: {st} {res}")
+
+    step("A becomes the master: pairing code, A holds the shared address")
+    st, res = a.call("POST", "/api/cluster/master", {"vip": vip_cidr, "name": "spoolcenter"})
+    if st != 200 or not str(res.get("code", "")).startswith("SPC1-"):
+        fail(f"making A the master: {st} {res}")
+    code = res["code"]
+    wait("A active (waiting for standby)", lambda: a.cluster()["state"] == "active" and a.cluster()["waiting"], 30)
+    wait("shared address on A", lambda: node_behind(args.vip, (args.data_a,)) == node_a, 30)
+
+    step("B: wrong code and wrong address are refused")
+    st, res = b.call("POST", "/api/cluster/join", {"address": ip_a, "code": foreign_code(vip_cidr)})
+    if st != 400 or "does not accept this code" not in str(res):
+        fail(f"a foreign code was not refused properly: {st} {res}")
+    st, res = b.call("POST", "/api/cluster/join", {"address": urlsplit(args.vip).hostname, "code": code})
+    if st != 400:
+        fail(f"the shared address was accepted as the master's address: {st} {res}")
+    if b.cluster()["configured"]:
+        fail("B is configured after refused joins")
+
+    step("B pairs with A and takes A's configuration")
+    st, res = b.call("POST", "/api/cluster/join", {"address": ip_a, "code": code})
+    if st != 200:
+        fail(f"pairing B: {st} {res}")
+    wait("A active and paired", lambda: a.cluster()["state"] == "active" and a.cluster()["enabled"], 60)
+    wait("B standby", lambda: b.cluster()["state"] == "standby", 60)
+    wait("A's printer on B, B's own gone", lambda: printer_names(b) == {"office"}, sync)
+    if node_behind(args.vip, (args.data_a,)) != node_a:
+        fail("the shared address does not lead to server A")
+    check_bonjour(args.exec_a, args.exec_b)
 
     step("change the configuration on A")
-    st, res = a.call("POST", "/api/printers", new_printer("office", "Office"))
-    if st != 200:
-        fail(f"creating a printer on A: {st} {res}")
     st, res = a.call("POST", "/api/printers/office/action", {"action": "pause"})
     if st != 200:
         fail(f"pausing on A: {st} {res}")
@@ -189,6 +258,7 @@ def main() -> None:
         v.setup_or_login(args.data_b)
         return v.cluster()["node"] == node_b
     wait("floating address on B", vip_on_b, 30)
+    check_bonjour(args.exec_b, args.exec_a)
 
     step("change the configuration on B (now active)")
     st, res = b.call("POST", "/api/printers", new_printer("lab", "Lab"))
@@ -215,6 +285,27 @@ def main() -> None:
     st, res = a.call("DELETE", "/api/printers/lab")
     if st != 409:
         fail(f"returned standby accepted a change: {st} {res}")
+
+    step("a new pairing code on A disconnects B; A takes the shared address alone")
+    st, res = a.call("POST", "/api/cluster/code")
+    if st != 200 or not res.get("partner_informed"):
+        fail(f"new code on A: {st} {res}")
+    code = res["code"]
+    wait("B on its own", lambda: not b.cluster()["configured"], 30)
+    wait("A active and waiting", lambda: a.cluster()["state"] == "active" and a.cluster()["waiting"], 60)
+    wait("shared address on A", lambda: node_behind(args.vip, (args.data_a, args.data_b)) == node_a, 60)
+
+    step("B pairs again, then becomes the master (A is told to end)")
+    st, res = b.call("POST", "/api/cluster/join", {"address": ip_a, "code": code})
+    if st != 200:
+        fail(f"pairing B again: {st} {res}")
+    wait("B standby", lambda: b.cluster()["state"] == "standby", 60)
+    st, res = b.call("POST", "/api/cluster/promote")
+    if st != 200 or not res.get("partner_informed") or not str(res.get("code", "")).startswith("SPC1-"):
+        fail(f"making B the master: {st} {res}")
+    wait("A on its own", lambda: not a.cluster()["configured"], 30)
+    wait("B active and waiting", lambda: b.cluster()["state"] == "active" and b.cluster()["waiting"], 60)
+    wait("shared address on B", lambda: node_behind(args.vip, (args.data_b, args.data_a)) == node_b, 60)
 
     print("OK – redundancy test passed")
 

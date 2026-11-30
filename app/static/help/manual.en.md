@@ -1,0 +1,312 @@
+# Spool Center – Manual
+
+## Overview
+
+Spool Center is a print server based on CUPS with a web interface that is pleasant to use. You enter the address of a network printer, Spool Center reads the model, trays, duplex and supply levels by itself, shares the queue on the network and creates ready-made scripts that set the printers up on Windows computers. Macs, iPhones and iPads find shared printers by themselves via Bonjour/AirPrint.
+
+This manual is available in the web interface under **Help** and as a PDF (button "PDF" on the help page). The interface is available in English and German; switch the language at the bottom of the sidebar.
+
+![Printers with supply levels, sharing switch and the address for clients](img/printers-en.jpg)
+
+**The pages at a glance:**
+
+| Page | What for |
+|---|---|
+| Printers | create, change, share and test queues; supply levels and state |
+| Jobs | hold, resume, redirect and cancel waiting and running print jobs |
+| Log | who printed how many pages when, from which computer; export as CSV |
+| Deployment | scripts for Windows (Group Policy, Intune) and notes for Mac/iPhone |
+| Settings | address for clients, privacy, password, backup, redundancy, system information |
+| Help | this manual |
+
+## Installation
+
+**Requirements:** a Linux server or NAS with Docker. Spool Center needs the host network (Bonjour and printer queries do not work otherwise). Ports **631** (printing) and **8631** (web interface) must be free; open TCP 631 and 8631 and UDP 5353 (Bonjour) in the firewall. Images exist for `linux/amd64` and `linux/arm64`.
+
+**CUPS on the server:** If CUPS is already installed, it has to go completely. On Debian/Ubuntu removing the package `cups` is not enough:
+
+```sh
+sudo apt remove cups-daemon cups-browsed
+sudo systemctl disable --now cups.socket cups.service
+```
+
+**Bonjour on the server:** If the server already runs an `avahi-daemon` (many Linux desktops, Synology with Bonjour switched on), set `BONJOUR=host` in `.env` and remove the `#` in front of the line with `/run/dbus` in `docker-compose.yml`. Otherwise two Bonjour services compete.
+
+**Install:** The server only needs `docker-compose.yml` and `.env`:
+
+```sh
+mkdir spoolcenter && cd spoolcenter
+curl -fsSLO https://raw.githubusercontent.com/soleil0815/spoolcenter/main/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/soleil0815/spoolcenter/main/.env.example
+docker compose up -d
+docker compose logs spoolcenter | grep "setup code"
+```
+
+**First setup:** Open `http://SERVER-IP:8631`, enter the setup code from the log and create the admin account. The code is also in `data/app/setup-code.txt` and stops working once the admin account exists. So nobody who happens to open the page first can make themselves admin.
+
+**Updates:** `docker compose pull && docker compose up -d` – or automatically with Dockhand or Watchtower. Settings, printers and log stay in `./data`.
+
+**Versions:** `latest` is the newest version with its newest security update (recommended). `0.3` stays on one minor version, `0.3.1` on exactly one release. On patch day (second Tuesday of the month) the newest release is rebuilt with current Debian and Python packages and published as `0.3.1-s1`, `-s2` … – only if something changed. Changes are listed in the file `CHANGELOG.md` in the project.
+
+## Adding printers
+
+![Add printer – enter the address, Spool Center reads the rest](img/add-en.jpg)
+
+1. Under **Printers**, click **Add printer**.
+2. Enter the printer's IP address or name, e.g. `192.168.1.50` or `printer1.example.local`, and click **Query**.
+3. Spool Center queries the printer via IPP and shows model, colour, duplex and paper sources. If it only answers on port 9100 (raw printing, e.g. a printer on a router), you pick a driver by model.
+4. Enter the **display name** (what clients call the printer), the **queue name** (part of the address, no spaces) and the **location**, choose the defaults and click **Create**.
+
+**Without a driver (IPP Everywhere):** Modern printers need no manufacturer driver. Spool Center then chooses "driverless" – the best choice when the printer supports it.
+
+**Driver by model:** For older printers the installed drivers can be searched by model, including the HP driver hpcups for practically all HP printers. You can change the driver later without creating the queue again.
+
+**One queue per tray:** Defaults (tray, size, duplex, colour) apply per queue. You can create several queues for one printer, e.g. "Kyocera tray 2 – colour – duplex" – with **More actions → Another queue for this device …**.
+
+**Sharing:** The switch **Shared on the network** makes the queue visible to clients. Spool Center announces shared printers via Bonjour/AirPrint. Queues that are not shared accept no jobs from the network.
+
+**Supply levels:** Toner, drum etc. appear as bars when the printer reports them via IPP. Spool Center queries them every five minutes (`POLL_INTERVAL` in `.env`).
+
+**More actions** per printer: **Edit …** (name, location, defaults, driver), **Print test page**, **Pause** and **Resume**, **Stop accepting jobs**, **Query supply levels now**, move or cancel all jobs, **Delete …**. If a printer's name changes, the Windows script sets it up under the new name on its next run.
+
+## Setting up the clients
+
+| Client | How |
+|---|---|
+| Windows 10/11 | script from **Deployment** (Group Policy, Intune) or by hand: *Add a printer → "Select a shared printer by name"* with the address shown, `http://server:631/printers/NAME` |
+| macOS, iPhone, iPad | find shared printers by themselves (Bonjour/AirPrint, same subnet) |
+| Linux | via Bonjour or with `ipp://server:631/printers/NAME` |
+
+The address for clients is shown with each printer and can be copied. Bonjour only reaches as far as the subnet. In other VLANs or the guest Wi-Fi, add the printers by their address.
+
+## Jobs
+
+The page **Jobs** shows all waiting and running print jobs and refreshes every five seconds. Per job: **Hold**, **Resume**, **Redirect …** (to another printer, e.g. when one is jammed) and **Cancel**.
+
+## Log
+
+![Log – who printed how many pages when, from which computer](img/log-en.jpg)
+
+The **Log** shows completed jobs: time, user, computer (name via DNS or Bonjour), printer and pages. The search field filters by user, printer or computer; **As CSV** exports the whole log for a spreadsheet.
+
+**Retention:** `JOB_HISTORY` in `.env` (default `30d`, 30 days).
+
+**Privacy:** Document names are hidden by default, because they can contain personal data. This can be changed under **Settings → General**.
+
+## Deployment for Windows
+
+![Deployment – tick printers, get a script for Group Policy or Intune](img/deploy-en.jpg)
+
+Group Policy printer deployment does not know IPP printers. Spool Center therefore creates PowerShell scripts:
+
+1. Under **Deployment**, tick the printers, optionally choose a **default printer** and switch on **Remove printers that are no longer included**.
+2. Click **Generate script** and download it.
+3. **Main script (computer):** as a *computer startup script* in Group Policy (runs as SYSTEM) or as an Intune platform script in the system context – not as a logon script, it needs administrator rights.
+4. **Default printer (user):** On Windows the default printer is a per-user setting. This second, small script belongs in the user configuration as a logon script. The printer must have been set up by the main script first.
+
+**Templates:** Selections can be saved under a name ("Administration", "Lab" …) and loaded, changed or deleted later.
+
+**What the main script does:** It sets the printers up for the whole computer as IPP printers with the built-in IPP class driver. It may run at every start: what exists stays, changed addresses are renewed, and a printer of its own that someone removed is set up again.
+
+**Recognising its own printers:** The script remembers "its" printers in the registry under `HKLM\SOFTWARE\SpoolCenter\Printers\<name>` (value `Entry` = identifier and address). It never touches other printers with the same name, and "Remove printers that are no longer included" only removes Spool Center printers of this server.
+
+**Log on the client:** `%ProgramData%\SpoolCenter\deployment.log` (`verteilung.log` for scripts created in German).
+
+**Hardened PowerShell:** The scripts use no printer cmdlets, no COM objects and no .NET calls. They read, create and remove printers through the CIM classes `Win32_Printer` and `MSFT_Printer` and so leave no warnings (event 4104) in the PowerShell log. With the execution policy `AllSigned`, sign the scripts with your own code signing certificate. Scripts are created in the language of the web interface and saved as UTF-8 with BOM, so that Windows PowerShell 5.1 reads non-ASCII characters correctly.
+
+## Settings
+
+**Server address for clients:** host name or IP under which Windows computers and Macs reach this server. It is used in the printer addresses and in the Windows scripts. Empty means: the address from the browser – or, with redundancy, the shared address.
+
+**Hide document names in jobs and log:** hides document names in jobs and log (default: on).
+
+**Local admin password:** The local admin account always exists, also with Active Directory – as emergency access. After a password change, all other sessions are signed out.
+
+**Backup** and **Redundancy** have chapters of their own. Under **System** you find version, ports, polling interval and the state of Active Directory.
+
+**Settings in `.env`:** What concerns the start of the container is in `.env`. All values with explanations are in `.env.example`; after a change run `docker compose up -d`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WEB_PORT` | 8631 | port of the web interface |
+| `CUPS_PORT` | 631 | printing port for clients |
+| `BONJOUR` | true | `true` (own avahi), `host` (the server's avahi) or `false` |
+| `ALLOW_FROM` | all | who may print, e.g. `192.168.10.0/24` |
+| `JOB_HISTORY` | 30d | how long the log is kept |
+| `PAPER_SIZE` | a4 | default paper for new queues (`a4`, `letter`, empty) |
+| `POLL_INTERVAL` | 300 | supply level query in seconds |
+| `TRUST_PROXY` | false | set to `true` behind a reverse proxy |
+| `LDAP_*` | empty | Active Directory, see below |
+
+## Active Directory
+
+With Active Directory, all members of a group sign in with their Windows account (nested groups included). In `.env`:
+
+```env
+LDAP_URL=ldaps://dc1.example.local
+LDAP_DOMAIN=example.local
+LDAP_BASE_DN=DC=example,DC=local
+LDAP_ADMIN_GROUP=CN=Print-Admins,OU=Groups,DC=example,DC=local
+```
+
+Passwords only travel encrypted to the domain controller (`ldaps://` or `LDAP_STARTTLS=true`). With your own certificate authority, put the CA file into `data/` and set `LDAP_CA_FILE=/data/company-ca.pem`.
+
+## Backup
+
+Under **Settings → Backup**, **Download backup** saves printers, defaults, settings and templates as a JSON file – without passwords.
+
+**Restore backup …** creates missing printers and templates; existing ones stay unchanged. Driverless printers must be reachable, because Spool Center queries them when creating them. The result shows what happened to each printer.
+
+For a complete backup (with admin account and log), back up the folder `./data` – preferably with the container stopped.
+
+## Redundancy (two servers)
+
+Two Spool Center servers can share one **shared address** that clients print to. It always belongs to the **active** server; the other one is **passive** and stands by. If the active server fails, the other one takes the address over within a few seconds, and printing simply goes on. Everything is set up in the web interface: one server becomes the **master**, the second one is paired with it as **standby** using a **pairing code**.
+
+![Two servers, one shared address](img/redundancy-en.svg)
+
+- **Shared address:** keepalived (VRRP) in the container puts it on the active server's network card. The two servers talk directly to each other, not to the whole network.
+- **Configuration:** You change printers, templates and settings on the active server. The passive server fetches them every 30 seconds and mirrors them; its web interface is read-only.
+- **Bonjour/AirPrint:** Only the active server announces the printers, under the same name on both servers. Macs and iPhones find the printers again after a switch.
+- **Windows:** The scripts under **Deployment** point to the shared address automatically.
+- **No taking back:** When the failed server returns, it stays passive. There is no second switch – and so no second short interruption.
+
+**Is it worth it?** For three printers in an office, one server is usually enough: if it fails, you restart it. Redundancy pays off when many people depend on printing, when the server runs on hardware that can fail, or when updates and maintenance must not interrupt printing.
+
+### Requirements
+
+- **Two servers** (or VMs) with Spool Center in the **same network segment** (same subnet, no router in between).
+- **A third, free IPv4 address** in that subnet as the shared address. It must not belong to any device and must be **outside the DHCP range**. Reserve it in the router or IP address management. Spool Center checks whether the address is already in use and then does not take it.
+- **The right `NET_ADMIN`** for the container. The project's `docker-compose.yml` contains it (`cap_add: [NET_ADMIN]`). Only the start script and keepalived keep it; CUPS, Bonjour and the web interface run without. If it is missing, the redundancy card shows a note.
+- **Firewalls between the servers** allow VRRP (IP protocol 112) and TCP to the web port (default 8631), in both directions.
+- **Time:** The clocks of the two servers may differ by at most two minutes (NTP).
+- **The same Spool Center version** on both servers.
+- `BONJOUR=true` or `BONJOUR=false`. With `BONJOUR=host` the server's avahi would announce the printers on both servers; that does not work with redundancy.
+
+### Setting up
+
+In the example: server 1 has `192.168.0.247`, server 2 has `192.168.0.249`, the shared address is `192.168.0.250`.
+
+1. Set **server 1** up as usual: admin account, printers, templates.
+2. On server 1, **Settings → Redundancy → Make this server the master**: enter `192.168.0.250/24` as **Shared address** (`/24` is the network's prefix, 255.255.255.0), keep or change the **Bonjour name** and click **Make master**.
+
+   ![Make this server the master, or pair it with a master](img/cluster-setup-en.jpg)
+
+3. Spool Center shows the **pairing code** (starts with `SPC1-`). Copy it with **Copy**. The code is only visible now – if it gets lost, simply create a new one. Server 1 now holds the shared address alone and waits for the standby.
+
+   ![The pairing code – shown only once](img/cluster-code-en.jpg)
+
+4. Install **server 2** and create its admin account with its own setup code. You need no printers there – it takes everything over from the master.
+5. On server 2, **Settings → Redundancy → Pair with a master**: enter server 1's own address as **Address of the master** (`192.168.0.247`, not the shared address), paste the code and click **Pair**. Confirm the question: server 2's printers, templates and settings are replaced by the master's.
+6. After a few seconds both servers show their state at the top left: server 1 **Active**, server 2 **Passive**. While pairing, keepalived takes the address over; it is unreachable once for about five seconds.
+7. **Clients:** Create the Windows scripts under **Deployment** again – they now contain the shared address – and replace them in Group Policy or Intune. Macs and iPhones that added a printer via Bonjour before add it again once (it is now called "Printer @ spoolcenter").
+8. **Web interface:** from now on open it via the shared address (`http://192.168.0.250:8631`); it always leads to the active server.
+
+![Settings → Redundancy: master with paired standby](img/cluster-en.jpg)
+
+**Keeping the old address:** Clients that already print to your existing server need no change if its address becomes the shared address. Give server 1 a new fixed address in its operating system (e.g. `.247`) and enter the **old address** as shared address in the step "Make master". Then pair server 2 – Windows printers, Macs and scripts keep printing.
+
+### Managing the pairing
+
+Under **Settings → Redundancy** each server shows its state, the partner, whether it is reachable and when the configuration was last taken over. Below, depending on the role, are these buttons:
+
+| Button | Where | What happens |
+|---|---|---|
+| New pairing code | master | The previous code stops working. A paired standby is disconnected; then you pair a server with the new code – e.g. when the standby is replaced. |
+| End redundancy | master | Both servers work on their own again, the shared address is given up. Clients printing to it no longer reach a server until you change them or set the redundancy up again. |
+| Remove pairing | standby | The standby works on its own again and keeps its configuration. The master keeps the shared address and waits for a new standby. |
+| Make master | standby | Only if the old master is gone for good: the standby becomes the master, keeps the shared address and gets a new pairing code for a new standby. If the old master is reachable, its redundancy is ended. |
+
+If the partner cannot be reached when you remove the pairing, Spool Center tells you. When it comes back later, it notices at start that it is no longer paired, ends its pairing by itself and does not take the shared address.
+
+### What happens when …
+
+| Situation | What happens |
+|---|---|
+| The active server fails (power, network, crash) | After about 3 seconds the partner takes the shared address and switches Bonjour on. Windows keeps printing at once; after a hard failure, Macs and iPhones may need up to two minutes (their Bonjour cache). |
+| The container is stopped normally (`docker compose down`, update) | The server gives the address up at once (about one second). |
+| CUPS or the web interface of the active server stops working | The health check notices within about 10 seconds; the server gives the address up and the partner takes over. |
+| The failed server returns | It stays passive, takes over the changes made in the meantime and is the reserve again. |
+| You want the address back on the master | Restart the container on the active server (`docker compose restart`) – the partner takes over. |
+| Both servers start at the same time | The master becomes active. |
+| The shared address is already in use | The server does not take it, shows **Address conflict** and checks again every ten seconds. |
+
+**Jobs waiting in the queue** of a failing server are on its disk and have to be printed again. Completed jobs and the log stay on the server that printed them.
+
+### What is copied – and what is not
+
+| Copied to the passive server | Separate on each server |
+|---|---|
+| Printers: address, driver, name, location, sharing, defaults (tray, paper, duplex, colour), paused / not accepting jobs | Admin account and password – best use the same password on both servers |
+| Settings (address for clients, hide document names) | Active Directory and all values of `.env` |
+| Templates for the Windows scripts | Sign-ins: after a switch you sign in again |
+| | Print jobs, log, supply levels (each server queries the printers itself) |
+
+If the passive server's configuration ever differs from the active one's (e.g. after a crash), it notices by itself and repairs it.
+
+**On the passive server** a note at the top links to the active server. Buttons that would change the configuration are disabled, and the server refuses such changes. Creating scripts, viewing jobs and log and printing test pages work as usual.
+
+### Security of the redundancy
+
+- **Pairing code:** It contains a random key (256 bits). Whoever knows it can pair a server – treat it like a password. It is shown only once; a new code makes the old one invalid.
+- **Synchronisation:** Every request between the servers and every answer is signed with HMAC-SHA256 and this key, content included. A server only accepts requests that are at most two minutes old, and each only once. The pairing request is accepted from any address in the same network, but only with the key; after that a server only answers its partner's address. Neither side uses data that is not signed correctly.
+- **Network:** The configuration travels unencrypted (it contains no passwords). VRRP runs only between the two servers; keepalived ignores VRRP packets from other addresses. Like every VRRP solution this assumes a trusted local network.
+- **`NET_ADMIN`** allows changing addresses of the server's network card. Spool Center gives this right only to the start script and keepalived; if you never use redundancy, you can remove the two `cap_add` lines from `docker-compose.yml`.
+- The redundancy settings are in `data/app/cluster.conf` (readable only by Spool Center). The web interface writes the file – please do not edit it by hand.
+
+### Troubleshooting the redundancy
+
+**Settings → Redundancy** shows the state; details are in the container log:
+
+```sh
+docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
+```
+
+| Display / message | Cause and solution |
+|---|---|
+| **Address conflict** | Another device uses the shared address. Free the address – or end the redundancy and set it up again with a free address. |
+| **Missing right** | The container lacks `NET_ADMIN`: add the `cap_add` lines to `docker-compose.yml`, then `docker compose up -d`. |
+| **Fault** | CUPS or the web interface on this server is not healthy, or `BONJOUR=host` is set. See the log. |
+| "The master does not accept this code" | The code is old or was copied incompletely. Create a new code on the master. |
+| "… is not a Spool Center master" | No redundancy is set up on the other server (yet), or the address is wrong. |
+| "… must be in the same network" | Servers and shared address are in different subnets – VRRP cannot work like that. |
+| Partner **not reachable** | Firewall blocks the web port, partner off, address changed. |
+| "… clocks … more than two minutes" | Set up NTP on both servers. |
+| Both servers show **Active** | They do not hear each other's VRRP packets: allow IP protocol 112 between them. |
+| "The partner runs version …" | Bring both servers to the same version (update one after the other). |
+
+## Security
+
+- CUPS is managed only through its local socket. The old CUPS web interface is switched off, and CUPS refuses administration requests from the network.
+- Admin passwords are hashed with scrypt. Sessions are kept on the server, cookies are `HttpOnly` and `SameSite=Strict`; every change needs a CSRF token and passes an origin check. After repeated failed sign-ins Spool Center slows down further attempts.
+- Strict Content Security Policy, no external scripts or fonts.
+- The web interface runs as its own user without root rights.
+- **HTTPS:** Spool Center itself speaks HTTP. For HTTPS put a reverse proxy in front, set `TRUST_PROXY=true` and open port 8631 in the firewall for the proxy only.
+- Please report security problems as described in `SECURITY.md` in the project.
+
+## Troubleshooting
+
+| Problem | Solution |
+|---|---|
+| The container does not start, port 631 in use | Remove the server's CUPS completely (see Installation). |
+| Macs and iPhones find no printers | Printer shared? Same subnet? UDP 5353 open? If the server runs its own avahi-daemon, set `BONJOUR=host`. |
+| "The printer answers neither via IPP nor raw printing" | Check the address; is the printer on? Firewall between server and printer (TCP 631, 9100)? |
+| The Windows script sets nothing up | Run it as a computer startup script or in the system context. Check the log under `%ProgramData%\SpoolCenter\`. |
+| Setup code lost | It is in the container log (line with "setup code") and in `data/app/setup-code.txt`. |
+| Admin password forgotten | Sign in with Active Directory and change it under **Settings**. Without Active Directory: download a backup (if a session is still open), stop the container, remove `data/app/spoolcenter.db`, start the container and create an admin account with the new setup code. The queues in CUPS stay; settings and templates come back with "Restore backup". |
+
+The container log shows details: `docker compose logs -f spoolcenter`.
+
+## Data
+
+Everything is in the folder `./data` next to `docker-compose.yml`:
+
+| Folder | Contents |
+|---|---|
+| `data/cups` | CUPS configuration, queues, printer descriptions |
+| `data/spool` | waiting jobs and the job history |
+| `data/app` | admin account, sessions, settings, templates, redundancy |
+
+Spool Center writes the CUPS configuration files again at every start; settings for the start belong in `.env`, everything else you set in the web interface.
+
+**Licence:** Spool Center is free software under the GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later). Version, licence and a link to the source code are at the bottom of the sidebar.

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 300" font-family="IBM Plex Sans, Segoe UI, Helvetica, Arial, sans-serif" font-size="14" fill="#14273d">
+  <rect width="820" height="300" fill="#fbf9f4"/>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#14273d"/></marker></defs>
+  <rect x="190" y="16" width="440" height="40" rx="8" fill="#ffffff" stroke="#14273d"/>
+  <text x="410" y="41" text-anchor="middle">Clients print to 192.168.0.250 (shared address)</text>
+  <path d="M300 56V78H150V100" fill="none" stroke="#14273d" stroke-width="2" marker-end="url(#a)"/>
+  <path d="M520 56V78H670V100" fill="none" stroke="#14273d" stroke-width="1.5" stroke-dasharray="5 5" marker-end="url(#a)"/>
+  <rect x="30" y="104" width="240" height="170" rx="10" fill="#e7f4ec" stroke="#1b7a43" stroke-width="2"/>
+  <text x="50" y="134" font-weight="600" font-size="16">Server 1 – master</text>
+  <rect x="50" y="146" width="74" height="24" rx="12" fill="#1b7a43"/><text x="87" y="163" text-anchor="middle" fill="#fff" font-size="12" font-weight="600">ACTIVE</text>
+  <text x="50" y="196">192.168.0.247</text>
+  <text x="50" y="220" font-weight="600">+ holds 192.168.0.250</text>
+  <text x="50" y="252" fill="#4a5768">Bonjour on</text>
+  <rect x="550" y="104" width="240" height="170" rx="10" fill="#eef3fa" stroke="#2c5a8c" stroke-width="2"/>
+  <text x="570" y="134" font-weight="600" font-size="16">Server 2 – standby</text>
+  <rect x="570" y="146" width="84" height="24" rx="12" fill="#2c5a8c"/><text x="612" y="163" text-anchor="middle" fill="#fff" font-size="12" font-weight="600">PASSIVE</text>
+  <text x="570" y="196">192.168.0.249</text>
+  <text x="570" y="252" fill="#4a5768">Bonjour off</text>
+  <path d="M276 170H544" stroke="#14273d" stroke-width="2" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="410" y="160" text-anchor="middle" font-size="12">VRRP (keepalived), every second</text>
+  <path d="M276 226H544" stroke="#14273d" stroke-width="2" marker-end="url(#a)"/>
+  <text x="410" y="216" text-anchor="middle" font-size="12">configuration, signed, every 30 s</text>
+</svg>

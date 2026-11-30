@@ -1,8 +1,11 @@
 """Unit tests for the redundancy (no keepalived, no CUPS needed)."""
 
+import json
 import os
+import re
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -11,35 +14,98 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("SPOOLCENTER_DATA", tempfile.mkdtemp(prefix="sc-test-"))
 
 from app import cluster  # noqa: E402
-from app.i18n import AppError  # noqa: E402
+from app.i18n import MESSAGES, AppError  # noqa: E402
 
-KEY = "k" * 40
-ENV = {"CLUSTER_PEER": "192.0.2.12", "CLUSTER_KEY": KEY, "CLUSTER_VIP": "192.0.2.100/24",
-       "CLUSTER_PEER_IP": "192.0.2.12"}
+KEY = bytes(range(32))
 
 
-def cfg(**extra):
-    return cluster.load(8631, {**ENV, **extra})
+def cfg(**kw):
+    base = dict(configured=True, role="primary", peer_ip="192.0.2.12", peer_port=8631, key=KEY,
+                vip_cidr="192.0.2.100/24", name="spoolcenter", router_id=51)
+    base.update(kw)
+    return cluster.ClusterConfig(**base)
 
 
-# --- configuration -------------------------------------------------------------------------------
+# --- the setting file -----------------------------------------------------------------------------
 
-def test_cluster_off_without_settings_and_strict_when_partly_set():
-    assert not cluster.load(8631, {}).enabled
+def test_setting_file_round_trip_and_strict_parsing():
+    c = cfg(role="secondary", peer_port=8700, name="druck", router_id=7)
+    back = cluster.parse_conf(cluster.render_conf(c), sync_interval=30)
+    assert back == c
+    assert back.enabled and not back.waiting and back.vip == "192.0.2.100"
+    waiting = cluster.parse_conf(cluster.render_conf(cfg(peer_ip="")))
+    assert waiting.configured and waiting.waiting and not waiting.enabled
+    good = cluster.render_conf(c)
+    for bad in (good.replace("ROLE=secondary", "ROLE=boss"),
+                good.replace("PEER=192.0.2.12", "PEER="),                     # a standby needs its master
+                good.replace("PEER=192.0.2.12", "PEER=druck1; rm -rf /"),
+                good.replace(KEY.hex(), "abc"),
+                good.replace("VIP=192.0.2.100/24", "VIP=192.0.2.100"),
+                good.replace("VIP=192.0.2.100/24", "VIP=192.0.2.255/24"),     # broadcast
+                good.replace("NAME=druck", "NAME=Druck Server"),
+                good.replace("ROUTER_ID=7", "ROUTER_ID=0"),
+                good.replace("PEER_PORT=8700", "PEER_PORT=x")):
+        with pytest.raises(cluster.ClusterError):
+            cluster.parse_conf(bad)
+
+
+def test_conf_store_saves_privately_and_follows_changes(tmp_path):
+    store = cluster.ConfStore(str(tmp_path / "cluster.conf"), sync_interval=7)
+    assert not store.get().configured and store.get().sync_interval == 7
+    store.save(cfg())
+    assert store.get() == cfg(sync_interval=7)
+    assert oct(os.stat(tmp_path / "cluster.conf").st_mode & 0o777) == "0o600"
+    # confirmation for the entrypoint: the checksum of the file, removed with every change
+    assert store.mark_ready() and not store.mark_ready()
+    import hashlib
+    digest = hashlib.sha256((tmp_path / "cluster.conf").read_bytes()).hexdigest()
+    assert (tmp_path / "cluster.ready").read_text().strip() == digest
+    store.save(cfg(peer_ip=""))
+    assert not (tmp_path / "cluster.ready").exists() and store.get().waiting
+    (tmp_path / "cluster.conf").write_text("garbage")
+    os.utime(tmp_path / "cluster.conf", (1, 1))
+    assert not store.get().configured                    # an invalid file counts as "not set up"
+    store.save(None)
+    assert not (tmp_path / "cluster.conf").exists() and not store.get().configured
+
+
+def test_floating_address_and_name_checks():
+    assert cluster.check_vip(" 192.0.2.100/24 ") == "192.0.2.100/24"
+    for bad in ("192.0.2.100", "192.0.2.0/24", "127.0.0.5/8", "192.0.2.100/31", "x/24", "224.0.0.5/24"):
+        with pytest.raises(cluster.ClusterError):
+            cluster.check_vip(bad)
+    assert cluster.check_name("") == "spoolcenter" and cluster.check_name("Druck-1") == "druck-1"
     with pytest.raises(cluster.ClusterError):
-        cluster.load(8631, {"CLUSTER_PEER": "192.0.2.12"})
-    with pytest.raises(cluster.ClusterError):
-        cfg(CLUSTER_KEY="short")
-    with pytest.raises(cluster.ClusterError):
-        cfg(CLUSTER_VIP="not-an-address")
-    with pytest.raises(cluster.ClusterError):
-        cfg(CLUSTER_ROLE="boss")
-    with pytest.raises(cluster.ClusterError):
-        cfg(CLUSTER_PEER="bad host; rm -rf")
-    c = cfg(CLUSTER_PEER="druck2.firma.local:8700", CLUSTER_ROLE="secondary", CLUSTER_SYNC_INTERVAL="1")
-    assert (c.peer_host, c.peer_port, c.role, c.vip, c.vip_cidr) == (
-        "druck2.firma.local", 8700, "secondary", "192.0.2.100", "192.0.2.100/24")
-    assert c.sync_interval == 5   # lower bound
+        cluster.check_name("-x")
+
+
+def test_new_master_gets_random_key_and_router_id():
+    a, b = cluster.new_master("192.0.2.100/24", "druck"), cluster.new_master("192.0.2.100/24", "druck")
+    assert a.role == "primary" and a.waiting and len(a.key) == 32 and a.key != b.key
+    assert 1 <= a.router_id <= 255
+
+
+# --- pairing code ---------------------------------------------------------------------------------
+
+def test_pairing_code_round_trip_and_validation():
+    code = cluster.make_code(cfg(name="druck", router_id=9), 8700)
+    assert code.startswith("SPC1-") and re.fullmatch(r"SPC1-[A-Za-z0-9_-]+", code)
+    info = cluster.parse_code("  " + code[:20] + "\n" + code[20:] + " ")     # pasted with line break
+    assert info == {"key": KEY, "vip_cidr": "192.0.2.100/24", "name": "druck", "router_id": 9, "port": 8700}
+    for bad in ("", "SPC2-abc", "SPC1-!!!", "SPC1-" + "A" * 700,
+                cluster.CODE_PREFIX + __import__("base64").urlsafe_b64encode(b'{"k":"00"}').decode()):
+        with pytest.raises(cluster.ClusterError):
+            cluster.parse_code(bad)
+
+
+def test_master_address_input():
+    assert cluster.split_address("192.0.2.11", 8631) == ("192.0.2.11", 8631)
+    assert cluster.split_address("http://druck1.firma.local:8700/", 8631) == ("druck1.firma.local", 8700)
+    for bad in ("", "druck1;ls", "192.0.2.11:99999", "a b"):
+        with pytest.raises(cluster.ClusterError):
+            cluster.split_address(bad, 8631)
+    assert cluster.in_vip_net("192.0.2.11", "192.0.2.100/24")
+    assert not cluster.in_vip_net("198.51.100.11", "192.0.2.100/24")
 
 
 def test_local_state_file(tmp_path):
@@ -51,52 +117,65 @@ def test_local_state_file(tmp_path):
     assert cluster.local_state(str(f))[0] == "standby"
     f.write_text("CONFLICT 4a:68:d7:66:75:ab\n")
     assert cluster.local_state(str(f)) == ("conflict", "4a:68:d7:66:75:ab")
-    f.write_text("STARTING 1\n")
-    assert cluster.local_state(str(f))[0] == "starting"
+    for raw, state in (("STARTING 1", "starting"), ("NOCAP 1", "nocap"), ("OFF 1", "off")):
+        f.write_text(raw)
+        assert cluster.local_state(str(f))[0] == state
 
 
 # --- signatures ----------------------------------------------------------------------------------
 
-def _headers(c, path, now=1_800_000_000.0, key=None):
-    h = cluster.sign_request(key or c.key, "GET", path, now)
+def _headers(path, now=1_800_000_000.0, key=KEY, method="GET", body=b""):
+    h = cluster.sign_request(key, method, path, body, now)
     return {k.lower(): v for k, v in h.items()}
 
 
 def test_signed_request_is_accepted_once_and_only_from_the_partner():
-    c = cfg()
     nonces = cluster.NonceCache()
     now = 1_800_000_000.0
-    h = _headers(c, "/api/cluster/status", now)
-    assert cluster.verify_request(c, nonces, "192.0.2.12", "GET", "/api/cluster/status", h, now)
-    with pytest.raises(cluster.ClusterError, match="repeated"):
-        cluster.verify_request(c, nonces, "192.0.2.12", "GET", "/api/cluster/status", h, now)
-    h = _headers(c, "/api/cluster/status", now)
-    with pytest.raises(cluster.ClusterError, match="partner"):
-        cluster.verify_request(c, nonces, "192.0.2.66", "GET", "/api/cluster/status", h, now)
-    with pytest.raises(cluster.ClusterError, match="signature"):   # signed for another path
-        cluster.verify_request(c, nonces, "192.0.2.12", "GET", "/api/cluster/snapshot", h, now)
-    with pytest.raises(cluster.ClusterError, match="old"):
-        cluster.verify_request(c, nonces, "192.0.2.12", "GET", "/api/cluster/status",
-                               _headers(c, "/api/cluster/status", now - 600), now)
-    with pytest.raises(cluster.ClusterError, match="signature"):
-        cluster.verify_request(c, nonces, "192.0.2.12", "GET", "/api/cluster/status",
-                               _headers(c, "/api/cluster/status", now, key=b"x" * 40), now)
+    p = "/api/cluster/status"
+
+    def verify(ip, path, headers, method="GET", body=b"", allowed="192.0.2.12"):
+        return cluster.verify_request(KEY, allowed, nonces, ip, method, path, headers, body, now)
+
+    h = _headers(p, now)
+    assert verify("192.0.2.12", p, h)
+    with pytest.raises(cluster.ClusterError, match="replay"):
+        verify("192.0.2.12", p, h)
+    with pytest.raises(cluster.ClusterError, match="not_partner"):
+        verify("192.0.2.66", p, _headers(p, now))
+    with pytest.raises(cluster.ClusterError, match="not_partner"):       # no partner yet
+        verify("192.0.2.12", p, _headers(p, now), allowed="")
+    with pytest.raises(cluster.ClusterError, match="signature_wrong"):   # signed for another path
+        verify("192.0.2.12", "/api/cluster/snapshot", _headers(p, now))
+    with pytest.raises(cluster.ClusterError, match="clock"):
+        verify("192.0.2.12", p, _headers(p, now - 600))
+    with pytest.raises(cluster.ClusterError, match="signature_wrong"):
+        verify("192.0.2.12", p, _headers(p, now, key=b"x" * 32))
     with pytest.raises(cluster.ClusterError, match="missing"):
-        cluster.verify_request(c, nonces, "192.0.2.12", "GET", "/api/cluster/status", {}, now)
-
-
-def test_requests_refused_when_partner_address_unknown():
-    c = cluster.load(8631, {**ENV, "CLUSTER_PEER": "druck2.firma.local", "CLUSTER_PEER_IP": ""})
-    with pytest.raises(cluster.ClusterError, match="partner"):
-        cluster.verify_request(c, cluster.NonceCache(), "", "GET", "/x", _headers(c, "/x"), 1_800_000_000.0)
+        verify("192.0.2.12", p, {})
+    # the body is signed too; the pairing request is accepted from any address (it needs the key)
+    body = b'{"port":8631}'
+    h = _headers("/api/cluster/pair", now, method="POST", body=body)
+    with pytest.raises(cluster.ClusterError, match="signature_wrong"):
+        verify("192.0.2.77", "/api/cluster/pair", dict(h), "POST", b'{"port":1}', allowed=None)
+    assert verify("192.0.2.77", "/api/cluster/pair", h, "POST", body, allowed=None)
 
 
 def test_response_signature_depends_on_key_nonce_and_body():
-    a = cluster.sign_response(b"k" * 40, "n" * 32, b'{"a":1}')
-    assert a == cluster.sign_response(b"k" * 40, "n" * 32, b'{"a":1}')
-    assert a != cluster.sign_response(b"k" * 40, "n" * 32, b'{"a":2}')
-    assert a != cluster.sign_response(b"k" * 40, "m" * 32, b'{"a":1}')
-    assert a != cluster.sign_response(b"j" * 40, "n" * 32, b'{"a":1}')
+    a = cluster.sign_response(b"k" * 32, "n" * 32, b'{"a":1}')
+    assert a == cluster.sign_response(b"k" * 32, "n" * 32, b'{"a":1}')
+    assert a != cluster.sign_response(b"k" * 32, "n" * 32, b'{"a":2}')
+    assert a != cluster.sign_response(b"k" * 32, "m" * 32, b'{"a":1}')
+    assert a != cluster.sign_response(b"j" * 32, "n" * 32, b'{"a":1}')
+
+
+def test_every_redundancy_message_is_translated():
+    src = open(cluster.__file__, encoding="utf-8").read()
+    keys = set(re.findall(r'ClusterError\("(cluster_[a-z_]+)"', src)) | set(cluster.PEER_REASONS)
+    keys |= set(cluster.UNPAIRED_REASONS)
+    main_src = open(os.path.join(os.path.dirname(cluster.__file__), "main.py"), encoding="utf-8").read()
+    keys |= set(re.findall(r'AppError\("(cluster_[a-z_]+)"', main_src))
+    assert keys and not sorted(k for k in keys if k not in MESSAGES)
 
 
 # --- who takes whose configuration ----------------------------------------------------------------
@@ -124,35 +203,38 @@ def app_main(tmp_path, monkeypatch):
     from app import main
     from app.db import Database
     monkeypatch.setattr(main, "DB", Database(str(tmp_path / "t.db")))
+    monkeypatch.setattr(main, "CLUSTER", cluster.ConfStore(str(tmp_path / "cluster.conf")))
+    monkeypatch.setattr(main, "NONCES", cluster.NonceCache())
+    main.SYNC.reset()
     return main
+
+
+ADMIN = SimpleNamespace(username="admin")
 
 
 def test_changes_only_on_the_active_server(app_main, monkeypatch):
     main = app_main
-    s = SimpleNamespace(username="admin")
-    monkeypatch.setattr(main, "CLUSTER", cluster.ClusterConfig())
-    assert main.writable(s) is s                       # redundancy off: always
-    monkeypatch.setattr(main, "CLUSTER", cfg())
+    assert main.writable(ADMIN) is ADMIN                       # redundancy off: always
+    main.CLUSTER.save(cfg())
     monkeypatch.setattr(cluster, "local_state", lambda *a: ("active", ""))
-    assert main.writable(s) is s
+    assert main.writable(ADMIN) is ADMIN
     monkeypatch.setattr(cluster, "local_state", lambda *a: ("standby", ""))
     with pytest.raises(AppError) as e:
-        main.writable(s)
+        main.writable(ADMIN)
     assert (e.value.key, e.value.status) == ("cluster_standby", 409)
     assert "192.0.2.100" in e.value.text("de")
-    for state in ("starting", "fault", "conflict"):
+    for state in ("starting", "fault", "conflict", "nocap"):
         monkeypatch.setattr(cluster, "local_state", lambda *a, st=state: (st, ""))
         with pytest.raises(AppError) as e:
-            main.writable(s)
+            main.writable(ADMIN)
         assert e.value.key == "cluster_not_ready"
 
 
-def test_clients_print_to_the_floating_address(app_main, monkeypatch):
+def test_clients_print_to_the_floating_address(app_main):
     main = app_main
     req = SimpleNamespace(headers={"host": "192.0.2.11:8631"})
-    monkeypatch.setattr(main, "CLUSTER", cluster.ClusterConfig())
     assert main.public_host(req) == "192.0.2.11"
-    monkeypatch.setattr(main, "CLUSTER", cfg())
+    main.CLUSTER.save(cfg(peer_ip=""))                          # also while the master waits
     assert main.public_host(req) == "192.0.2.100"
     main.DB.set_setting("public_host", "druck.firma.local")
     assert main.public_host(req) == "druck.firma.local"   # an explicit setting still wins
@@ -167,23 +249,155 @@ def test_revision_grows_with_every_change(app_main):
     assert main.config_revision() > first > 0
 
 
-def test_peer_endpoints_need_signature_from_the_partner(app_main, monkeypatch):
+def test_make_master_checks_the_address_and_returns_a_code(app_main, monkeypatch):
     main = app_main
-    monkeypatch.setattr(main, "CLUSTER", cfg())
-    monkeypatch.setattr(main, "NONCES", cluster.NonceCache())
-    path = "/api/cluster/status"
-    good = SimpleNamespace(client=SimpleNamespace(host="192.0.2.12"),
-                           headers=_headers(main.CLUSTER, path, __import__("time").time()))
-    assert main._peer_request(good, path)
-    stranger = SimpleNamespace(client=SimpleNamespace(host="192.0.2.99"),
-                               headers=_headers(main.CLUSTER, path, __import__("time").time()))
+    monkeypatch.setattr(cluster, "own_ip_towards", lambda ip: "192.0.2.11")
+    for vip, key in (("198.51.100.100/24", "cluster_vip_other_net"), ("192.0.2.11/24", "cluster_vip_own"),
+                     ("192.0.2.100", "cluster_vip_invalid")):
+        with pytest.raises(AppError) as e:
+            main.cluster_make_master(main.ClusterMasterBody(vip=vip, name="druck"), ADMIN)
+        assert e.value.key == key
+    assert not main.CLUSTER.get().configured
+    r = main.cluster_make_master(main.ClusterMasterBody(vip="192.0.2.100/24", name="druck"), ADMIN)
+    info = cluster.parse_code(r["code"])
+    c = main.CLUSTER.get()
+    assert c.waiting and info["key"] == c.key and info["vip_cidr"] == "192.0.2.100/24" and info["name"] == "druck"
+    assert main.config_revision() > 0          # the master's configuration is the one the standby takes
     with pytest.raises(AppError) as e:
-        main._peer_request(stranger, path)
-    assert e.value.status == 403
-    monkeypatch.setattr(main, "CLUSTER", cluster.ClusterConfig())
+        main.cluster_make_master(main.ClusterMasterBody(vip="192.0.2.100/24"), ADMIN)
+    assert e.value.status == 409
+    # a new code replaces the key (a standby paired with the old one is disconnected)
+    r2 = main.cluster_new_code(ADMIN)
+    assert cluster.parse_code(r2["code"])["key"] == main.CLUSTER.get().key != c.key
+
+
+def test_join_pairs_with_the_master_and_takes_its_configuration(app_main, monkeypatch):
+    main = app_main
+    master = cfg(peer_ip="", router_id=9)
+    code = cluster.make_code(master, 8631)
+    monkeypatch.setattr(cluster, "own_ip_towards", lambda ip: "192.0.2.12")
+    sent = []
+
+    def fake_request(key, host, port, method, path, data=None, source_ip="", timeout=10.0):
+        sent.append((key, host, port, method, path, data, source_ip))
+        return {"ok": True}
+
+    monkeypatch.setattr(cluster, "request", fake_request)
+    main.config_changed()
+    for address, key in (("192.0.2.12", "cluster_join_self"), ("192.0.2.100", "cluster_join_self"),
+                         ("druck1;ls", "cluster_address_invalid")):
+        with pytest.raises(AppError) as e:
+            main.cluster_join(main.ClusterJoinBody(address=address, code=code), ADMIN)
+        assert e.value.key == key
+    with pytest.raises(AppError) as e:                    # the master must be in the same network
+        main.cluster_join(main.ClusterJoinBody(address="198.51.100.11", code=code), ADMIN)
+    assert e.value.key == "cluster_other_net" and not sent
     with pytest.raises(AppError) as e:
-        main._peer_request(good, path)
+        main.cluster_join(main.ClusterJoinBody(address="192.0.2.11", code="SPC1-xyz"), ADMIN)
+    assert e.value.key == "cluster_code_invalid"
+    r = main.cluster_join(main.ClusterJoinBody(address="192.0.2.11:8700", code=code), ADMIN)
+    assert sent == [(KEY, "192.0.2.11", 8700, "POST", "/api/cluster/pair", {"port": main.CFG.web_port,
+                     "version": main.config.VERSION}, "192.0.2.12")]
+    c = main.CLUSTER.get()
+    assert (c.role, c.peer_ip, c.peer_port, c.key, c.router_id) == ("secondary", "192.0.2.11", 8700, KEY, 9)
+    assert r["configured"] and main.config_revision() == 0     # takes everything from the master
+
+
+@pytest.mark.parametrize("detail,key", [("cluster_signature_wrong", "cluster_code_wrong"),
+                                        ("404", "cluster_join_not_master")])
+def test_join_explains_a_refusal(app_main, monkeypatch, detail, key):
+    main = app_main
+    monkeypatch.setattr(cluster, "own_ip_towards", lambda ip: "192.0.2.12")
+
+    def refuse(*a, **kw):
+        raise cluster.ClusterError("cluster_partner_unpaired", detail)
+
+    monkeypatch.setattr(cluster, "request", refuse)
+    with pytest.raises(AppError) as e:
+        main.cluster_join(main.ClusterJoinBody(address="192.0.2.11", code=cluster.make_code(cfg(), 8631)), ADMIN)
+    assert e.value.key == key and not main.CLUSTER.get().configured
+
+
+def _peer_request(path, body=b"", ip="192.0.2.12", key=KEY, method="POST"):
+    headers = _headers(path, time.time(), key=key, method=method, body=body)
+
+    async def stream():
+        for i in range(0, len(body), 1000):
+            yield body[i:i + 1000]
+
+    return SimpleNamespace(client=SimpleNamespace(host=ip), headers=headers, method=method, stream=stream)
+
+
+def _run(coro):
+    import asyncio
+    return asyncio.run(coro)
+
+
+def test_master_accepts_one_standby_with_the_key(app_main, monkeypatch):
+    main = app_main
+    main.CLUSTER.save(cfg(peer_ip=""))
+    body = json.dumps({"port": 8700}).encode()
+    # wrong key: refused with a reason the joining server can explain
+    with pytest.raises(main.PeerRefused) as e:
+        _run(main._peer_verify(_peer_request("/api/cluster/pair", body, key=b"x" * 32), "/api/cluster/pair", True))
+    assert e.value.reason == "cluster_signature_wrong"
+    # from another network: refused
+    c, nonce, b = _run(main._peer_verify(_peer_request("/api/cluster/pair", body, ip="198.51.100.12"),
+                                         "/api/cluster/pair", True))
+    with pytest.raises(main.PeerRefused) as e:
+        main._pair(c, nonce, b, "198.51.100.12")
+    assert e.value.reason == "cluster_other_net"
+    resp = main._pair(c, nonce, b, "192.0.2.12")
+    assert resp.headers["x-cluster-signature"] == cluster.sign_response(KEY, nonce, resp.body)
+    paired = main.CLUSTER.get()
+    assert (paired.peer_ip, paired.peer_port) == ("192.0.2.12", 8700)
+    with pytest.raises(main.PeerRefused) as e:          # a second standby with the same code
+        main._pair(c, nonce, b, "192.0.2.13")
+    assert e.value.reason == "cluster_already_paired"
+
+
+def test_peer_requests_are_read_only_up_to_4_kib(app_main):
+    main = app_main
+    main.CLUSTER.save(cfg(peer_ip=""))
+    with pytest.raises(main.PeerRefused) as e:
+        _run(main._peer_verify(_peer_request("/api/cluster/pair", b"x" * 5000), "/api/cluster/pair", True))
+    assert e.value.status == 413
+
+
+def test_peer_endpoints_need_signature_from_the_partner(app_main):
+    main = app_main
+    p = "/api/cluster/status"
+    with pytest.raises(AppError) as e:                   # not set up: does not exist
+        _run(main._peer_verify(_peer_request(p, method="GET"), p))
     assert e.value.status == 404
+    main.CLUSTER.save(cfg())
+    assert _run(main._peer_verify(_peer_request(p, method="GET"), p))
+    with pytest.raises(main.PeerRefused) as e:
+        _run(main._peer_verify(_peer_request(p, method="GET", ip="192.0.2.99"), p))
+    assert e.value.reason == "cluster_not_partner"
+
+
+def test_leaving_partner_and_orphan_detection(app_main, monkeypatch):
+    main = app_main
+    main.CLUSTER.save(cfg())                                 # master with standby
+    main._drop_partner(main.CLUSTER.get(), "left")           # the standby left: wait for a new one
+    assert main.CLUSTER.get().waiting
+    main.CLUSTER.save(cfg(role="secondary"))
+    main._drop_partner(main.CLUSTER.get(), "left")           # the master is gone: this standby is on its own
+    assert not main.CLUSTER.get().configured
+    main.CLUSTER.save(cfg())
+    main._drop_partner(cfg(key=b"z" * 32), "end")            # stale message (other key): ignored
+    assert main.CLUSTER.get().enabled
+    # the partner answers "not paired with you": no confirmation for the entrypoint
+    monkeypatch.setattr(cluster, "fetch", lambda *a, **k: (_ for _ in ()).throw(
+        cluster.ClusterError("cluster_partner_unpaired", "cluster_signature_wrong")))
+    assert main.cluster_sync_once(main.CLUSTER.get()) is False
+    assert not os.path.exists(main.CLUSTER.ready_path)
+    # unreachable partner: confirmed (this server must be able to take over)
+    monkeypatch.setattr(cluster, "fetch", lambda *a, **k: (_ for _ in ()).throw(
+        cluster.ClusterError("cluster_unreachable", "timed out")))
+    assert main.cluster_sync_once(main.CLUSTER.get()) is True
+    assert os.path.exists(main.CLUSTER.ready_path)
 
 
 # --- mirroring ------------------------------------------------------------------------------------

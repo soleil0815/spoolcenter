@@ -51,6 +51,7 @@ const ICONS = {
   plus: "M12 5v14M5 12h14",
   dots: "M12 6h.01M12 12h.01M12 18h.01",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  help: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01",
   download: "M12 3v12M7 10l5 5 5-5M4 19h16",
   logout: "M9 21H5V3h4M16 17l5-5-5-5M21 12H9",
 };
@@ -303,7 +304,7 @@ function renderLogin(app, st) {
   user.focus();
 }
 
-const PAGES = [["printers", "printer"], ["jobs", "jobs"], ["log", "log"], ["deploy", "share"], ["settings", "settings"]];
+const PAGES = [["printers", "printer"], ["jobs", "jobs"], ["log", "log"], ["deploy", "share"], ["settings", "settings"], ["help", "help"]];
 
 function renderShell(app) {
   const nav = h("nav", { class: "nav", "aria-label": t("nav.main") });
@@ -319,16 +320,16 @@ function renderShell(app) {
         h("div", { class: "row", style: "margin-top:8px" }, logout, langSelect()), footer())),
     h("div", { class: "main" }, h("div", { id: "cluster-banner", role: "status" }), h("main", {}))));
   showCluster();
-  if (clusterOn()) state.clusterTimer = setInterval(refreshCluster, 20000);
+  state.clusterTimer = setInterval(refreshCluster, 20000);
   const fromHash = location.hash.replace("#", "");
   go(PAGES.some(p => p[0] === fromHash) ? fromHash : "printers");
 }
 
 // ------------------------------------------------------------- redundancy ---
 
-const CLUSTER_PILL = { active: "ok", standby: "info", fault: "bad", conflict: "bad", starting: "warn", stopped: "warn" };
+const CLUSTER_PILL = { active: "ok", standby: "info", fault: "bad", conflict: "bad", nocap: "bad", starting: "warn", stopped: "warn", off: "plain" };
 
-function clusterOn() { return !!(state.info.cluster && state.info.cluster.enabled); }
+function clusterOn() { return !!(state.info.cluster && state.info.cluster.configured); }
 /* Configuration can only be changed on the active server (the server refuses it anyway) */
 function readOnly() { return clusterOn() && state.info.cluster.state !== "active"; }
 
@@ -340,10 +341,12 @@ async function refreshCluster() {
   try {
     const st = await api("GET", "/api/state");
     if (!st.authenticated) { boot(); return; }
-    const before = readOnly();
+    const before = JSON.stringify(st.cluster) !== JSON.stringify(state.info.cluster) ? readOnly() : null;
     state.info = st;
     showCluster();
-    if (before !== readOnly() && state.page !== "deploy") go(state.page); // buttons follow the role
+    // buttons follow the role; the settings page shows the new state (not while a form is being filled in)
+    if (before !== null && (before !== readOnly() || state.page === "settings") && state.page !== "deploy"
+        && !document.querySelector("#cluster input:focus, #cluster textarea:focus, dialog[open]")) go(state.page);
   } catch (e) { /* the next round tries again */ }
 }
 
@@ -354,11 +357,12 @@ function showCluster() {
   if (!clusterOn()) { badge.replaceChildren(); banner.replaceChildren(); return; }
   const c = state.info.cluster;
   badge.replaceChildren(h("button", { class: "cluster-badge", title: t("cl.badge_title"), onclick: () => go("settings") },
-    clusterPill(c.state), h("span", {}, t("cl." + c.role))));
+    clusterPill(c.state), h("span", {}, c.waiting ? t("cl.waiting_short") : t("cl." + c.role))));
   if (c.state === "active") { banner.replaceChildren(); return; }
   const port = location.port ? ":" + location.port : "";
   const text = { standby: t("cl.banner_standby"), fault: t("cl.banner_fault"), starting: t("cl.banner_starting"),
-    stopped: t("cl.banner_stopped"), conflict: t("cl.banner_conflict", { vip: c.vip, detail: c.detail || "?" }) }[c.state] || "";
+    stopped: t("cl.banner_stopped"), nocap: t("cl.banner_nocap"),
+    conflict: t("cl.banner_conflict", { vip: c.vip, detail: c.detail || "?" }) }[c.state] || "";
   const link = c.state === "standby"
     ? [" ", h("a", { href: `${location.protocol}//${c.vip}${port}/` }, t("cl.banner_open"))] : [];
   banner.replaceChildren(h("div", { class: "note " + (c.state === "standby" ? "info" : "bad") }, text, ...link));
@@ -371,7 +375,7 @@ function go(page) {
   document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", b.dataset.page === page ? "page" : "false"));
   const main = document.querySelector("main");
   main.replaceChildren(h("div", { class: "muted" }, t("common.loading")));
-  ({ printers: pagePrinters, jobs: pageJobs, log: pageLog, deploy: pageDeploy, settings: pageSettings })[page](main);
+  ({ printers: pagePrinters, jobs: pageJobs, log: pageLog, deploy: pageDeploy, settings: pageSettings, help: pageHelp })[page](main);
 }
 
 function pageHead(title, sub, ...actions) {
@@ -1031,39 +1035,174 @@ async function pageSettings(main) {
 
 async function clusterCard(row) {
   const title = h("h2", { style: "margin-bottom:10px" }, t("cl.title"));
-  const manual = h("a", { href: (state.info.source_url || "https://github.com/soleil0815/spoolcenter") +
-    (state.lang === "de" ? "/blob/main/docs/redundancy.de.md" : "/blob/main/docs/redundancy.md"),
-    target: "_blank", rel: "noopener noreferrer" }, t("cl.manual"));
-  if (!clusterOn()) {
-    return h("div", { class: "card pad", id: "cluster" }, title, h("p", { class: "muted small", style: "margin:0 0 8px" }, t("cl.off")), manual);
-  }
+  const manual = h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("redundancy"); } }, t("cl.manual"));
+  const card = (...children) => h("div", { class: "card pad", id: "cluster" }, title, ...children);
   let c;
   try { c = await api("GET", "/api/cluster"); }
-  catch (e) { return h("div", { class: "card pad", id: "cluster" }, title, h("div", { class: "note bad" }, e.message)); }
-  const when = ts => ts ? fmtTime(ts) : t("cl.never");
-  const partner = h("span", {}, c.peer, " ", h("span", { class: "pill " + (c.peer_reachable ? "ok" : "bad") },
-    t(c.peer_reachable ? "cl.reachable" : "cl.unreachable")));
-  const notes = [];
-  if (c.state === "active") notes.push(h("p", { class: "muted small", style: "margin:0 0 10px" }, t("cl.hint_active", { n: c.sync_interval })));
+  catch (e) { return card(h("div", { class: "note bad" }, e.message)); }
+  const port = location.port || (location.protocol === "https:" ? "443" : "80");
+  const self = (c.own_ip || location.hostname) + ":" + port;
+  const grid = (...rows) => h("dl", { class: "meta", style: "display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:14px;margin:0 0 12px" }, ...rows);
+  const capNote = c.net_admin ? null : h("div", { class: "note bad" }, t("cl.nocap"), " ",
+    h("code", {}, "cap_add: [NET_ADMIN]"));
+
+  // after every change: show the new state; tell if the partner could not be informed
+  const done = res => {
+    if (res && res.partner_informed === false) toast(t("cl.partner_not_informed"), true);
+    api("GET", "/api/state").then(st => { state.info = st; }, () => {}).then(() => { showCluster(); go("settings"); });
+  };
+
+  if (!c.configured) {
+    const guess = /^\d+\.\d+\.\d+\.\d+$/.test(c.own_ip || "") ? c.own_ip.replace(/\.\d+$/, ".250") + "/24" : "192.168.0.250/24";
+    const vip = h("input", { type: "text", placeholder: guess, autocomplete: "off", spellcheck: "false", maxlength: 40 });
+    const name = h("input", { type: "text", value: "spoolcenter", autocomplete: "off", spellcheck: "false", maxlength: 40 });
+    const makeBtn = h("button", { class: "btn primary", type: "submit" }, t("cl.make_master"));
+    const masterForm = h("form", { class: "stack", style: "gap:10px" },
+      h("h3", {}, t("cl.master_h")), h("p", { class: "muted small", style: "margin:0" }, t("cl.master_text")),
+      field(t("cl.vip"), vip, t("cl.vip_hint", { own: c.own_ip || "?" })),
+      field(t("cl.name"), name, t("cl.name_hint")),
+      h("div", { class: "row" }, makeBtn));
+    masterForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      try {
+        const res = await busy(makeBtn, () => api("POST", "/api/cluster/master", { vip: vip.value.trim() || guess, name: name.value.trim() }));
+        await showCode(res.code, self);
+        done(res);
+      } catch (err) { toast(err.message, true); }
+    });
+
+    const addr = h("input", { type: "text", placeholder: "192.168.0.247", autocomplete: "off", spellcheck: "false", maxlength: 260 });
+    const code = h("textarea", { rows: 3, class: "mono", placeholder: "SPC1-…", autocomplete: "off", spellcheck: "false", maxlength: 700 });
+    const joinBtn = h("button", { class: "btn primary", type: "submit" }, t("cl.join"));
+    const joinForm = h("form", { class: "stack", style: "gap:10px" },
+      h("h3", {}, t("cl.join_h")), h("p", { class: "muted small", style: "margin:0" }, t("cl.join_text")),
+      field(t("cl.master_addr"), addr, t("cl.master_addr_hint")),
+      field(t("cl.code"), code, t("cl.code_hint")),
+      h("div", { class: "row" }, joinBtn));
+    joinForm.addEventListener("submit", async e => {
+      e.preventDefault();
+      if (!addr.value.trim() || !code.value.trim()) { toast(t("cl.join_missing"), true); return; }
+      if (!await confirmBox(t("cl.join_t"), t("cl.join_q"), t("cl.join"), true)) return;
+      try { done(await busy(joinBtn, () => api("POST", "/api/cluster/join", { address: addr.value.trim(), code: code.value }))); }
+      catch (err) { toast(err.message, true); }
+    });
+    return card(h("p", { class: "muted small", style: "margin:0 0 12px" }, t("cl.off")), capNote,
+      h("div", { class: "cluster-choice" }, masterForm, joinForm), h("div", { style: "margin-top:12px" }, manual));
+  }
+
+  const actions = h("div", { class: "row", style: "flex-wrap:wrap" });
+  const action = (label, cls, ask, url, showsCode) => {
+    const b = h("button", { class: "btn " + cls }, label);
+    b.addEventListener("click", async () => {
+      if (!await confirmBox(ask[0], ask[1], label, cls.includes("danger"))) return;
+      try {
+        const res = await busy(b, () => api("POST", url));
+        if (showsCode) await showCode(res.code, self);
+        done(res);
+      } catch (err) { toast(err.message, true); }
+    });
+    actions.append(b);
+  };
+  if (c.role === "primary") {
+    action(t("cl.new_code"), "", [t("cl.new_code"), c.enabled ? t("cl.new_code_q_paired") : t("cl.new_code_q")], "/api/cluster/code", true);
+    action(t("cl.end"), "danger", [t("cl.end"), t("cl.end_q", { vip: c.vip })], "/api/cluster/unpair");
+  } else {
+    action(t("cl.promote"), "", [t("cl.promote"), t("cl.promote_q")], "/api/cluster/promote", true);
+    action(t("cl.unpair"), "danger", [t("cl.unpair"), t("cl.unpair_q", { vip: c.vip })], "/api/cluster/unpair");
+  }
+
+  const notes = [capNote];
+  if (c.waiting) notes.push(h("div", { class: "note info" }, t("cl.waiting", { self })));
+  else if (c.state === "active") notes.push(h("p", { class: "muted small", style: "margin:0 0 10px" }, t("cl.hint_active", { n: c.sync_interval })));
   if (c.peer_version && c.peer_version !== c.version) notes.push(h("div", { class: "note warn" }, t("cl.version_diff", { peer: c.peer_version, own: c.version })));
-  if (c.last_error) notes.push(h("div", { class: "note bad" }, t("cl.error", { msg: c.last_error })));
+  if (c.last_error && c.enabled) notes.push(h("div", { class: "note bad" }, t("cl.error", { msg: c.last_error })));
+  const when = ts => ts ? fmtTime(ts) : t("cl.never");
+  const rows = [row(t("cl.state"), h("span", {}, clusterPill(c.state), " ", c.node)),
+    row(t("cl.role"), t("cl." + c.role)),
+    row(t("cl.vip"), c.vip_cidr),
+    row(t("cl.name"), c.name)];
+  if (c.enabled) {
+    rows.push(row(t("cl.partner"), h("span", {}, c.peer, " ", h("span", { class: "pill " + (c.peer_reachable ? "ok" : "bad") },
+        t(c.peer_reachable ? "cl.reachable" : "cl.unreachable")))),
+      row(t("cl.partner_state"), c.peer_state ? clusterPill(c.peer_state) : "–"),
+      row(t("cl.last_contact"), when(c.last_contact)));
+    // the active server gives its configuration; it only takes one after it was passive
+    if (c.last_sync || c.state !== "active") rows.push(row(t("cl.last_sync"), when(c.last_sync)));
+    rows.push(row(t("cl.interval"), t("cl.every_s", { n: c.sync_interval })));
+  }
   let report = null;
   if (c.last_report && c.last_report.length) {
-    report = h("details", { style: "margin-top:10px" }, h("summary", {}, t("cl.report")),
+    report = h("details", { style: "margin:0 0 12px" }, h("summary", {}, t("cl.report")),
       h("ul", { class: "small" }, c.last_report.map(r => h("li", {}, h("strong", {}, r.name), ": ",
         t("cl.act_" + r.action), r.message ? " – " + r.message : ""))));
   }
-  return h("div", { class: "card pad", id: "cluster" }, title, ...notes,
-    h("dl", { class: "meta", style: "display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:14px;margin:0" },
-      row(t("cl.state"), h("span", {}, clusterPill(c.state), " ", c.node)),
-      row(t("cl.role"), t("cl." + c.role)),
-      row(t("cl.vip"), c.vip_cidr),
-      row(t("cl.partner"), partner),
-      row(t("cl.partner_state"), c.peer_state ? clusterPill(c.peer_state) : "–"),
-      row(t("cl.last_contact"), when(c.last_contact)),
-      row(t("cl.last_sync"), when(c.last_sync)),
-      row(t("cl.interval"), t("cl.every_s", { n: c.sync_interval }))),
-    report, h("div", { style: "margin-top:10px" }, manual));
+  return card(...notes, grid(...rows), report, actions, h("div", { style: "margin-top:12px" }, manual));
+}
+
+/* The pairing code is shown once: it contains the shared key */
+function showCode(code, self) {
+  return new Promise(resolve => {
+    const box = h("textarea", { class: "mono code-box", rows: 4, readonly: true, spellcheck: "false" });
+    box.value = code;
+    const body = h("div", { class: "stack", style: "gap:10px" },
+      h("p", { style: "margin:0" }, t("cl.code_text", { self })),
+      box,
+      h("div", { class: "note warn", style: "margin:0" }, t("cl.code_secret")));
+    const d = dialog(t("cl.code_title"), body, [
+      h("button", { class: "btn", onclick: () => copy(code) }, icon("copy"), t("cl.copy")),
+      h("button", { class: "btn primary", onclick: () => d.close() }, t("common.ok"))]);
+    d.addEventListener("close", () => resolve());
+    box.addEventListener("focus", () => box.select());
+  });
+}
+
+// ------------------------------------------------------------------- help ---
+
+/* The manual (app/static/help/manual.<lang>.md), the same text as the PDF */
+const HELP_TOPICS = { redundancy: { de: "redundanz-zwei-server", en: "redundancy-two-servers" } };
+const HELP_PDF = { de: "SpoolCenter-Handbuch.pdf", en: "SpoolCenter-Manual.pdf" };
+
+function assetVersion() {
+  const s = document.querySelector('script[src*="app.js"]');
+  return s ? (new URL(s.src, location.href).searchParams.get("v") || "") : "";
+}
+
+function openHelp(topic) {
+  state.helpTopic = topic;
+  go("help");
+}
+
+async function pageHelp(main) {
+  const lang = HELP_PDF[state.lang] ? state.lang : "en";
+  const pdf = h("a", { class: "btn", href: "/static/help/" + HELP_PDF[lang], target: "_blank", rel: "noopener" }, icon("download"), t("help.pdf"));
+  let text;
+  try {
+    const r = await fetch(`/static/help/manual.${lang}.md?v=${assetVersion()}`, { credentials: "same-origin" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    text = await r.text();
+  } catch (e) {
+    main.replaceChildren(pageHead(t("help.title"), null, pdf), h("div", { class: "note bad" }, t("help.failed", { msg: e.message })));
+    return;
+  }
+  // the title of the manual is the page title here
+  const { html, headings } = MD.render(text.replace(/^# .*\n/, ""), { imgBase: "/static/help/" });
+  const article = h("article", { class: "manual card pad" });
+  article.innerHTML = html; // our own text, escaped by the renderer (see md.js)
+  const jump = id => { const el = article.querySelector("#" + CSS.escape(id)); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); };
+  const toc = h("nav", { class: "manual-toc", "aria-label": t("help.contents") }, h("strong", {}, t("help.contents")),
+    h("ol", {}, headings.filter(x => x.level === 2).map(x => h("li", {},
+      h("a", { href: "#help", onclick: e => { e.preventDefault(); jump(x.id); } }, x.text)))));
+  main.replaceChildren(pageHead(t("help.title"), t("help.lead"), pdf), h("div", { class: "manual-wrap" }, toc, article));
+  const topic = state.helpTopic && HELP_TOPICS[state.helpTopic];
+  state.helpTopic = null;
+  if (topic) {
+    // jump once the pictures above have their size, otherwise the chapter moves away again
+    const imgs = Array.from(article.querySelectorAll("img"));
+    imgs.forEach(i => { i.loading = "eager"; });
+    await Promise.all(imgs.map(i => i.decode().catch(() => {})));
+    const el = article.querySelector("#" + CSS.escape(topic[lang]));
+    if (el) el.scrollIntoView({ block: "start" });
+  }
 }
 
 initLang();
