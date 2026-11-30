@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.5.0 – 2026-11-30
+
 - Edit printer: the queue name can now be changed. CUPS cannot rename queues,
   so Spool Center creates the queue anew under the new name (same address,
   printer description and defaults), moves waiting jobs, keeps paused / not
