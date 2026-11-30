@@ -44,8 +44,9 @@ TEXT = {
         "removed": "REMOVED: $OldName",
         "remove_error": "ERROR removing $($OldName): $($_.Exception.Message)",
         "done": "Done, errors: $Errors",
-        "comment_registry": "# The script notes its printers with marker and address in the registry. Windows replaces\n"
-                            "# the printer comment with data from the printer, so the comment cannot be used for this.",
+        "comment_registry": "# The script notes its printers in the registry (one key per printer, value Entry = marker and\n"
+                            "# address). Windows replaces the printer comment with data from the printer, so the comment\n"
+                            "# cannot be used for this.",
         "comment_legacy": "# Otherwise Windows picks the default printer itself (\"last used\")",
         "comment_wait": "# Wait a moment in case the startup script is still installing the printer",
         "comment_cim": "# Printers are read, added and removed through their CIM classes: the printer cmdlets load a\n# generated module that PowerShell writes to its log as warnings.",
@@ -79,8 +80,9 @@ TEXT = {
         "removed": "ENTFERNT: $OldName",
         "remove_error": "FEHLER beim Entfernen: $($OldName): $($_.Exception.Message)",
         "done": "Fertig, Fehler: $Errors",
-        "comment_registry": "# Das Skript merkt sich seine Drucker mit Kennung und Adresse in der Registry. Den Kommentar\n"
-                            "# des Druckers ersetzt Windows durch Angaben vom Drucker, er taugt dafür nicht.",
+        "comment_registry": "# Das Skript merkt sich seine Drucker in der Registry (ein Schlüssel je Drucker, Wert Entry =\n"
+                            "# Kennung und Adresse). Den Kommentar des Druckers ersetzt Windows durch Angaben vom Drucker,\n"
+                            "# er taugt dafür nicht.",
         "comment_legacy": "# Sonst wählt Windows den Standarddrucker selbst (\"zuletzt verwendet\")",
         "comment_wait": "# Kurz warten, falls das Startskript den Drucker gerade erst anlegt",
         "comment_cim": "# Drucker werden über ihre CIM-Klassen gelesen, angelegt und entfernt: Die Drucker-Cmdlets laden\n# ein erzeugtes Modul, das PowerShell als Warnungen protokolliert.",
@@ -155,8 +157,8 @@ Write-Log "{t["start"]}"
 $Key = 'HKLM:\\SOFTWARE\\SpoolCenter\\Printers'
 if (-not (Test-Path -Path $Key)) {{ New-Item -Path $Key -Force | Out-Null }}
 $Known = @{{}}
-foreach ($n in @((Get-Item -Path $Key).Property)) {{
-    $Known[$n] = [string](Get-ItemPropertyValue -Path $Key -Name $n)
+foreach ($Sub in @(Get-ChildItem -Path $Key)) {{
+    $Known[$Sub.PSChildName] = [string](Get-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -ErrorAction SilentlyContinue).Entry
 }}
 $Installed = @(Get-CimInstance -ClassName Win32_Printer)
 
@@ -185,7 +187,8 @@ foreach ($p in $Printers) {{
         if (-not @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $p.Name }})) {{
             throw "{t["not_created"]}"
         }}
-        New-ItemProperty -Path $Key -Name $p.Name -Value $Entry -PropertyType String -Force | Out-Null
+        $Sub = New-Item -Path $Key -Name $p.Name -Force
+        New-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -Value $Entry -PropertyType String -Force | Out-Null
         Write-Log "{t["new"]}"
     }} catch {{
         $Errors++
@@ -199,7 +202,7 @@ if ($RemoveUnlisted) {{
         if ($Names -contains $OldName -or -not ("$($Known[$OldName])" -like "$Marker | *")) {{ continue }}
         try {{
             @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $OldName }}) | Remove-CimInstance
-            Remove-ItemProperty -Path $Key -Name $OldName
+            Remove-Item -LiteralPath (Join-Path $Key $OldName) -Recurse
             Write-Log "{t["removed"]}"
         }} catch {{
             $Errors++

@@ -392,10 +392,11 @@ def test_windows_script_recognises_its_printers_by_registry_not_comment():
     m = winscript.machine_script("Office", "192.0.2.5", [{"name": "A", "url": "http://s:631/printers/A"}], True)
     assert "$_.Comment" not in m and "Comment =" not in m
     assert "$Key = 'HKLM:\\SOFTWARE\\SpoolCenter\\Printers'" in m
-    assert "New-ItemProperty -Path $Key -Name $p.Name -Value $Entry -PropertyType String -Force" in m
+    assert "$Sub = New-Item -Path $Key -Name $p.Name -Force" in m
+    assert "New-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -Value $Entry -PropertyType String -Force" in m
     # recorded only after Windows really created the printer
     assert m.index("throw \"Windows did not create the printer\"") < m.index("New-ItemProperty")
-    assert "Remove-ItemProperty -Path $Key -Name $OldName" in m
+    assert "Remove-Item -LiteralPath (Join-Path $Key $OldName) -Recurse" in m
     # same rules as before: unknown printers stay untouched, an own printer that vanished comes back
     assert 'if (-not $Ours)' in m and "} elseif ($Ours) {" in m
 
@@ -408,3 +409,14 @@ def test_windows_scripts_avoid_select_first():
     for s in (m, u):
         assert "Select-Object" not in s
     assert "$existing = @($Installed | Where-Object { $_.Name -eq $p.Name })[0]" in m
+
+
+def test_windows_script_reads_registry_without_logged_errors():
+    # Get-ItemPropertyValue throws a terminating error for a missing value even with
+    # -ErrorAction SilentlyContinue (event 4100); "$obj.$name" and the word "Properties" are rated
+    # as suspicious - so one key per printer with the fixed value name "Entry"
+    m = winscript.machine_script("Office", "192.0.2.5", [{"name": "A", "url": "u"}], True)
+    assert "Get-ItemPropertyValue" not in m and "Properties" not in m and ".Property" not in m
+    assert ("Get-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -ErrorAction SilentlyContinue).Entry"
+            in m)
+    assert not re.search(r"\.\$[A-Za-z(]", m.replace('"', "'"))  # no member named through a variable
