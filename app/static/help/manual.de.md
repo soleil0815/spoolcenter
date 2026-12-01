@@ -23,6 +23,14 @@ Dieses Handbuch gibt es in der Weboberfläche unter **Hilfe** und als PDF (Knopf
 
 **Voraussetzungen:** ein Linux-Server oder NAS mit Docker. Spool Center braucht das Host-Netzwerk (Bonjour und die Druckerabfrage funktionieren sonst nicht). Die Ports **631** (Drucken) und **8631** (Weboberfläche) müssen frei sein; in der Firewall TCP 631 und 8631 sowie UDP 5353 (Bonjour) öffnen. Die Images gibt es für `linux/amd64` und `linux/arm64`.
 
+**Ressourcen** (gemessen in der automatischen Prüfung):
+
+| | Bedarf |
+|---|---|
+| Arbeitsspeicher | rund 50 MB im Betrieb. Plane **256 MB** ein, besser **512 MB**: Beim Umwandeln großer Druckaufträge (Ghostscript) braucht CUPS kurzzeitig deutlich mehr. |
+| Festplatte | Image rund **360 MB** (Download rund 120 MB). Der Datenordner `./data` bleibt klein – Datenbank, Druckerbeschreibungen und Protokolle zusammen wenige MB, mit vielen Aufträgen im Protokoll einige 10 MB (Dokumente selbst werden nach dem Druck nicht aufbewahrt). Dazu kommt Platz für wartende Druckaufträge: Halte **mindestens 1 GB frei**, die Diagnose warnt darunter. |
+| Prozessor | jeder 64-Bit-Prozessor (x86-64 oder ARM64); im Leerlauf praktisch keine Last. |
+
 **CUPS auf dem Server:** Ist CUPS schon installiert, muss es vollständig weg. Unter Debian/Ubuntu reicht es nicht, das Paket `cups` zu entfernen:
 
 ```sh

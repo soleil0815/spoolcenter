@@ -23,6 +23,14 @@ This manual is available in the web interface under **Help** and as a PDF (butto
 
 **Requirements:** a Linux server or NAS with Docker. Spool Center needs the host network (Bonjour and printer queries do not work otherwise). Ports **631** (printing) and **8631** (web interface) must be free; open TCP 631 and 8631 and UDP 5353 (Bonjour) in the firewall. Images exist for `linux/amd64` and `linux/arm64`.
 
+**Resources** (measured in the automatic tests):
+
+| | Needs |
+|---|---|
+| Memory | about 50 MB while running. Plan **256 MB**, better **512 MB**: converting large print jobs (Ghostscript) briefly needs considerably more. |
+| Disk | image about **360 MB** (download about 120 MB). The data folder `./data` stays small – database, printer descriptions and logs together a few MB, with many jobs in the log some tens of MB (documents themselves are not kept after printing). Add room for waiting print jobs: keep **at least 1 GB free**, the diagnostics warn below that. |
+| Processor | any 64-bit processor (x86-64 or ARM64); practically no load when idle. |
+
 **CUPS on the server:** If CUPS is already installed, it has to go completely. On Debian/Ubuntu removing the package `cups` is not enough:
 
 ```sh
