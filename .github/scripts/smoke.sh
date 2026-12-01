@@ -39,3 +39,8 @@ if [ "$owners" != spool ]; then
   echo "::error title=Smoke test::files in data/app not owned by spool after spoolcenter-diagnose: $owners"
   exit 1
 fi
+# resources after the smoke test (for the requirements in the manual)
+size=$(docker image inspect --format "{{.Size}}" "$img")
+mem=$(docker stats --no-stream --format '{{.MemUsage}}' "$name" 2>/dev/null || echo unknown)
+used=$(sudo du -sk "$data" 2>/dev/null | cut -f1 || echo 0)
+echo "::notice title=Resources::image $((size / 1048576)) MB, memory after smoke test: $mem, data folder $((used / 1024)) MB"
