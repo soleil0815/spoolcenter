@@ -6,6 +6,12 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Docker reported containers as "unhealthy" after updating from a version
+  before 0.7.0 with Watchtower, Dockhand or similar tools: they recreate the
+  container with its old settings, including the old health check, which asks
+  http://127.0.0.1:PORT/healthz and then failed on the HTTPS redirect. A plain
+  HTTP request for /healthz from the machine itself is answered again; all
+  other plain HTTP requests are still redirected to https://.
 - Diagnostic package: the driver of a queue set up from a driverless printer
   description named the printer's Bonjour address unchanged
   (driverless:ipps://NAME._ipps._tcp.local/); it is now anonymized like other
