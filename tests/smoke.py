@@ -123,6 +123,13 @@ r = raw.getresponse()
 if r.status != 301 or r.getheader("Location") != f"https://{host}/settings?tab=1":
     sys.exit(f"FAIL: plain HTTP got {r.status} {r.getheader('Location')}")
 raw.close()
+# health checks of old versions ask http://127.0.0.1:PORT/healthz without TLS: answered, not redirected
+raw = __import__("http.client", fromlist=["x"]).HTTPConnection(*host.split(":"), timeout=10)
+raw.request("GET", "/healthz")
+r = raw.getresponse()
+if host.startswith("127.0.0.1:") and (r.status != 200 or r.read() != b"ok"):
+    sys.exit(f"FAIL: plain /healthz from this machine got {r.status}")
+raw.close()
 if not all(c.secure for c in jar):
     sys.exit("FAIL: session cookie without Secure")
 

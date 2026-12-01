@@ -16,6 +16,7 @@ serve TLS and a redirect on one port). Pinned uvicorn version: see requirements.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import os
 import re
@@ -32,6 +33,12 @@ from . import applog, config, tls
 log = logging.getLogger("spoolcenter")
 PEEK_TIMEOUT = 15          # seconds a new connection may stay silent
 MAX_PENDING = 256          # connections still waiting for their first byte
+# Health checks of Spool Center before 0.7.0 ask http://127.0.0.1:PORT/healthz without TLS and follow
+# the redirect into a certificate error. Docker keeps that command in containers that are updated by
+# recreating them with their old settings (Watchtower, Dockhand …), so they would stay "unhealthy".
+# Such a request from this machine itself is therefore answered over plain HTTP; everything else
+# without TLS is still redirected.
+_PLAIN_HEALTH = re.compile(rb"(?:GET|HEAD) /healthz(?:[ ?])")
 
 
 class _Listener:
@@ -86,6 +93,19 @@ class _Redirect(asyncio.Protocol):
             + f"Location: https://{host}{path}\r\n".encode("latin-1")
             + b"Content-Length: 0\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n" + body)
         self.transport.close()
+
+
+def _plain_health_check(conn: socket.socket) -> bool:
+    """A plain HTTP request for /healthz from this machine itself (see _PLAIN_HEALTH)."""
+    try:
+        peer = ipaddress.ip_address(conn.getpeername()[0])
+        if isinstance(peer, ipaddress.IPv6Address) and peer.ipv4_mapped:
+            peer = peer.ipv4_mapped
+        if not peer.is_loopback:
+            return False
+        return _PLAIN_HEALTH.match(conn.recv(16, socket.MSG_PEEK)) is not None
+    except (OSError, ValueError):
+        return False
 
 
 class SpoolServer(Server):
@@ -143,6 +163,8 @@ class SpoolServer(Server):
                 # the current context: storing a certificate replaces it (app/tls.py)
                 await loop.connect_accepted_socket(create_protocol, conn, ssl=self.certs.context,
                                                    ssl_handshake_timeout=PEEK_TIMEOUT)
+            elif first and _plain_health_check(conn):
+                await loop.connect_accepted_socket(create_protocol, conn)
             elif first:
                 await loop.connect_accepted_socket(lambda: _Redirect(self.config.port), conn)
             else:

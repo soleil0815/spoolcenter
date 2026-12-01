@@ -26,6 +26,8 @@ if [ "$rc" != 0 ]; then
   exit 1
 fi
 docker exec "$name" sh -c 'printf "version: %s\n" "$SPOOLCENTER_VERSION"'
+# the health check of images before 0.7.0 – kept by containers recreated with their old settings
+docker exec "$name" python3 -c "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('WEB_PORT','8631'), timeout=8)"
 # the diagnostic package from the command line, and it must not change who owns the data
 docker exec "$name" spoolcenter-diagnose --lang en
 docker exec "$name" spoolcenter-diagnose --zip > "$data/diag.zip"
