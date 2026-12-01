@@ -84,6 +84,12 @@ names = sorted(p["name"] for p in call("GET", "/api/printers")["printers"])
 if names != ["ci-hp", "ci-ps", "ci-raw"]:
     sys.exit(f"FAIL: unexpected queues {names}")
 
+step("generic PostScript queue reports manufacturer and model (Windows needs them)")
+with open(os.path.join(DATA, "cups", "ppd", "ci-ps.ppd"), encoding="latin-1") as f:
+    ids = [ln.strip() for ln in f if ln.startswith("*1284DeviceID")]
+if ids != ['*1284DeviceID: "MFG:Generic;MDL:PostScript Printer;CMD:PS;"']:
+    sys.exit(f"FAIL: device ID not completed: {ids}")
+
 step("defaults, driver change, sharing, pause/resume")
 opts = call("GET", "/api/printers/ci-hp/options")
 if opts["defaults"].get("media") != "iso_a4_210x297mm":

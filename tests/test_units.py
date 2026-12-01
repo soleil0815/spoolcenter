@@ -469,14 +469,14 @@ def test_cups_runs_only_known_programs(monkeypatch):
 class _RenameCups(Cups):
     """Cups with a fake queue list; records the commands instead of running them."""
 
-    def __init__(self, queues, ppd="*PPD-Adobe: \"4.3\"\n"):
+    def __init__(self, queues, ppd=b"*PPD-Adobe: \"4.3\"\n*ModelName: \"Gr\xfcn 1\"\n"):
         super().__init__("/tmp/none.sock")
         self.queues, self.ppd, self.calls, self.ppd_file = queues, ppd, [], ""
 
     def printers(self):
         return [dict(q) for q in self.queues]
 
-    def get_ppd(self, name):
+    def get_ppd_bytes(self, name):
         return self.ppd
 
     def _run(self, args, timeout=30):
@@ -484,8 +484,8 @@ class _RenameCups(Cups):
         if args[0] == "lpadmin" and args[2] not in [q["name"] for q in self.queues] and "-v" in args:
             if "-P" in args and self.ppd_file:  # the copied description exists while lpadmin runs
                 assert args[args.index("-P") + 1] == self.ppd_file
-                with open(self.ppd_file, encoding="utf-8") as f:
-                    assert f.read() == self.ppd
+                with open(self.ppd_file, "rb") as f:
+                    assert f.read() == self.ppd  # byte for byte, also when it is not UTF-8
             self.queues.append({**self.queues[0], "name": args[2]})
         if args[0] == "lpadmin" and args[1] == "-x":
             self.queues = [q for q in self.queues if q["name"] != args[2]]
@@ -582,3 +582,96 @@ def test_overview_defaults_are_read_once_per_configuration(tmp_path, monkeypatch
     main.config_changed()
     assert main.queue_defaults("seminar") == {"sides": "two-sided-long-edge"}  # last known values
     assert main.queue_defaults("unknown") == {}
+
+
+# --- device ID for Windows ---
+
+GENERIC = ('*PPD-Adobe: "4.3"\n*Manufacturer: "Generic"\n*ModelName: "Generic PostScript Printer"\n'
+           '*1284DeviceID: "CMD:PS;"\n*NickName: "Generic PostScript Printer"\n*DefaultDuplex: None\n')
+
+
+def test_device_id_gets_manufacturer_and_model():
+    from app.cups import complete_device_id
+    out = complete_device_id(GENERIC)
+    assert '*1284DeviceID: "MFG:Generic;MDL:PostScript Printer;CMD:PS;"\n' in out
+    assert out.count("1284DeviceID") == 1 and out.replace(
+        '"MFG:Generic;MDL:PostScript Printer;CMD:PS;"', '"CMD:PS;"') == GENERIC  # nothing else changes
+    assert complete_device_id(out) is None                                        # once is enough
+
+
+def test_device_id_complete_ones_stay_and_missing_line_is_added():
+    from app.cups import complete_device_id
+    full = '*PPD-Adobe: "4.3"\n*ModelName: "Lexmark MB2236"\n*1284DeviceID: "MANUFACTURER:Lexmark;MODEL:MB2236;"\n'
+    assert complete_device_id(full) is None
+    no_line = '*PPD-Adobe: "4.3"\r\n*ModelName: "Lexmark MB2236"\r\n*NickName: "x"\r\n'
+    out = complete_device_id(no_line)
+    assert out.splitlines(keepends=True)[2] == '*1284DeviceID: "MFG:Lexmark;MDL:MB2236;"\r\n'
+    # only the model missing: the manufacturer that is there stays, other fields keep their order
+    part = '*Manufacturer: "HP"\n*ModelName: "HP LaserJet 4000"\n*1284DeviceID: "MFG:Hewlett-Packard;CMD:PJL,PCL;CLS:PRINTER;"\n'
+    assert '"MFG:Hewlett-Packard;MDL:LaserJet 4000;CMD:PJL,PCL;CLS:PRINTER;"' in complete_device_id(part)
+
+
+def test_device_id_values_are_cleaned_and_odd_files_left_alone():
+    from app.cups import complete_device_id
+    odd = '*ModelName: "Brand; X:1\tY"\n'
+    assert '*1284DeviceID: "MFG:Brand;MDL:X 1 Y;"' in complete_device_id(odd)
+    assert complete_device_id('*PPD-Adobe: "4.3"\n*DefaultDuplex: None\n') is None  # nothing to build it from
+    assert '"MFG:Generic;MDL:Generic;"' in complete_device_id('*ModelName: "Generic"\n')  # one word: both
+    multi = '*ModelName: "A B"\n*1284DeviceID: "CMD:PS;\nCLS:PRINTER;"\n'
+    assert complete_device_id(multi) is None                                     # spread over lines
+
+
+class _IdCups(Cups):
+    def __init__(self, ppd, exists=True, ppd_file=""):
+        super().__init__("/tmp/none.sock")
+        self.ppd, self.exists, self.calls, self.written, self.ppd_file = ppd, exists, [], b"", ppd_file
+
+    def get_ppd_bytes(self, name):
+        return self.ppd
+
+    def _exists(self, name):
+        return self.exists
+
+    def _run(self, args, timeout=30):
+        self.calls.append(list(args))
+        if "-P" in args and self.ppd_file:  # the new description exists while lpadmin runs
+            assert args[args.index("-P") + 1] == self.ppd_file
+            with open(self.ppd_file, "rb") as f:
+                self.written = f.read()
+        return ""
+
+
+def test_complete_device_id_rewrites_the_description_byte_exact(tmp_path, monkeypatch):
+    from app import cups as cups_mod
+    ppd = GENERIC.encode() + b'*OpenUI *Option1/Fach f\xfcr Papier: PickOne\n'  # Latin-1, not UTF-8
+    c = _IdCups(ppd, ppd_file=str(tmp_path / "new.ppd"))
+    monkeypatch.setattr(cups_mod.tempfile, "mkstemp",
+                        lambda **kw: (os.open(c.ppd_file, os.O_WRONLY | os.O_CREAT, 0o600), c.ppd_file))
+    assert c.complete_device_id("seminar") is True
+    assert c.calls == [["lpadmin", "-p", "seminar", "-P", c.ppd_file]]
+    assert c.written == ppd.replace(b'"CMD:PS;"', b'"MFG:Generic;MDL:PostScript Printer;CMD:PS;"')
+    assert not (tmp_path / "new.ppd").exists()                     # temporary copy removed
+    for quiet in (_IdCups(None), _IdCups(c.written), _IdCups(ppd, exists=False)):
+        assert quiet.complete_device_id("seminar") is False and quiet.calls == []
+
+
+def test_new_queue_and_driver_change_complete_the_device_id(tmp_path, monkeypatch):
+    from app import cups as cups_mod
+    c = _IdCups(GENERIC.encode(), ppd_file=str(tmp_path / "new.ppd"))
+    monkeypatch.setattr(cups_mod.tempfile, "mkstemp",
+                        lambda **kw: (os.open(c.ppd_file, os.O_WRONLY | os.O_CREAT, 0o600), c.ppd_file))
+    monkeypatch.setattr(c, "printers", lambda: [])
+    monkeypatch.setattr(c, "apply_defaults", lambda name, d: [])
+    c.add("seminar", "Seminarraum 2", "", "socket://192.0.2.50:9100", "postscript", True, {})
+    assert [a[:4] for a in c.calls] == [["lpadmin", "-p", "seminar", "-v"], ["lpadmin", "-p", "seminar", "-P"]]
+    c.calls.clear()
+    c.change_driver("seminar", "raw", "", "socket://192.0.2.50:9100")
+    assert c.calls == [["lpadmin", "-p", "seminar", "-m", "raw"]]  # raw: no description to complete
+
+    def broken(args, timeout=30):
+        if "-P" in args:
+            raise CupsError("tool_failed")
+        return ""
+    c.calls.clear()
+    monkeypatch.setattr(c, "_run", broken)
+    c.change_driver("seminar", "postscript", "", "socket://192.0.2.50:9100")  # still succeeds

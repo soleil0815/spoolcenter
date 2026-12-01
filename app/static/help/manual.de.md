@@ -61,6 +61,8 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Treiber nach Modell:** Für ältere Drucker lassen sich die installierten Treiber nach Modell durchsuchen, auch der HP-Treiber hpcups für praktisch alle HP-Drucker. Den Treiber kannst du später wechseln, ohne die Warteschlange neu anzulegen.
 
+**Welcher Treiber?** Am besten treiberlos, wenn der Drucker es vollständig kann: Er meldet dann selbst Fächer, Duplex und Formate. Sonst ein Treiber nach Modell. **PostScript** (allgemein) ist die Notlösung: Er kennt keine Duplexeinheit und keine Fächer – Windows bietet für so einen Drucker kein beidseitiges Drucken an.
+
 **Eine Warteschlange pro Fach:** Voreinstellungen (Fach, Format, Duplex, Farbe) gelten pro Warteschlange. Die Übersicht zeigt sie bei jedem Drucker unter **Standardwerte** – so siehst du ohne Bearbeiten, ob ein Drucker z. B. beidseitig oder schwarzweiß druckt. Steht ein Wert auf „Druckervorgabe“, erscheint dort, was der Treiber vorgibt. Für einen Drucker kannst du mehrere Warteschlangen anlegen, z. B. „Kyocera Fach 2 – Farbe – Duplex“ – über **Weitere Aktionen → Weitere Warteschlange für dieses Gerät …**.
 
 **Freigabe:** Der Schalter **Im Netz freigegeben** macht die Warteschlange für die Clients sichtbar. Freigegebene Drucker kündigt Spool Center per Bonjour/AirPrint an. Nicht freigegebene Warteschlangen nehmen keine Aufträge aus dem Netz an.
@@ -318,6 +320,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Macs und iPhones finden keine Drucker | Drucker freigegeben? Gleiches Subnetz? UDP 5353 offen? Läuft auf dem Server ein eigener avahi-daemon, `BONJOUR=host` setzen. |
 | „Der Drucker liefert nicht alle Angaben für den treiberlosen Betrieb“ | AirPrint in der Weboberfläche des Druckers einschalten (manche Drucker liefern die Angaben nur damit) – oder „PostScript“ bzw. einen Treiber nach Modell wählen. |
 | „Der Drucker antwortet weder per IPP noch per Rohdruck“ | Adresse prüfen, Drucker eingeschaltet? Firewall zwischen Server und Drucker (TCP 631, 9100)? |
+| Windows meldet beim Einrichten „Der angegebene Drucker ist bereits vorhanden“, obwohl es den Drucker nicht gibt | Windows braucht Hersteller und Modell in der Gerätekennung des Druckers; dem allgemeinen PostScript-Treiber fehlen sie. Spool Center ergänzt sie selbst – bei bestehenden Druckern einmal beim ersten Start nach dem Update. Danach das Skript einfach noch einmal laufen lassen. |
 | Windows-Skript richtet nichts ein | Als Computer-Startskript bzw. im Systemkontext ausführen. Protokoll unter `%ProgramData%\SpoolCenter\` ansehen. |
 | Einrichtungscode verloren | Er steht im Protokoll des Containers (Zeile mit „setup code“) und in `data/app/setup-code.txt`. |
 | Admin-Passwort vergessen | Mit Active Directory anmelden und es unter **Einstellungen** ändern. Ohne Active Directory: Sicherung herunterladen (falls noch eine Sitzung offen ist), Container stoppen, `data/app/spoolcenter.db` entfernen, Container starten und mit dem neuen Einrichtungscode ein Admin-Konto anlegen. Die Warteschlangen in CUPS bleiben erhalten; Einstellungen und Vorlagen kommen mit „Sicherung einspielen“ zurück. |

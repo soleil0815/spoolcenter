@@ -108,6 +108,31 @@ def _warm_drivers() -> None:
         pass
 
 
+def _complete_device_ids() -> None:
+    """Once after the start: queues created by older versions may lack manufacturer / model in their
+    device ID, which Windows needs to set them up (see cups.complete_device_id)."""
+    for _ in range(90):
+        if CUPS.alive():
+            break
+        if _stop.wait(2):
+            return
+    else:
+        return
+    try:
+        printers = CUPS.printers()
+    except CupsError:
+        return
+    for p in printers:
+        if p["is_class"] or _stop.is_set():
+            continue
+        try:
+            with MIRROR_LOCK:  # not while the standby server is copying queues
+                if CUPS.complete_device_id(p["name"]):
+                    log.info("Printer %s: manufacturer and model added to the device ID", p["name"])
+        except CupsError as exc:
+            log.warning("Printer %s: device ID not completed (%s)", p["name"], exc.key)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     code = AUTH.ensure_setup_code()
@@ -118,6 +143,7 @@ async def lifespan(_app: FastAPI):
         log.warning("=" * 60)
     threading.Thread(target=_poller, name="poller", daemon=True).start()
     threading.Thread(target=_warm_drivers, name="drivers", daemon=True).start()
+    threading.Thread(target=_complete_device_ids, name="device-ids", daemon=True).start()
     c = CLUSTER.get()
     if c.configured:
         log.info("Redundancy: %s server, partner %s, floating address %s",

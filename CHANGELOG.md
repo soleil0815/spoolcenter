@@ -6,6 +6,17 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Windows could not set up a printer with the generic PostScript driver and
+  reported the misleading "The printer already exists": its device ID lacked
+  manufacturer and model, which Windows needs. Spool Center now adds them to
+  the printer description when a queue is created, its driver is changed or
+  it is reread – and once at start for existing queues. Defaults, address
+  and the printer's UUID stay as they are.
+- Renaming a queue copies its printer description byte for byte (non-UTF-8
+  descriptions of some manufacturers were altered before).
+- Printer card: the actions menu is no longer cut off at the bottom of the
+  card; near the bottom of the window it opens upwards (#17).
+
 ## 0.7.0 – 2026-12-01
 
 - HTTPS for the web interface on port 8631, no reverse proxy needed. Plain

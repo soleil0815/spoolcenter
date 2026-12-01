@@ -172,6 +172,65 @@ def ppd_to_ipp(ppd_text: str) -> tuple[dict[str, str], dict[str, list[str]]]:
     return defaults, avail
 
 
+_PPD_STRING_RE = re.compile(r'^\*(1284DeviceID|Manufacturer|ModelName|NickName)\s*:\s*"([^"]*)"\s*$')
+
+
+def _id_value(text: str) -> str:
+    """A value for the device ID: no field separators, no control characters, short."""
+    text = re.sub(r"[;:\"\x00-\x1f\x7f]", " ", text)
+    return " ".join(text.split())[:64].strip()
+
+
+def complete_device_id(ppd_text: str) -> str | None:
+    """Adds manufacturer and model to the device ID of a printer description, if they are missing.
+
+    CUPS reports the *1284DeviceID of the PPD as printer-device-id. Windows builds the hardware ID
+    of an IPP printer from MFG and MDL; without them ("CMD:PS;" of the generic PostScript driver)
+    setting up the printer fails with the misleading "The printer already exists". Returns the
+    changed text, or None if nothing needs to change (or nothing sensible can be added).
+    Existing fields stay as they are.
+    """
+    lines = ppd_text.splitlines(keepends=True)
+    found: dict[str, tuple[int, str]] = {}
+    for i, line in enumerate(lines):
+        m = _PPD_STRING_RE.match(line.rstrip("\r\n"))
+        if m and m.group(1) not in found:
+            found[m.group(1)] = (i, m.group(2))
+    if any(ln.startswith("*1284DeviceID") for ln in lines) and "1284DeviceID" not in found:
+        return None  # spread over several lines or unusual: leave it alone
+    fields: list[tuple[str, str]] = []
+    for part in found.get("1284DeviceID", (0, ""))[1].split(";"):
+        key, sep, value = part.partition(":")
+        if sep and key.strip():
+            fields.append((key.strip(), value.strip()))
+    known = {k.upper(): v for k, v in fields if v}
+    mfg = known.get("MFG") or known.get("MANUFACTURER")
+    mdl = known.get("MDL") or known.get("MODEL")
+    if mfg and mdl:
+        return None
+    model = _id_value(found.get("ModelName", (0, ""))[1] or found.get("NickName", (0, ""))[1])
+    maker = _id_value(found.get("Manufacturer", (0, ""))[1])
+    if not maker and model:
+        maker = model.split(" ", 1)[0]
+    if model and maker and model.lower().startswith(maker.lower() + " "):
+        model = model[len(maker) + 1:].strip()
+    mfg, mdl = mfg or maker, mdl or model
+    if not mfg or not mdl:
+        return None
+    rest = [(k, v) for k, v in fields if k.upper() not in ("MFG", "MANUFACTURER", "MDL", "MODEL")]
+    value = "".join(f"{k}:{v};" for k, v in [("MFG", mfg), ("MDL", mdl), *rest])
+    eol = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+    new_line = f'*1284DeviceID: "{value}"{eol}'
+    if "1284DeviceID" in found:
+        lines[found["1284DeviceID"][0]] = new_line
+    else:
+        anchor = found.get("ModelName") or found.get("NickName")
+        if anchor is None:
+            return None
+        lines.insert(anchor[0] + 1, new_line)
+    return "".join(lines)
+
+
 def parse_lpinfo(output: str) -> list[tuple[str, str]]:
     """'drv:///hpcups.drv/hp-laserjet_1320.ppd HP LaserJet 1320 Series, hpcups 3.x' → (name, description)."""
     result = []
@@ -406,7 +465,17 @@ class Cups:
                 except CupsError:
                     pass
             raise
-        return self.apply_defaults(name, defaults) if driver != "raw" else []
+        if driver == "raw":
+            return []
+        self._complete_device_id_quietly(name)
+        return self.apply_defaults(name, defaults)
+
+    def _complete_device_id_quietly(self, name: str) -> None:
+        # The queue works without it: a failure here must not fail creating it
+        try:
+            self.complete_device_id(name)
+        except CupsError:
+            pass
 
     def modify(self, name: str, display: str, location: str, shared: bool,
                defaults: dict[str, str]) -> list[str]:
@@ -435,12 +504,12 @@ class Cups:
         cur = next((p for p in self.printers() if p["name"] == old), None)
         if cur is None:
             raise CupsError("not_found", status=404)
-        ppd = self.get_ppd(old)
+        ppd = self.get_ppd_bytes(old)
         tmp = ""
         try:
             if ppd:
                 fd, tmp = tempfile.mkstemp(prefix="sc-rename-", suffix=".ppd")
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                with os.fdopen(fd, "wb") as f:
                     f.write(ppd)
                 model = ["-P", tmp]
             else:
@@ -478,19 +547,50 @@ class Cups:
         self._check_name(name)
         model = self._model_arg(driver, ppd, uri)
         self._run(["lpadmin", "-p", name, "-m", model], timeout=90)
+        if driver != "raw":
+            self._complete_device_id_quietly(name)
 
     def get_ppd(self, name: str) -> str | None:
+        data = self.get_ppd_bytes(name)
+        return data.decode("utf-8", "replace") if data is not None else None
+
+    def get_ppd_bytes(self, name: str) -> bytes | None:
+        """The printer description exactly as stored (PPD files are often not UTF-8)."""
         self._check_name(name)
         conn = ipp._UnixHTTPConnection(self.socket, 10)
         try:
             conn.request("GET", f"/printers/{name}.ppd", headers={"Host": "localhost"})
             resp = conn.getresponse()
             data = resp.read(4 * 1024 * 1024)
-            return data.decode("utf-8", "replace") if resp.status == 200 else None
+            return data if resp.status == 200 else None
         except (OSError, http.client.HTTPException) as exc:
             raise CupsError("cups_unreachable", status=503, detail=str(exc)) from exc
         finally:
             conn.close()
+
+    def _set_ppd(self, name: str, data: bytes) -> None:
+        fd, tmp = tempfile.mkstemp(prefix="sc-ppd-", suffix=".ppd")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            self._run(["lpadmin", "-p", name, "-P", tmp], timeout=60)
+        finally:
+            os.remove(tmp)
+
+    def complete_device_id(self, name: str) -> bool:
+        """Adds a missing manufacturer / model to the device ID of the queue (see complete_device_id).
+        Returns True if the printer description was changed."""
+        data = self.get_ppd_bytes(name)
+        if data is None:
+            return False  # raw queue: no description
+        # latin-1 maps every byte to one character and back: the rest of the file stays byte-identical
+        new = complete_device_id(data.decode("latin-1"))
+        if new is None:
+            return False
+        if not self._exists(name):
+            return False  # removed meanwhile: "lpadmin -p … -P" would create it again
+        self._set_ppd(name, new.encode("latin-1"))
+        return True
 
     def options(self, name: str) -> dict[str, Any]:
         """Current defaults and possible values of a queue."""
