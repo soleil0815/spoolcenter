@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.7.1 – 2026-12-01
+
 - Windows could not set up a printer with the generic PostScript driver and
   reported the misleading "The printer already exists": its device ID lacked
   manufacturer and model, which Windows needs. Spool Center now adds them to
