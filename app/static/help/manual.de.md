@@ -23,6 +23,14 @@ Dieses Handbuch gibt es in der Weboberfläche unter **Hilfe** und als PDF (Knopf
 
 **Voraussetzungen:** ein Linux-Server oder NAS mit Docker. Spool Center braucht das Host-Netzwerk (Bonjour und die Druckerabfrage funktionieren sonst nicht). Die Ports **631** (Drucken) und **8631** (Weboberfläche) müssen frei sein; in der Firewall TCP 631 und 8631 sowie UDP 5353 (Bonjour) öffnen. Die Images gibt es für `linux/amd64` und `linux/arm64`.
 
+**Ressourcen** (gemessen in der automatischen Prüfung):
+
+| | Bedarf |
+|---|---|
+| Arbeitsspeicher | rund 50 MB im Betrieb. Plane **256 MB** ein, besser **512 MB**: Beim Umwandeln großer Druckaufträge (Ghostscript) braucht CUPS kurzzeitig deutlich mehr. |
+| Festplatte | Image rund **360 MB** (Download rund 120 MB). Der Datenordner `./data` bleibt klein – Datenbank, Druckerbeschreibungen und Protokolle zusammen wenige MB, mit vielen Aufträgen im Protokoll einige 10 MB (Dokumente selbst werden nach dem Druck nicht aufbewahrt). Dazu kommt Platz für wartende Druckaufträge: Halte **mindestens 1 GB frei**, die Diagnose warnt darunter. |
+| Prozessor | jeder 64-Bit-Prozessor (x86-64 oder ARM64); im Leerlauf praktisch keine Last. |
+
 **CUPS auf dem Server:** Ist CUPS schon installiert, muss es vollständig weg. Unter Debian/Ubuntu reicht es nicht, das Paket `cups` zu entfernen:
 
 ```sh
@@ -57,7 +65,7 @@ docker compose logs spoolcenter | grep "setup code"
 3. Spool Center fragt den Drucker per IPP ab und zeigt Modell, Farbe, Duplex und Papierzufuhren. Antwortet er nur auf Port 9100 (Rohdruck, z. B. ein Drucker am Router), wählst du einen Treiber nach Modell.
 4. **Anzeigename** (so heißt der Drucker auf den Clients), **Warteschlangenname** (Teil der Adresse, ohne Leerzeichen) und **Standort** eintragen, Voreinstellungen wählen und **Anlegen** klicken.
 
-**Ohne Treiber (IPP Everywhere):** Moderne Drucker brauchen keinen Herstellertreiber. Spool Center wählt dann „treiberlos“ – das ist die beste Wahl, wenn der Drucker es kann. Manche Drucker liefern die dafür nötigen Angaben nur mit eingeschaltetem **AirPrint** (z. B. kleinere Lexmark-Modelle wie der MB2236adw, größere wie der XC9235 auch ohne). Meldet Spool Center „Der Drucker liefert nicht alle Angaben für den treiberlosen Betrieb“, schalte AirPrint in der Weboberfläche des Druckers ein – oder wähle **PostScript**, das fast alle Laserdrucker können.
+**Ohne Treiber (IPP Everywhere):** Moderne Drucker brauchen keinen Herstellertreiber. Spool Center wählt dann „treiberlos“ – das ist die beste Wahl, wenn der Drucker es kann. Manche Drucker liefern die dafür nötigen Angaben nur mit eingeschaltetem **AirPrint** (z. B. kleinere Lexmark-Modelle wie der MB2236adw, größere wie der XC9235 auch ohne). Meldet Spool Center „Der Drucker liefert nicht alle Angaben für den treiberlosen Betrieb“, schalte AirPrint in der Weboberfläche des Druckers ein – oder wähle unter **Treiber nach Modell** den Eintrag „…, driverless, cups-filters“ bzw. **PostScript**, das fast alle Laserdrucker können (siehe **Erfahrungen mit Druckermodellen**).
 
 **Treiber nach Modell:** Für ältere Drucker lassen sich die installierten Treiber nach Modell durchsuchen, auch der HP-Treiber hpcups für praktisch alle HP-Drucker. Den Treiber kannst du später wechseln, ohne die Warteschlange neu anzulegen.
 
@@ -84,6 +92,33 @@ docker compose logs spoolcenter | grep "setup code"
 | Linux | per Bonjour oder mit `ipp://server:631/printers/NAME` |
 
 Die Adresse für die Clients steht bei jedem Drucker und lässt sich kopieren. Bonjour reicht nur bis zur Grenze des Subnetzes. In anderen VLANs oder im Gäste-WLAN fügst du die Drucker über ihre Adresse hinzu.
+
+## Erfahrungen mit Druckermodellen
+
+Was sich mit echten Geräten gezeigt hat – nur Erprobtes. Andere Modelle derselben Hersteller verhalten sich oft ähnlich, aber nicht zwingend gleich.
+
+### Lexmark XC9235 (Farblaser)
+
+**Treiberlos**, auch mit ausgeschaltetem AirPrint am Drucker. Fächer, Duplex, Formate und Farbe meldet der Drucker selbst.
+
+### Lexmark MB2236adw (Schwarzweiß-Multifunktionsgerät)
+
+- **Treiberlos** klappt nur mit eingeschaltetem AirPrint am Drucker.
+- Mit ausgeschaltetem AirPrint: **Treiber nach Modell**, Suche „MB2236“, Eintrag **„Lexmark MB2236adw, driverless, cups-filters“**. Damit gibt es Duplex unter Windows und am Mac.
+- **PostScript** (allgemein) druckt auch, aber nur einseitig und ohne Fächerauswahl.
+
+### HP LaserJet 1320 am Router (Fritzbox, Port 9100)
+
+- Der Drucker kann kein IPP. Anschluss **Socket** (Port 9100), dazu **Treiber nach Modell**: Suche „1320“, Eintrag **„HP LaserJet 1320 Series, hpcups“**. Damit bietet Windows beidseitigen Druck an (lange und kurze Seite).
+- **Mac:** Über Bonjour hinzugefügt, nimmt der Mac den allgemeinen PostScript-Treiber. Dann einmal unter *Systemeinstellungen → Drucker & Scanner → Drucker → Optionen & Füllstände → Optionen* die **Duplexeinheit** einschalten; danach steht „Doppelseitig“ im Druckdialog. Alternativ im Reiter **IP** hinzufügen: Adresse des Spool-Center-Servers, Protokoll **AirPrint**, Warteschlange `printers/NAME`. Dann übernimmt der Mac den Treiber von Spool Center, und Duplex ist gleich da.
+- **iPhone und iPad** drucken per AirPrint über Spool Center, obwohl der Drucker selbst kein AirPrint kann.
+
+### Allgemein
+
+- **Treiberliste:** Einträge mit „driverless“ erzeugt Spool Center aus den Angaben des Druckers – heruntergeladen wird nichts. Sie erscheinen deshalb **nur, wenn der Drucker eingeschaltet und erreichbar ist**. Nach dem Speichern liegt die Beschreibung fest in der Warteschlange, danach darf der Drucker auch aus sein. Feste Treiber wie hpcups oder PostScript stehen immer in der Liste. Herstellereigene Linux-Treiber (z. B. von Lexmark) sind bewusst nicht im Image – sie würden es stark vergrößern.
+- **Treiber gewechselt:** Die Windows-Skripte neu erzeugen und laufen lassen. Sie richten den Drucker auf den Rechnern selbst neu ein, löschen musst du nichts. Ausnahme: Drucker, die von Hand hinzugefügt wurden (*Drucker hinzufügen* oder `Add-Printer`), fasst das Skript nicht an – die vorher entfernen.
+- **Mac nach einem Treiberwechsel:** Der Mac merkt sich die alte Einrichtung. Den Drucker in den Systemeinstellungen löschen und neu hinzufügen.
+- **Windows meldet „Der angegebene Drucker ist bereits vorhanden“**, obwohl es den Drucker nicht gibt: Der Warteschlange fehlten Hersteller und Modell in der Gerätekennung (betraf den allgemeinen PostScript-Treiber). Seit Version 0.7.1 ergänzt Spool Center sie selbst.
 
 ## Aufträge
 

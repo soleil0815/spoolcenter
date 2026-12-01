@@ -98,7 +98,11 @@ vulnerabilities every day. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ### Requirements
 
-- Linux server or NAS with Docker (host networking is required).
+- Linux server or NAS with Docker (host networking is required), any 64-bit CPU
+  (x86-64 or ARM64).
+- About 50 MB of memory while running – plan 256 MB, better 512 MB, because
+  converting large print jobs briefly needs more. Disk: about 360 MB for the
+  image, a few to some tens of MB for `./data`, and at least 1 GB free for waiting print jobs.
 - Ports **631** (printing) and **8631** (web interface) must be free. If
   CUPS is installed on the server, remove it completely – on Debian/Ubuntu
   removing the package `cups` is not enough:

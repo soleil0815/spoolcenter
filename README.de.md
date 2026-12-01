@@ -100,7 +100,12 @@ veröffentlichte Image wird täglich auf bekannte Schwachstellen geprüft. Ände
 
 ### Voraussetzungen
 
-- Linux-Server oder NAS mit Docker (Host-Netzwerk ist nötig).
+- Linux-Server oder NAS mit Docker (Host-Netzwerk ist nötig), beliebiger
+  64-Bit-Prozessor (x86-64 oder ARM64).
+- Rund 50 MB Arbeitsspeicher im Betrieb – 256 MB einplanen, besser 512 MB, weil
+  das Umwandeln großer Druckaufträge kurzzeitig mehr braucht. Festplatte: rund
+  360 MB für das Image, wenige bis einige 10 MB für `./data` und mindestens 1 GB frei für
+  wartende Druckaufträge.
 - Die Ports **631** (Drucken) und **8631** (Weboberfläche) müssen frei sein.
   Ist CUPS auf dem Server installiert, muss es vollständig weg – unter
   Debian/Ubuntu reicht es nicht, das Paket `cups` zu entfernen:
