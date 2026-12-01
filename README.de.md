@@ -74,7 +74,7 @@ docker compose up -d
 docker compose logs spoolcenter | grep "setup code"
 ```
 
-Danach `http://SERVER-IP:8631` öffnen, den Einrichtungscode eingeben und das
+Danach `https://SERVER-IP:8631` öffnen (der Browser warnt einmal vor dem selbst signierten Zertifikat), den Einrichtungscode eingeben und das
 Admin-Konto anlegen. Der Code steht auch in `data/app/setup-code.txt` und wird
 ungültig, sobald der Admin angelegt ist.
 
@@ -161,6 +161,7 @@ Alle Werte mit Erklärung stehen in `.env.example`. Die wichtigsten:
 | `JOB_HISTORY` | 30d | Aufbewahrung des Protokolls |
 | `PAPER_SIZE` | a4 | Standardpapier für neue Warteschlangen (`a4`, `letter`, leer) |
 | `POLL_INTERVAL` | 300 | Abfrage der Füllstände in Sekunden |
+| `WEB_HTTPS` | true | HTTPS auf dem Webport; `false` nur hinter einem Reverse Proxy, der TLS macht |
 | `TRUST_PROXY` | false | hinter einem Reverse Proxy auf `true` setzen |
 | `LDAP_*` | leer | Active Directory, siehe unten |
 
@@ -178,9 +179,16 @@ eingeschlossen. Passwörter gehen nur verschlüsselt zum Domänencontroller
 (`ldaps://` oder `LDAP_STARTTLS=true`). Bei einer eigenen Zertifizierungsstelle
 die CA-Datei nach `data/` legen und `LDAP_CA_FILE=/data/firma-ca.pem` setzen.
 
-### Hinter einem Reverse Proxy
+### HTTPS
 
-Spool Center selbst spricht HTTP. Für HTTPS einen Reverse Proxy davorsetzen und
+Die Weboberfläche spricht HTTPS auf Port 8631 – ohne Reverse Proxy.
+`http://` auf demselben Port wird auf `https://` umgeleitet. Solange kein
+eigenes Zertifikat hinterlegt ist, nimmt Spool Center ein selbst signiertes
+(und erneuert es selbst). Unter *Einstellungen → HTTPS-Zertifikat* hinterlegst
+du dein eigenes: PEM oder DER mit Schlüssel (ein verschlüsselter Schlüssel mit
+seinem Passwort) oder eine `.pfx`/`.p12`-Datei. Es gilt sofort, ohne Neustart.
+
+**Hinter einem Reverse Proxy**, der TLS selbst macht: `WEB_HTTPS=false` und
 `TRUST_PROXY=true` setzen, damit Cookies als `Secure` markiert werden und
 Herkunftsprüfung und Anmeldebremse den echten Client sehen. Port 8631 dann in
 der Firewall nur für den Proxy öffnen.

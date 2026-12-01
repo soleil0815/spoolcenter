@@ -30,6 +30,7 @@ class Config:
     cups_socket: str
     cups_port: int
     web_port: int
+    web_https: bool
     poll_interval: int
     trust_proxy: bool
     session_idle_hours: int
@@ -59,6 +60,7 @@ def load() -> Config:
         cups_socket=os.environ.get("CUPS_SOCKET", "/run/cups/cups.sock"),
         cups_port=_int("CUPS_PORT", 631, 1, 65535),
         web_port=_int("WEB_PORT", 8631, 1, 65535),
+        web_https=_bool("WEB_HTTPS", True),
         poll_interval=_int("POLL_INTERVAL", 300, 30, 86400),
         trust_proxy=_bool("TRUST_PROXY", False),
         session_idle_hours=_int("SESSION_IDLE_HOURS", 8, 1, 72),

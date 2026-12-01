@@ -18,6 +18,7 @@ import base64
 import json
 import secrets
 import shlex
+import ssl
 import subprocess
 import sys
 import time
@@ -28,12 +29,16 @@ from urllib.parse import urlsplit
 
 PASSWORD = "cluster-test-password"
 
+# The test servers have self-signed certificates (only ever used against throwaway test containers)
+TEST_TLS = ssl._create_unverified_context()
+
 
 class Client:
     def __init__(self, base: str):
         self.base = base.rstrip("/")
         self.csrf = ""
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()),
+                                                  urllib.request.HTTPSHandler(context=TEST_TLS))
 
     def call(self, method: str, path: str, body: object = None, timeout: float = 120) -> tuple[int, object]:
         data = json.dumps(body).encode() if body is not None else None
@@ -99,7 +104,7 @@ def wait(what: str, check, timeout: float) -> object:
 
 
 def healthy(base: str) -> bool:
-    with urllib.request.urlopen(base.rstrip("/") + "/healthz", timeout=3) as r:
+    with urllib.request.urlopen(base.rstrip("/") + "/healthz", timeout=3, context=TEST_TLS) as r:
         return r.status == 200
 
 

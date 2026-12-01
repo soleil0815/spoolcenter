@@ -18,7 +18,7 @@ RUN apt-get update \
         avahi-daemon dbus libnss-mdns \
         keepalived iproute2 iputils-arping \
         python3 python3-venv \
-        ca-certificates tzdata \
+        ca-certificates openssl tzdata \
  && rm -rf /var/lib/apt/lists/* \
  # The ssl-cert package ships the same "snakeoil" key pair in every image; nothing here uses it
  # (CUPS creates its own certificate under /data/cups)
@@ -65,6 +65,6 @@ VOLUME ["/data"]
 EXPOSE 631 8631
 
 HEALTHCHECK --interval=60s --timeout=10s --start-period=30s --retries=3 \
-  CMD python3 -c "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('WEB_PORT','8631'), timeout=8)" || exit 1
+  CMD /opt/spoolcenter/docker/cluster-check.sh "${WEB_PORT:-8631}" || exit 1
 
 ENTRYPOINT ["/opt/spoolcenter/docker/entrypoint.sh"]

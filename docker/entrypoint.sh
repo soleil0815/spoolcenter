@@ -14,6 +14,7 @@ DATA="${SPOOLCENTER_DATA_ROOT:-/data}"
 CUPS_PORT="${CUPS_PORT:-631}"
 WEB_PORT="${WEB_PORT:-8631}"
 BONJOUR="${BONJOUR:-true}"
+WEB_HTTPS="${WEB_HTTPS:-true}"
 ALLOW_FROM="${ALLOW_FROM:-all}"
 JOB_HISTORY="${JOB_HISTORY:-30d}"
 CUPS_LOGLEVEL="${CUPS_LOGLEVEL:-warn}"
@@ -38,6 +39,7 @@ case "$JOB_HISTORY" in
     Yes|No) ;;
     *) printf '%s' "$JOB_HISTORY" | grep -Eq '^[0-9]{1,6}[smhdw]?$' || die "JOB_HISTORY invalid (e.g. 30d, Yes, No)" ;;
 esac
+case "$WEB_HTTPS" in true|1|yes|false|0|no) ;; *) die "WEB_HTTPS must be true or false" ;; esac
 case "$CUPS_LOGLEVEL" in none|emerg|alert|crit|error|warn|notice|info|debug|debug2) ;; *) die "CUPS_LOGLEVEL invalid" ;; esac
 case "$BONJOUR" in
     true|1|yes) BROWSING=Yes; OWN_AVAHI=1 ;;
@@ -458,23 +460,24 @@ done
 [ -S "$CUPS_SOCKET" ] || die "cupsd socket missing"
 say "CUPS is running, printing on port $CUPS_PORT"
 
-export CUPS_SOCKET CUPS_PORT WEB_PORT
+export CUPS_SOCKET CUPS_PORT WEB_PORT WEB_HTTPS
 export SPOOLCENTER_DATA="$DATA/app"
 export CLUSTER_STATE_FILE="$STATE_FILE" CLUSTER_CAPS_FILE="$RUNDIR/net_admin"
 cd "$APP_DIR"
 if [ -n "$APP_USER" ]; then
     # shellcheck disable=SC2086
     $DROP setpriv --reuid="$APP_USER" --regid="$APP_USER" --init-groups --no-new-privs \
-        python3 -m uvicorn app.main:app --host 0.0.0.0 --port "$WEB_PORT" \
-        --no-server-header --log-level warning &
+        python3 -m app.serve &
 else
     # shellcheck disable=SC2086
-    $DROP python3 -m uvicorn app.main:app --host 0.0.0.0 --port "$WEB_PORT" \
-        --no-server-header --log-level warning &
+    $DROP python3 -m app.serve &
 fi
 PIDS="$PIDS $!"
 NAMES="$NAMES $!=web-interface"
-say "Web interface on port $WEB_PORT"
+case "$WEB_HTTPS" in
+    false|0|no) say "Web interface on port $WEB_PORT (HTTP – WEB_HTTPS=false)" ;;
+    *) say "Web interface on port $WEB_PORT (HTTPS; http:// on this port is redirected)" ;;
+esac
 
 # The floating address only once the web interface answers (keepalived's health check asks it)
 i=0

@@ -17,7 +17,7 @@ docker run -d --name "$name" --network host --init \
   -e BONJOUR=false -e CUPS_PORT=6631 -e WEB_PORT=8631 -v "$data:/data" "$img" >/dev/null
 rc=0
 # the setup code file belongs to the container user: read it with sudo
-sudo python3 tests/smoke.py http://127.0.0.1:8631 "$data" || rc=$?
+sudo python3 tests/smoke.py https://127.0.0.1:8631 "$data" || rc=$?
 if [ "$rc" != 0 ]; then
   echo "::group::Container log"
   docker logs "$name" 2>&1 | grep -viE 'setup code|token' | tail -n 80

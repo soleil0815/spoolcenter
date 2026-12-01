@@ -6,6 +6,18 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- HTTPS for the web interface on port 8631, no reverse proxy needed. Plain
+  http:// on the same port is redirected to https://. A self-signed
+  certificate is made (and renewed) automatically; an own certificate is
+  stored under Settings → HTTPS certificate: PEM or DER with key (encrypted
+  keys with their password) or a .pfx/.p12 file. Key and certificate are
+  checked, the chain is put in order, and it takes effect at once without a
+  restart. WEB_HTTPS=false keeps plain HTTP behind a reverse proxy.
+- Redundancy partners talk over HTTPS too (falling back to HTTP for a
+  partner with WEB_HTTPS=false); the HMAC signatures stay the proof.
+- Health check of the container and keepalived work with HTTPS and ignore
+  proxy settings from the environment.
+
 ## 0.6.0 – 2026-11-30
 
 - Printer swapped (same address, other model): new menu item "Read printer

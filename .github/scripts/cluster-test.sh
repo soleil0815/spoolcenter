@@ -29,8 +29,8 @@ run "$a" "$subnet.11" "$data_a"
 run "$b" "$subnet.12" "$data_b"
 
 rc=0
-sudo python3 tests/cluster_e2e.py --a "http://$subnet.11:8631" --b "http://$subnet.12:8631" \
-  --vip "http://$subnet.100:8631" --data-a "$data_a" --data-b "$data_b" \
+sudo python3 tests/cluster_e2e.py --a "https://$subnet.11:8631" --b "https://$subnet.12:8631" \
+  --vip "https://$subnet.100:8631" --data-a "$data_a" --data-b "$data_b" \
   --stop-a "docker stop -t 20 $a >/dev/null" --start-a "docker start $a >/dev/null" \
   --exec-a "docker exec $a" --exec-b "docker exec $b" || rc=$?
 
