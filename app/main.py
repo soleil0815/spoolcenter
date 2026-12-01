@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import cluster, config, device, hostnames, winscript
+from . import cluster, config, device, hostnames, tls, winscript
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, search_drivers
 from .db import Database
@@ -746,6 +746,42 @@ def get_settings(request: Request, s: Session = Depends(session)) -> dict:
             "cups_port": CFG.cups_port, "web_port": CFG.web_port, "version": config.VERSION,
             "ldap": {"enabled": CFG.ldap_enabled, "url": CFG.ldap_url, "group": CFG.ldap_admin_group},
             "poll_interval": CFG.poll_interval, "source": s.source}
+
+
+# --- HTTPS certificate (per server, not copied to a partner: each has its own key) ---
+
+class TlsIn(BaseModel):
+    cert: str = Field(max_length=100_000)            # base64: PEM/DER certificate, or a .pfx/.p12 file
+    key: str = Field(default="", max_length=100_000)  # base64: private key; empty for .pfx/.p12
+    password: str = Field(default="", max_length=200)
+
+
+def _certs() -> tls.Certificates:
+    if not CFG.web_https or tls.CERTS is None:
+        raise AppError("tls_off", status=409)
+    return tls.CERTS
+
+
+@app.get("/api/tls")
+def tls_status(s: Session = Depends(session)) -> dict:
+    if not CFG.web_https or tls.CERTS is None:
+        return {"https": False}
+    return {"https": True, **tls.CERTS.info()}
+
+
+@app.post("/api/tls")
+def tls_install(body: TlsIn, s: Session = Depends(session)) -> dict:
+    info = _certs().install(body.cert, body.key, body.password)
+    log.info("%s: own HTTPS certificate stored (%s, valid until %s)", s.username, info.get("subject", ""),
+             info.get("not_after", ""))
+    return {"https": True, **info}
+
+
+@app.delete("/api/tls")
+def tls_remove(s: Session = Depends(session)) -> dict:
+    info = _certs().remove_own()
+    log.info("%s: HTTPS back to a self-signed certificate", s.username)
+    return {"https": True, **info}
 
 
 @app.put("/api/settings")

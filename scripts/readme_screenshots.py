@@ -24,7 +24,7 @@ host and, when Spool Center runs in Docker, in the container (e.g. with --add-ho
 The printers listen on port 80, because CUPS of the Spool Center under test holds port 631 on all
 addresses. Remove the addresses afterwards with "ip addr del 192.0.2.$n/32 dev lo".
 
-    python3 scripts/readme_screenshots.py --password ADMIN-PASSWORD [--url http://127.0.0.1:8631]
+    python3 scripts/readme_screenshots.py --password ADMIN-PASSWORD [--url https://127.0.0.1:8631]
                                           [--cups-port 631]
 
 Needs Playwright with Chromium and the HP drivers (hpcups) in the Spool Center under test. Example
@@ -157,7 +157,8 @@ def stop_devices(procs: list, servers: list) -> None:
 class Api:
     def __init__(self, url: str, password: str):
         import httpx
-        self.c = httpx.Client(base_url=url, timeout=120)
+        # a test instance: its certificate is self-signed
+        self.c = httpx.Client(base_url=url, timeout=120, verify=False)
         r = self.c.post("/api/login", json={"username": "admin", "password": password})
         r.raise_for_status()
         self.h = {"X-CSRF-Token": r.json()["csrf"]}
@@ -215,11 +216,12 @@ def print_jobs(api: Api, lang: str, cups_port: int) -> None:
 async def shoot(url: str, password: str, lang: str, browser: str) -> None:
     from playwright.async_api import async_playwright
     port = url.rsplit(":", 1)[-1].strip("/")
-    base = f"http://{SERVER}:{port}"
+    base = f"{url.split('://', 1)[0]}://{SERVER}:{port}"
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path=browser or None,
                                     args=[f"--host-resolver-rules=MAP {SERVER} 127.0.0.1", "--no-sandbox"])
-        ctx = await b.new_context(viewport={"width": 1360, "height": 820}, device_scale_factor=2,
+        # a test instance with its self-signed certificate
+        ctx = await b.new_context(viewport={"width": 1360, "height": 820}, device_scale_factor=2, ignore_https_errors=True,
                                   locale="de-DE" if lang == "de" else "en-GB", color_scheme="light")
         page = await ctx.new_page()
         await page.goto(base + "/")
@@ -267,7 +269,7 @@ async def shoot(url: str, password: str, lang: str, browser: str) -> None:
 def main() -> None:
     import asyncio
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--url", default="http://127.0.0.1:8631")
+    ap.add_argument("--url", default="https://127.0.0.1:8631")
     ap.add_argument("--password", required=True)
     ap.add_argument("--cups-port", type=int, default=631)
     ap.add_argument("--browser", default="", help="Chromium/Chrome executable instead of Playwright's own")

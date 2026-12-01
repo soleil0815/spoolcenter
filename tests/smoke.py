@@ -1,11 +1,14 @@
 """Smoke test against a running container (used in CI, standard library only).
 
-    python3 tests/smoke.py http://127.0.0.1:8631 ./data
+    python3 tests/smoke.py https://127.0.0.1:8631 ./data
 """
 
 import http.cookiejar
 import json
 import os
+import ssl
+import subprocess
+import tempfile
 import sys
 import time
 import urllib.error
@@ -14,7 +17,10 @@ import urllib.request
 BASE = sys.argv[1].rstrip("/")
 DATA = sys.argv[2]
 jar = http.cookiejar.CookieJar()
-opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+# the container's certificate is self-signed (a throwaway test container)
+TEST_TLS = ssl._create_unverified_context()
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar),
+                                      urllib.request.HTTPSHandler(context=TEST_TLS))
 csrf = ""
 
 
@@ -102,5 +108,73 @@ call("DELETE", "/api/printers/ci-hp")
 report = call("POST", "/api/restore", backup)["report"]
 if not any(r["name"] == "ci-hp" and r["ok"] for r in report):
     sys.exit(f"FAIL: restore: {report}")
+
+step("HTTPS: http:// redirects, cookie only over HTTPS")
+host = BASE.split("://", 1)[1]
+raw = __import__("http.client", fromlist=["x"]).HTTPConnection(*host.split(":"), timeout=10)
+raw.request("GET", "/settings?tab=1", headers={"Host": host})
+r = raw.getresponse()
+if r.status != 301 or r.getheader("Location") != f"https://{host}/settings?tab=1":
+    sys.exit(f"FAIL: plain HTTP got {r.status} {r.getheader('Location')}")
+raw.close()
+if not all(c.secure for c in jar):
+    sys.exit("FAIL: session cookie without Secure")
+
+
+def served_cert():
+    pem = ssl.get_server_certificate(tuple([host.split(":")[0], int(host.split(":")[1])]))
+    out = subprocess.run(["openssl", "x509", "-noout", "-subject"], input=pem.encode(), capture_output=True)
+    return out.stdout.decode()
+
+
+info = call("GET", "/api/tls")
+if not info["https"] or info["own"] or not info["self_signed"]:
+    sys.exit(f"FAIL: expected a self-signed certificate: {info}")
+
+step("HTTPS: own certificate (PEM with encrypted key, PFX, wrong key or password), used at once, back to self-signed")
+work = tempfile.mkdtemp(prefix="sc-smoke-tls-")
+
+
+def ossl(*args, stdin=b""):
+    r = subprocess.run(["openssl", *args], cwd=work, input=stdin, capture_output=True)
+    if r.returncode:
+        sys.exit(f"FAIL openssl {args}: {r.stderr.decode()[:300]}")
+    return r.stdout
+
+
+def b64(name):
+    return __import__("base64").b64encode(open(os.path.join(work, name), "rb").read()).decode()
+
+
+ossl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.crt", "-days", "30",
+     "-subj", "/CN=Smoke Test CA")
+ossl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "srv.key", "-out", "srv.csr", "-subj", "/CN=druck.firma.local")
+open(os.path.join(work, "ext"), "w").write("subjectAltName=DNS:druck.firma.local,IP:192.0.2.10\n")
+ossl("x509", "-req", "-in", "srv.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial", "-out", "srv.crt",
+     "-days", "30", "-extfile", "ext")
+ossl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "other.key", "-out", "other.csr", "-subj", "/CN=x")
+open(os.path.join(work, "chain.pem"), "wb").write(open(os.path.join(work, "srv.crt"), "rb").read()
+                                                  + open(os.path.join(work, "ca.crt"), "rb").read())
+ossl("pkcs12", "-export", "-in", "chain.pem", "-inkey", "srv.key", "-out", "srv.pfx", "-passout", "pass:geheim")
+ossl("pkey", "-in", "srv.key", "-aes256", "-out", "srv-enc.key", "-passout", "pass:geheim")
+err = call("POST", "/api/tls", {"cert": b64("srv.crt"), "key": b64("other.key")}, expect=400)
+if "does not belong" not in str(err):
+    sys.exit(f"FAIL: wrong key: {err}")
+call("POST", "/api/tls", {"cert": b64("srv.pfx"), "key": "", "password": "falsch"}, expect=400)
+call("POST", "/api/tls", {"cert": b64("srv.crt"), "key": b64("srv-enc.key"), "password": "falsch"}, expect=400)
+info = call("POST", "/api/tls", {"cert": b64("chain.pem"), "key": b64("srv-enc.key"), "password": "geheim"})
+if not info["own"] or "druck.firma.local" not in info["names"] or "192.0.2.10" not in info["names"]:
+    sys.exit(f"FAIL: own certificate: {info}")
+if "druck.firma.local" not in served_cert():
+    sys.exit("FAIL: the new certificate is not used for new connections")
+info = call("POST", "/api/tls", {"cert": b64("srv.pfx"), "key": "", "password": "geheim"})
+if not info["own"]:
+    sys.exit(f"FAIL: PFX: {info}")
+info = call("DELETE", "/api/tls")
+if info["own"] or not info["self_signed"] or "druck.firma.local" in served_cert():
+    sys.exit(f"FAIL: back to self-signed: {info}")
+key_mode = os.stat(os.path.join(DATA, "app", "tls", "server.key")).st_mode & 0o777
+if key_mode != 0o600 or [f for f in os.listdir(os.path.join(DATA, "app", "tls")) if f.startswith(".upload")]:
+    sys.exit(f"FAIL: key file mode {oct(key_mode)} or leftovers in data/app/tls")
 
 print("OK – smoke test passed")

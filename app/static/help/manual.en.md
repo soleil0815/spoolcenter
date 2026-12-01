@@ -42,7 +42,7 @@ docker compose up -d
 docker compose logs spoolcenter | grep "setup code"
 ```
 
-**First setup:** Open `http://SERVER-IP:8631`, enter the setup code from the log and create the admin account. The code is also in `data/app/setup-code.txt` and stops working once the admin account exists. So nobody who happens to open the page first can make themselves admin.
+**First setup:** Open `https://SERVER-IP:8631` (`http://` leads there too; the browser warns once about the self-signed certificate, see *HTTPS certificate*), enter the setup code from the log and create the admin account. The code is also in `data/app/setup-code.txt` and stops working once the admin account exists. So nobody who happens to open the page first can make themselves admin.
 
 **Updates:** `docker compose pull && docker compose up -d` – or automatically with Dockhand or Watchtower. Settings, printers and log stay in `./data`.
 
@@ -126,7 +126,7 @@ Group Policy printer deployment does not know IPP printers. Spool Center therefo
 
 **Local admin password:** The local admin account always exists, also with Active Directory – as emergency access. After a password change, all other sessions are signed out.
 
-**Backup** and **Redundancy** have chapters of their own. Under **System** you find version, ports, polling interval and the state of Active Directory.
+**HTTPS certificate:** see below. **Backup** and **Redundancy** have chapters of their own. Under **System** you find version, ports, polling interval and the state of Active Directory.
 
 **Settings in `.env`:** What concerns the start of the container is in `.env`. All values with explanations are in `.env.example`; after a change run `docker compose up -d`.
 
@@ -139,8 +139,30 @@ Group Policy printer deployment does not know IPP printers. Spool Center therefo
 | `JOB_HISTORY` | 30d | how long the log is kept |
 | `PAPER_SIZE` | a4 | default paper for new queues (`a4`, `letter`, empty) |
 | `POLL_INTERVAL` | 300 | supply level query in seconds |
+| `WEB_HTTPS` | true | HTTPS on the web port; `false` only behind a reverse proxy that does TLS |
 | `TRUST_PROXY` | false | set to `true` behind a reverse proxy |
 | `LDAP_*` | empty | Active Directory, see below |
+
+## HTTPS certificate
+
+The web interface runs on port 8631 with HTTPS. Whoever types `http://` is redirected to `https://` on the same port. You need no reverse proxy for it.
+
+**Self-signed:** Until you store an own certificate, Spool Center makes one itself – for the server's name and addresses – and renews it in time before it expires. The browser warns about it once; then you can confirm the exception.
+
+**Own certificate:** Under **Settings → HTTPS certificate** choose
+
+- the **certificate** as PEM or DER (`.pem`, `.crt`, `.cer`; intermediate certificates may follow in the same file) and the **private key** (`.key`, `.pem`), or
+- a **`.pfx`/`.p12` file** containing both (as e.g. a Windows certificate authority exports it).
+
+If the key or the `.pfx` file is protected by a **password**, enter it as well; it is not stored. Spool Center checks that key and certificate belong together and that the certificate is still valid, and uses it at once – without a restart. The card shows which names it is valid for, who issued it, until when it is valid (red from 30 days before expiry) and the SHA-256 fingerprint. **Back to self-signed** removes the own certificate again.
+
+The certificate should contain all names and addresses the interface is opened with (e.g. `printserver.example.local` and the IP address). Spool Center does not renew an own certificate – store a new one in time.
+
+**Redundancy:** Each server has its own certificate; it is not copied. Best store one certificate for both server names and the shared address on both servers. The two servers talk to each other over HTTPS as well.
+
+**Behind a reverse proxy** that does TLS itself: set `WEB_HTTPS=false` and `TRUST_PROXY=true` in `.env` and open port 8631 in the firewall for the proxy only.
+
+Certificate and key are in `data/app/tls` (readable only by Spool Center).
 
 ## Active Directory
 
@@ -204,7 +226,7 @@ In the example: server 1 has `192.168.0.247`, server 2 has `192.168.0.249`, the 
 5. On server 2, **Settings → Redundancy → Pair with a master**: enter server 1's own address as **Address of the master** (`192.168.0.247`, not the shared address), paste the code and click **Pair**. Confirm the question: server 2's printers, templates and settings are replaced by the master's.
 6. After a few seconds both servers show their state at the top left: server 1 **Active**, server 2 **Passive**. While pairing, keepalived takes the address over; it is unreachable once for about five seconds.
 7. **Clients:** Create the Windows scripts under **Deployment** again – they now contain the shared address – and replace them in Group Policy or Intune. Macs and iPhones that added a printer via Bonjour before add it again once (it is now called "Printer @ spoolcenter").
-8. **Web interface:** from now on open it via the shared address (`http://192.168.0.250:8631`); it always leads to the active server.
+8. **Web interface:** from now on open it via the shared address (`https://192.168.0.250:8631`); it always leads to the active server.
 
 ![Settings → Redundancy: master with paired standby](img/cluster-en.jpg)
 
@@ -285,7 +307,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 - Admin passwords are hashed with scrypt. Sessions are kept on the server, cookies are `HttpOnly` and `SameSite=Strict`; every change needs a CSRF token and passes an origin check. After repeated failed sign-ins Spool Center slows down further attempts.
 - Strict Content Security Policy, no external scripts or fonts.
 - The web interface runs as its own user without root rights.
-- **HTTPS:** Spool Center itself speaks HTTP. For HTTPS put a reverse proxy in front, set `TRUST_PROXY=true` and open port 8631 in the firewall for the proxy only.
+- **HTTPS:** The web interface speaks HTTPS (see *HTTPS certificate*); sign-in and session never travel unencrypted.
 - Please report security problems as described in `SECURITY.md` in the project.
 
 ## Troubleshooting

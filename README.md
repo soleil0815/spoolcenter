@@ -73,7 +73,7 @@ docker compose up -d
 docker compose logs spoolcenter | grep "setup code"
 ```
 
-Then open `http://SERVER-IP:8631`, enter the setup code and create the admin
+Then open `https://SERVER-IP:8631` (the browser warns once about the self-signed certificate), enter the setup code and create the admin
 account. The code is also stored in `data/app/setup-code.txt` and becomes
 invalid once the admin exists.
 
@@ -155,6 +155,7 @@ All values with explanations are in `.env.example`. The most important ones:
 | `JOB_HISTORY` | 30d | retention of the log |
 | `PAPER_SIZE` | a4 | default paper for new queues (`a4`, `letter`, empty) |
 | `POLL_INTERVAL` | 300 | supply level polling in seconds |
+| `WEB_HTTPS` | true | HTTPS on the web port; `false` only behind a reverse proxy that does TLS |
 | `TRUST_PROXY` | false | set to `true` behind a reverse proxy |
 | `LDAP_*` | empty | Active Directory, see below |
 
@@ -172,12 +173,19 @@ travel encrypted to the domain controller (`ldaps://` or `LDAP_STARTTLS=true`).
 With your own certificate authority put the CA file into `data/` and set
 `LDAP_CA_FILE=/data/company-ca.pem`.
 
-### Behind a reverse proxy
+### HTTPS
 
-Spool Center itself speaks HTTP. For HTTPS put a reverse proxy in front and
-set `TRUST_PROXY=true`, so cookies are marked `Secure` and origin checks and
-login throttling see the real client. Then open port 8631 in the firewall for
-the proxy only.
+The web interface speaks HTTPS on port 8631 – no reverse proxy needed.
+`http://` on the same port is redirected to `https://`. Until you store an own
+certificate, Spool Center uses a self-signed one (renewed by itself). Under
+*Settings → HTTPS certificate* you store your own: PEM or DER with key (an
+encrypted key with its password), or a `.pfx`/`.p12` file. It takes effect at
+once, without a restart.
+
+**Behind a reverse proxy** that does TLS itself: set `WEB_HTTPS=false` and
+`TRUST_PROXY=true`, so cookies are marked `Secure` and origin checks and login
+throttling see the real client. Then open port 8631 in the firewall for the
+proxy only.
 
 ## Redundancy (two servers)
 

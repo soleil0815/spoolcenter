@@ -26,6 +26,7 @@ import os
 import re
 import secrets
 import socket
+import ssl
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -35,6 +36,12 @@ STATE_FILE = os.environ.get("CLUSTER_STATE_FILE", "/run/spoolcenter/cluster.stat
 CAPS_FILE = os.environ.get("CLUSTER_CAPS_FILE", "/run/spoolcenter/net_admin")
 MAX_SKEW = 120            # seconds a signed request may be old (or ahead)
 MAX_BODY = 8 * 1024 * 1024
+# TLS to the partner: each server has its own (often self-signed) certificate, so it is not checked
+# here – who is talking and what is said is proven by the HMAC signatures on every request and
+# answer; TLS only keeps the configuration from being read on the way.
+PEER_TLS = ssl.create_default_context()
+PEER_TLS.check_hostname = False
+PEER_TLS.verify_mode = ssl.CERT_NONE
 # Refusals that mean "this server does not know you as its partner" (as opposed to a clock problem)
 UNPAIRED_REASONS = ("cluster_off", "cluster_not_partner", "cluster_signature_wrong")
 # Other refusals the partner may give (only these keys are shown; the answer is not signed)
@@ -380,18 +387,26 @@ def request(key: bytes, host: str, port: int, method: str, path: str, data: dict
             source_ip: str = "", timeout: float = 10.0) -> dict[str, Any]:
     """Signed request to the partner server; returns the verified JSON answer."""
     body = json.dumps(data, separators=(",", ":")).encode() if data is not None else b""
-    headers = sign_request(key, method, path, body)
-    conn = http.client.HTTPConnection(host, port, timeout=timeout,
-                                      source_address=(source_ip, 0) if source_ip else None)
-    try:
-        conn.request(method, path, body=body or None,
-                     headers={**headers, "Accept": "application/json", "Content-Type": "application/json"})
-        resp = conn.getresponse()
-        raw = resp.read(MAX_BODY + 1)
-    except (OSError, http.client.HTTPException) as exc:
-        raise ClusterError("cluster_unreachable", str(exc)[:200]) from exc
-    finally:
-        conn.close()
+    source = (source_ip, 0) if source_ip else None
+    # HTTPS first; a partner with WEB_HTTPS=false (or an older version) speaks plain HTTP
+    for secure in (True, False):
+        headers = sign_request(key, method, path, body)
+        conn: http.client.HTTPConnection = (
+            http.client.HTTPSConnection(host, port, timeout=timeout, source_address=source, context=PEER_TLS)
+            if secure else http.client.HTTPConnection(host, port, timeout=timeout, source_address=source))
+        try:
+            conn.request(method, path, body=body or None,
+                         headers={**headers, "Accept": "application/json", "Content-Type": "application/json"})
+            resp = conn.getresponse()
+            raw = resp.read(MAX_BODY + 1)
+            break
+        except ssl.SSLError as exc:
+            if not secure:
+                raise ClusterError("cluster_unreachable", str(exc)[:200]) from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise ClusterError("cluster_unreachable", str(exc)[:200]) from exc
+        finally:
+            conn.close()
     if len(raw) > MAX_BODY:
         raise ClusterError("cluster_bad_answer", "too large")
     if resp.status != 200:

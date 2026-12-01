@@ -1070,7 +1070,69 @@ async function pageSettings(main) {
       row(t("set.ad"), s.ldap.enabled ? t("set.ad_on", { url: s.ldap.url, group: s.ldap.group }) : t("set.ad_off"))));
 
   main.replaceChildren(pageHead(t("set.title"), null),
-    h("div", { class: "stack", style: "max-width:760px" }, await clusterCard(row), general, pwCard, backup, info));
+    h("div", { class: "stack", style: "max-width:760px" }, await clusterCard(row), general, await tlsCard(row), pwCard,
+      backup, info));
+}
+
+/* HTTPS certificate of this server (not copied to a redundancy partner: each server has its own key) */
+async function tlsCard(row) {
+  const card = (...children) => h("div", { class: "card pad", id: "tls" }, h("h2", { style: "margin-bottom:10px" }, t("tls.title")), ...children);
+  let c;
+  try { c = await api("GET", "/api/tls"); }
+  catch (e) { return card(h("div", { class: "note bad" }, e.message)); }
+  if (!c.https) return card(h("p", { class: "muted small", style: "margin:0" }, t("tls.off")));
+  const until = c.expires ? new Date(c.expires * 1000).toLocaleDateString(state.lang) : (c.not_after || "–");
+  const left = c.expires ? Math.floor((c.expires * 1000 - Date.now()) / 86400000) : null;
+  const grid = h("dl", { class: "meta", style: "display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:14px;margin:0 0 12px" },
+    row(t("tls.kind"), h("span", { class: "pill " + (c.own ? "ok" : "warn") }, t(c.own ? "tls.own" : "tls.self"))),
+    row(t("tls.names"), (c.names || []).join(", ") || c.subject || "–"),
+    c.own ? row(t("tls.issuer"), c.issuer || "–") : null,
+    row(t("tls.until"), left !== null && left < 30 && c.own ? h("span", { class: "pill bad" }, t("tls.until_soon", { date: until, n: left })) : until),
+    row(t("tls.fingerprint"), h("code", { class: "small", style: "word-break:break-all" }, c.fingerprint || "–")));
+  const note = c.own ? null : h("p", { class: "muted small", style: "margin:0 0 12px" }, t("tls.self_text"));
+
+  const certFile = h("input", { type: "file", accept: ".pem,.crt,.cer,.der,.pfx,.p12" });
+  const keyFile = h("input", { type: "file", accept: ".pem,.key,.der" });
+  const password = h("input", { type: "password", autocomplete: "new-password", maxlength: 200 });
+  const keyField = field(t("tls.key"), keyFile, t("tls.key_hint"));
+  const isPfx = f => !!f && /\.(pfx|p12)$/i.test(f.name);
+  certFile.addEventListener("change", () => { keyField.style.display = isPfx(certFile.files[0]) ? "none" : ""; });
+  const b64 = async f => {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let s = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+  const store = h("button", { class: "btn primary", type: "submit" }, t("tls.store"));
+  const form = h("form", { class: "stack", style: "gap:10px" },
+    h("h3", { style: "margin:0;font-size:15px" }, t("tls.upload_h")),
+    h("p", { class: "muted small", style: "margin:0" }, t("tls.upload_text")),
+    field(t("tls.cert"), certFile, t("tls.cert_hint")), keyField,
+    field(t("tls.password"), password, t("tls.password_hint")),
+    h("div", { class: "row" }, store));
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    const cf = certFile.files[0], kf = keyFile.files[0];
+    if (!cf || (!isPfx(cf) && !kf)) { toast(t("tls.missing"), true); return; }
+    if (cf.size > 65536 || (kf && kf.size > 65536)) { toast(t("tls.too_big"), true); return; }
+    try {
+      const res = await busy(store, async () => api("POST", "/api/tls", {
+        cert: await b64(cf), key: isPfx(cf) ? "" : await b64(kf), password: password.value }));
+      password.value = "";
+      toast(t("tls.stored", { names: (res.names || []).join(", ") || res.subject }));
+      go("settings");
+    } catch (err) { toast(err.message, true); }
+  });
+  let back = null;
+  if (c.own) {
+    back = h("button", { class: "btn" }, t("tls.back"));
+    back.addEventListener("click", async () => {
+      if (!await confirmBox(t("tls.back"), t("tls.back_q"), t("tls.back"))) return;
+      try { await busy(back, () => api("DELETE", "/api/tls")); toast(t("tls.back_done")); go("settings"); }
+      catch (err) { toast(err.message, true); }
+    });
+  }
+  return card(note, grid, form, back ? h("div", { class: "row", style: "margin-top:12px" }, back) : null);
 }
 
 async function clusterCard(row) {

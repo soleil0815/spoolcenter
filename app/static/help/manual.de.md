@@ -42,7 +42,7 @@ docker compose up -d
 docker compose logs spoolcenter | grep "setup code"
 ```
 
-**Ersteinrichtung:** `http://SERVER-IP:8631` öffnen, den Einrichtungscode aus dem Protokoll eingeben und das Admin-Konto anlegen. Der Code steht auch in `data/app/setup-code.txt` und wird ungültig, sobald das Admin-Konto angelegt ist. So kann niemand, der die Seite zufällig zuerst öffnet, sich selbst zum Admin machen.
+**Ersteinrichtung:** `https://SERVER-IP:8631` öffnen (auch `http://` führt dorthin; der Browser warnt einmal vor dem selbst signierten Zertifikat, siehe *HTTPS-Zertifikat*), den Einrichtungscode aus dem Protokoll eingeben und das Admin-Konto anlegen. Der Code steht auch in `data/app/setup-code.txt` und wird ungültig, sobald das Admin-Konto angelegt ist. So kann niemand, der die Seite zufällig zuerst öffnet, sich selbst zum Admin machen.
 
 **Updates:** `docker compose pull && docker compose up -d` – oder automatisch mit Dockhand oder Watchtower. Einstellungen, Drucker und Protokoll bleiben in `./data` erhalten.
 
@@ -126,7 +126,7 @@ Die Druckerverteilung der Gruppenrichtlinien kennt keine IPP-Drucker. Spool Cent
 
 **Lokales Admin-Passwort:** Das lokale Admin-Konto gibt es immer, auch mit Active Directory – als Notfallzugang. Nach einer Passwortänderung werden alle anderen Sitzungen abgemeldet.
 
-**Sicherung** und **Redundanz** haben eigene Kapitel. Unter **System** stehen Version, Ports, Abfrageintervall und der Zustand von Active Directory.
+**HTTPS-Zertifikat:** siehe unten. **Sicherung** und **Redundanz** haben eigene Kapitel. Unter **System** stehen Version, Ports, Abfrageintervall und der Zustand von Active Directory.
 
 **Einstellungen in der `.env`:** Was den Start des Containers betrifft, steht in der `.env`. Alle Werte mit Erklärung stehen in `.env.example`; nach einer Änderung `docker compose up -d`.
 
@@ -139,8 +139,30 @@ Die Druckerverteilung der Gruppenrichtlinien kennt keine IPP-Drucker. Spool Cent
 | `JOB_HISTORY` | 30d | Aufbewahrung des Protokolls |
 | `PAPER_SIZE` | a4 | Standardpapier für neue Warteschlangen (`a4`, `letter`, leer) |
 | `POLL_INTERVAL` | 300 | Abfrage der Füllstände in Sekunden |
+| `WEB_HTTPS` | true | HTTPS auf dem Webport; `false` nur hinter einem Reverse Proxy, der TLS macht |
 | `TRUST_PROXY` | false | hinter einem Reverse Proxy auf `true` setzen |
 | `LDAP_*` | leer | Active Directory, siehe unten |
+
+## HTTPS-Zertifikat
+
+Die Weboberfläche läuft auf Port 8631 mit HTTPS. Wer `http://` eintippt, wird auf demselben Port zu `https://` umgeleitet. Einen Reverse Proxy brauchst du dafür nicht.
+
+**Selbst signiert:** Bis du ein eigenes Zertifikat hinterlegst, erstellt Spool Center selbst eins – für den Namen und die Adressen des Servers – und erneuert es rechtzeitig vor Ablauf. Der Browser warnt einmal davor; danach kannst du die Ausnahme bestätigen.
+
+**Eigenes Zertifikat:** Unter **Einstellungen → HTTPS-Zertifikat** wählst du
+
+- das **Zertifikat** als PEM oder DER (`.pem`, `.crt`, `.cer`; Zwischenzertifikate dürfen in derselben Datei folgen) und den **privaten Schlüssel** (`.key`, `.pem`), oder
+- eine **`.pfx`/`.p12`-Datei**, die beides enthält (so exportiert sie z. B. eine Windows-Zertifizierungsstelle).
+
+Ist der Schlüssel bzw. die `.pfx`-Datei mit einem **Passwort** geschützt, trägst du es dazu ein; gespeichert wird es nicht. Spool Center prüft, ob Schlüssel und Zertifikat zusammengehören und ob das Zertifikat noch gilt, und nimmt es dann sofort in Gebrauch – ohne Neustart. Die Karte zeigt, für welche Namen es gilt, wer es ausgestellt hat, bis wann es gilt (rot ab 30 Tagen vor Ablauf) und den SHA-256-Fingerabdruck. **Zurück zu selbst signiert** entfernt das eigene Zertifikat wieder.
+
+Das Zertifikat sollte alle Namen und Adressen enthalten, unter denen die Oberfläche aufgerufen wird (z. B. `druck.firma.local` und die IP-Adresse). Ein eigenes Zertifikat erneuert Spool Center nicht selbst – rechtzeitig ein neues hinterlegen.
+
+**Redundanz:** Jeder Server hat sein eigenes Zertifikat; es wird nicht übertragen. Am besten ein Zertifikat für beide Servernamen und die gemeinsame Adresse auf beiden Servern hinterlegen. Die beiden Server sprechen untereinander ebenfalls über HTTPS.
+
+**Hinter einem Reverse Proxy**, der TLS selbst übernimmt: in der `.env` `WEB_HTTPS=false` und `TRUST_PROXY=true` setzen und Port 8631 in der Firewall nur für den Proxy öffnen.
+
+Zertifikat und Schlüssel liegen in `data/app/tls` (nur für Spool Center lesbar).
 
 ## Active Directory
 
@@ -204,7 +226,7 @@ Im Beispiel: Server 1 hat `192.168.0.247`, Server 2 hat `192.168.0.249`, die gem
 5. Auf Server 2 **Einstellungen → Redundanz → Mit einem Master koppeln**: als **Adresse des Masters** die eigene Adresse von Server 1 eintragen (`192.168.0.247`, nicht die gemeinsame Adresse), den Code einfügen und **Koppeln** klicken. Die Rückfrage bestätigen: Drucker, Vorlagen und Einstellungen von Server 2 werden durch die des Masters ersetzt.
 6. Nach wenigen Sekunden zeigen beide Server ihren Zustand links oben: Server 1 **Aktiv**, Server 2 **Passiv**. Beim Koppeln übernimmt keepalived die Adresse; dabei ist sie einmalig etwa fünf Sekunden nicht erreichbar.
 7. **Clients:** Die Windows-Skripte unter **Verteilung** neu erzeugen – sie enthalten jetzt die gemeinsame Adresse – und in der Gruppenrichtlinie bzw. in Intune austauschen. Macs und iPhones, die einen Drucker vorher über Bonjour hinzugefügt haben, fügen ihn einmal neu hinzu (er heißt jetzt „Drucker @ spoolcenter“).
-8. **Weboberfläche:** ab jetzt über die gemeinsame Adresse öffnen (`http://192.168.0.250:8631`); sie führt immer zum aktiven Server.
+8. **Weboberfläche:** ab jetzt über die gemeinsame Adresse öffnen (`https://192.168.0.250:8631`); sie führt immer zum aktiven Server.
 
 ![Einstellungen → Redundanz: Master mit gekoppeltem Standby](img/cluster-de.jpg)
 
@@ -285,7 +307,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 - Admin-Passwörter werden mit scrypt gehasht. Sitzungen liegen auf dem Server, Cookies sind `HttpOnly` und `SameSite=Strict`; jede Änderung braucht ein CSRF-Token und kommt durch eine Herkunftsprüfung. Nach wiederholten Fehlanmeldungen bremst Spool Center weitere Versuche.
 - Strenge Content Security Policy, keine externen Skripte oder Schriften.
 - Die Weboberfläche läuft als eigener Benutzer ohne Root-Rechte.
-- **HTTPS:** Spool Center selbst spricht HTTP. Für HTTPS einen Reverse Proxy davorsetzen, `TRUST_PROXY=true` setzen und Port 8631 in der Firewall nur für den Proxy öffnen.
+- **HTTPS:** Die Weboberfläche spricht HTTPS (siehe *HTTPS-Zertifikat*); Anmeldung und Sitzung gehen nie unverschlüsselt übers Netz.
 - Sicherheitsprobleme bitte wie in `SECURITY.md` im Projekt beschrieben melden.
 
 ## Fehlersuche
