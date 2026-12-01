@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.7.0 – 2026-12-01
+
 - HTTPS for the web interface on port 8631, no reverse proxy needed. Plain
   http:// on the same port is redirected to https://. A self-signed
   certificate is made (and renewed) automatically; an own certificate is
