@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.8.1 – 2026-12-01
+
 - Docker reported containers as "unhealthy" after updating from a version
   before 0.7.0 with Watchtower, Dockhand or similar tools: they recreate the
   container with its old settings, including the old health check, which asks
