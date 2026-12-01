@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.8.2 – 2026-12-01
+
 - Manual: new chapter "Experience with printer models" – tested settings for
   Lexmark XC9235, Lexmark MB2236adw and HP LaserJet 1320 (Windows, Mac,
   iPhone), why driverless entries in the driver list need the printer to be
