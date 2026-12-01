@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.8.0 – 2026-12-01
+
 - Diagnostics: Settings → Diagnostics checks the server and lists errors,
   warnings and notes (health check, CUPS and services, printers incl. the
   device ID Windows needs, jobs, certificate, redundancy, free space, log).
