@@ -61,6 +61,8 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Driver by model:** For older printers the installed drivers can be searched by model, including the HP driver hpcups for practically all HP printers. You can change the driver later without creating the queue again.
 
+**Which driver?** Driverless is best when the printer fully supports it: it then reports its trays, duplex and paper sizes itself. Otherwise a driver by model. **PostScript** (generic) is the fallback: it knows no duplex unit and no trays – Windows offers no two-sided printing for such a printer.
+
 **One queue per tray:** Defaults (tray, size, duplex, colour) apply per queue. The overview shows them with each printer under **Defaults** – so you see without editing whether a printer prints e.g. two-sided or black and white. If a value is set to "Printer default", what the driver specifies is shown. You can create several queues for one printer, e.g. "Kyocera tray 2 – colour – duplex" – with **More actions → Another queue for this device …**.
 
 **Sharing:** The switch **Shared on the network** makes the queue visible to clients. Spool Center announces shared printers via Bonjour/AirPrint. Queues that are not shared accept no jobs from the network.
@@ -318,6 +320,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Macs and iPhones find no printers | Printer shared? Same subnet? UDP 5353 open? If the server runs its own avahi-daemon, set `BONJOUR=host`. |
 | "The printer does not provide everything needed for driverless printing" | Switch AirPrint on in the printer's web interface (some printers only report the details with it) – or choose "PostScript" or a driver by model. |
 | "The printer answers neither via IPP nor raw printing" | Check the address; is the printer on? Firewall between server and printer (TCP 631, 9100)? |
+| Windows says "The printer already exists" when setting it up, although it does not | Windows needs manufacturer and model in the printer's device ID; the generic PostScript driver lacks them. Spool Center adds them itself – for existing printers once at the first start after the update. Then simply run the script again. |
 | The Windows script sets nothing up | Run it as a computer startup script or in the system context. Check the log under `%ProgramData%\SpoolCenter\`. |
 | Setup code lost | It is in the container log (line with "setup code") and in `data/app/setup-code.txt`. |
 | Admin password forgotten | Sign in with Active Directory and change it under **Settings**. Without Active Directory: download a backup (if a session is still open), stop the container, remove `data/app/spoolcenter.db`, start the container and create an admin account with the new setup code. The queues in CUPS stay; settings and templates come back with "Restore backup". |
