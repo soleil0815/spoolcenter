@@ -57,7 +57,7 @@ docker compose logs spoolcenter | grep "setup code"
 3. Spool Center queries the printer via IPP and shows model, colour, duplex and paper sources. If it only answers on port 9100 (raw printing, e.g. a printer on a router), you pick a driver by model.
 4. Enter the **display name** (what clients call the printer), the **queue name** (part of the address, no spaces) and the **location**, choose the defaults and click **Create**.
 
-**Without a driver (IPP Everywhere):** Modern printers need no manufacturer driver. Spool Center then chooses "driverless" – the best choice when the printer supports it. Some printers only report the details needed for it with **AirPrint** switched on (e.g. smaller Lexmark models such as the MB2236adw; larger ones like the XC9235 also without). If Spool Center says "The printer does not provide everything needed for driverless printing", switch AirPrint on in the printer's web interface – or choose **PostScript**, which almost all laser printers support.
+**Without a driver (IPP Everywhere):** Modern printers need no manufacturer driver. Spool Center then chooses "driverless" – the best choice when the printer supports it. Some printers only report the details needed for it with **AirPrint** switched on (e.g. smaller Lexmark models such as the MB2236adw; larger ones like the XC9235 also without). If Spool Center says "The printer does not provide everything needed for driverless printing", switch AirPrint on in the printer's web interface – or choose the entry "…, driverless, cups-filters" under **Driver by model**, or **PostScript**, which almost all laser printers support (see **Experience with printer models**).
 
 **Driver by model:** For older printers the installed drivers can be searched by model, including the HP driver hpcups for practically all HP printers. You can change the driver later without creating the queue again.
 
@@ -84,6 +84,33 @@ docker compose logs spoolcenter | grep "setup code"
 | Linux | via Bonjour or with `ipp://server:631/printers/NAME` |
 
 The address for clients is shown with each printer and can be copied. Bonjour only reaches as far as the subnet. In other VLANs or the guest Wi-Fi, add the printers by their address.
+
+## Experience with printer models
+
+What showed up with real devices – only what was tested. Other models of the same makers often behave similarly, but not necessarily the same.
+
+### Lexmark XC9235 (colour laser)
+
+**Driverless**, also with AirPrint switched off on the printer. The printer reports trays, duplex, paper sizes and colour itself.
+
+### Lexmark MB2236adw (black-and-white multifunction device)
+
+- **Driverless** only works with AirPrint switched on on the printer.
+- With AirPrint off: **driver by model**, search "MB2236", entry **"Lexmark MB2236adw, driverless, cups-filters"**. This gives duplex on Windows and on the Mac.
+- **PostScript** (generic) prints as well, but only one-sided and without tray selection.
+
+### HP LaserJet 1320 on a router (Fritzbox, port 9100)
+
+- The printer cannot do IPP. Connection **Socket** (port 9100), plus **driver by model**: search "1320", entry **"HP LaserJet 1320 Series, hpcups"**. Windows then offers two-sided printing (long and short edge).
+- **Mac:** Added via Bonjour, the Mac uses the generic PostScript driver. Then switch on the **duplex unit** once under *System Settings → Printers & Scanners → printer → Options & Supplies → Options*; afterwards "Two-Sided" appears in the print dialog. Alternatively add it in the **IP** tab: address of the Spool Center server, protocol **AirPrint**, queue `printers/NAME`. The Mac then takes over the driver from Spool Center and duplex is there right away.
+- **iPhone and iPad** print via AirPrint through Spool Center, although the printer itself cannot do AirPrint.
+
+### In general
+
+- **Driver list:** Entries with "driverless" are made by Spool Center from what the printer reports – nothing is downloaded. They therefore appear **only while the printer is switched on and reachable**. Once saved, the description stays in the queue and the printer may be off. Fixed drivers such as hpcups or PostScript are always listed. Manufacturers' own Linux drivers (e.g. Lexmark's) are deliberately not in the image – they would make it much larger.
+- **Driver changed:** Generate the Windows scripts again and run them. They set the printer up again on the computers themselves; nothing needs to be deleted. Exception: printers added by hand (*Add printer* or `Add-Printer`) are not touched by the script – remove them first.
+- **Mac after a driver change:** The Mac remembers the old setup. Delete the printer in System Settings and add it again.
+- **Windows says "The printer already exists"** although it does not: the queue's device ID lacked manufacturer and model (affected the generic PostScript driver). Since version 0.7.1 Spool Center adds them itself.
 
 ## Jobs
 

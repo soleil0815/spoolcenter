@@ -6,6 +6,11 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Manual: new chapter "Experience with printer models" – tested settings for
+  Lexmark XC9235, Lexmark MB2236adw and HP LaserJet 1320 (Windows, Mac,
+  iPhone), why driverless entries in the driver list need the printer to be
+  switched on, and what to do after a driver change.
+
 ## 0.8.1 – 2026-12-01
 
 - Docker reported containers as "unhealthy" after updating from a version
