@@ -505,6 +505,9 @@ function openMenu(menu, p) {
     h("hr"),
     act(t("menu.delete"), () => deletePrinter(p), "danger"));
   menu.append(pop);
+  // open upwards when it does not fit below the button but does above
+  const r = pop.getBoundingClientRect(), b = menu.getBoundingClientRect();
+  if (r.bottom > window.innerHeight - 8 && b.top - r.height - 8 > 0) pop.classList.add("up");
   pop.querySelector("button").focus();
 }
 
