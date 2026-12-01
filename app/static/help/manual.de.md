@@ -187,6 +187,24 @@ Unter **Einstellungen → Sicherung** lädt **Sicherung herunterladen** Drucker,
 
 Für eine vollständige Sicherung (mit Admin-Konto und Protokoll) sicherst du den Ordner `./data` – am besten bei gestopptem Container.
 
+## Diagnose
+
+Unter **Einstellungen → Diagnose** prüft Spool Center sich selbst und zeigt, was nicht stimmt – als **Fehler**, **Warnung** oder **Hinweis**: Gesundheitscheck des Containers, CUPS und die übrigen Dienste, Drucker (Gerätekennung für Windows, angehalten, Fehlermeldungen des Druckers, allgemeiner PostScript-Treiber), wartende und fehlgeschlagene Aufträge, HTTPS-Zertifikat, Redundanz, freier Platz, Fehler im Protokoll und Vorlagen mit gelöschten Druckern.
+
+**Diagnosepaket herunterladen** erzeugt eine ZIP-Datei zum Weitergeben, wenn du Hilfe brauchst:
+
+- `summary.txt` – Befunde und das Wichtigste auf einen Blick, `diagnose.json` – alle Einzelheiten (Versionen, Dienste, Gesundheitscheck, Drucker, Aufträge, Zertifikat, Redundanz, Datenbank, Einstellungen, `.env`), `log.txt` – die neuesten Zeilen des Programmprotokolls und des Containerstarts.
+- **Anonymisiert:** IP-Adressen, Rechner- und Domänennamen, E-Mail-Adressen, AD-Pfade und Benutzernamen werden durch Platzhalter wie `ip-2 (private)` oder `host-1` ersetzt – derselbe Wert bekommt im Paket immer denselben Platzhalter, Zusammenhänge bleiben also sichtbar. **Bewusst enthalten** sind Warteschlangen- und Anzeigenamen der Drucker, Modelle, Treiber und Drucker-UUIDs. **Nie enthalten** sind Passwörter, Schlüssel, Kopplungs- und Einrichtungscode, Dokumentnamen, Benutzernamen von Druckaufträgen und die Standorte der Drucker. Es wird nichts von selbst verschickt.
+
+**Ohne Weboberfläche** (z. B. wenn Docker den Container als „ungesund“ meldet):
+
+```sh
+docker exec spoolcenter spoolcenter-diagnose                                  # Befunde als Text
+docker exec spoolcenter spoolcenter-diagnose --zip > spoolcenter-diagnose.zip # das Paket
+```
+
+`--lang de` oder `--lang en` wählt die Sprache. Das Programmprotokoll liegt zusätzlich in `data/app/log/spoolcenter.log` (höchstens etwa 3 MB, ältere Teile werden verworfen).
+
 ## Redundanz (zwei Server)
 
 Zwei Spool-Center-Server können sich eine **gemeinsame Adresse** teilen, auf die die Clients drucken. Sie gehört immer dem **aktiven** Server; der andere ist **passiv** und steht bereit. Fällt der aktive Server aus, übernimmt der andere die Adresse innerhalb weniger Sekunden, und es wird einfach weitergedruckt. Eingerichtet wird alles in der Weboberfläche: Ein Server wird **Master**, der zweite wird mit einem **Kopplungscode** als **Standby** an ihn gekoppelt.
@@ -325,7 +343,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Einrichtungscode verloren | Er steht im Protokoll des Containers (Zeile mit „setup code“) und in `data/app/setup-code.txt`. |
 | Admin-Passwort vergessen | Mit Active Directory anmelden und es unter **Einstellungen** ändern. Ohne Active Directory: Sicherung herunterladen (falls noch eine Sitzung offen ist), Container stoppen, `data/app/spoolcenter.db` entfernen, Container starten und mit dem neuen Einrichtungscode ein Admin-Konto anlegen. Die Warteschlangen in CUPS bleiben erhalten; Einstellungen und Vorlagen kommen mit „Sicherung einspielen“ zurück. |
 
-Das Protokoll des Containers zeigt Einzelheiten: `docker compose logs -f spoolcenter`.
+Das Protokoll des Containers zeigt Einzelheiten: `docker compose logs -f spoolcenter`. Was Spool Center selbst findet, zeigt **Einstellungen → Diagnose** – bei Problemen das Diagnosepaket mitschicken.
 
 ## Daten
 
@@ -335,7 +353,7 @@ Alles liegt im Ordner `./data` neben der `docker-compose.yml`:
 |---|---|
 | `data/cups` | CUPS-Konfiguration, Warteschlangen, Druckerbeschreibungen |
 | `data/spool` | wartende Aufträge und das Auftragsprotokoll |
-| `data/app` | Admin-Konto, Sitzungen, Einstellungen, Vorlagen, Redundanz |
+| `data/app` | Admin-Konto, Sitzungen, Einstellungen, Vorlagen, Redundanz, Programmprotokoll (`log/`) |
 
 Spool Center schreibt die CUPS-Konfigurationsdateien bei jedem Start neu; Einstellungen für den Start gehören in die `.env`, alles andere stellst du in der Weboberfläche ein.
 

@@ -27,7 +27,7 @@ from typing import Any
 import uvicorn
 from uvicorn.server import STARTUP_FAILURE, Server
 
-from . import config, tls
+from . import applog, config, tls
 
 log = logging.getLogger("spoolcenter")
 PEEK_TIMEOUT = 15          # seconds a new connection may stay silent
@@ -167,6 +167,7 @@ class SpoolServer(Server):
 def main() -> None:
     cfg = config.load()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    applog.setup(cfg.data_dir)
     certs = None
     if cfg.web_https:
         certs = tls.CERTS = tls.Certificates(os.path.join(cfg.data_dir, "tls"))
@@ -174,6 +175,7 @@ def main() -> None:
         certs.make_context()
     ucfg = uvicorn.Config("app.main:app", host="0.0.0.0", port=cfg.web_port, server_header=False,
                           log_level="warning")
+    applog.setup(cfg.data_dir)   # again after uvicorn.Config: it replaces the handlers of its loggers
     SpoolServer(ucfg, certs).run()
 
 

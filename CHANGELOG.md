@@ -6,6 +6,19 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Diagnostics: Settings → Diagnostics checks the server and lists errors,
+  warnings and notes (health check, CUPS and services, printers incl. the
+  device ID Windows needs, jobs, certificate, redundancy, free space, log).
+  **Download diagnostic package** makes an anonymized ZIP (summary, all
+  details as JSON, newest log lines) to pass on when you need help: IP
+  addresses, host names, e-mail addresses, AD paths and user names are
+  replaced by stable placeholders; passwords, keys, codes, document names and
+  job owners are never included. Also without the web interface:
+  `docker exec spoolcenter spoolcenter-diagnose [--zip]`.
+- The web interface's messages are also written to data/app/log/spoolcenter.log
+  (at most about 3 MB), the container start to /run/spoolcenter/start.log –
+  both go into the diagnostic package.
+
 ## 0.7.1 – 2026-12-01
 
 - Windows could not set up a printer with the generic PostScript driver and

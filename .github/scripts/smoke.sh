@@ -26,3 +26,14 @@ if [ "$rc" != 0 ]; then
   exit 1
 fi
 docker exec "$name" sh -c 'printf "version: %s\n" "$SPOOLCENTER_VERSION"'
+# the diagnostic package from the command line, and it must not change who owns the data
+docker exec "$name" spoolcenter-diagnose --lang en
+docker exec "$name" spoolcenter-diagnose --zip > "$data/diag.zip"
+python3 -c 'import sys, zipfile
+names = sorted(zipfile.ZipFile(sys.argv[1]).namelist())
+assert names == ["README.txt", "diagnose.json", "log.txt", "summary.txt"], names' "$data/diag.zip"
+owners=$(docker exec "$name" sh -c 'stat -c %U /data/app /data/app/spoolcenter.db* /data/app/log/* | sort -u')
+if [ "$owners" != spool ]; then
+  echo "::error title=Smoke test::files in data/app not owned by spool after spoolcenter-diagnose: $owners"
+  exit 1
+fi

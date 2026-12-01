@@ -53,6 +53,8 @@ The web interface is available in **English and German**.
   exportable as CSV. Document names
   are hidden by default (privacy).
 - **Backup:** printers, defaults, settings and templates as a file.
+- **Diagnostics:** findings at a glance and an anonymized diagnostic package (ZIP) to pass on
+  when you need help – also from the command line: `docker exec spoolcenter spoolcenter-diagnose`.
 - **Sign-in:** local admin (always available, also as emergency login),
   optionally Active Directory.
 - **Redundancy (optional):** two servers share one address. If the active one
@@ -211,7 +213,7 @@ Everything lives in `./data`:
 |---|---|
 | `data/cups` | CUPS configuration, queues, printer descriptions |
 | `data/spool` | waiting jobs and the job log |
-| `data/app` | admin account, sessions, settings, templates, redundancy |
+| `data/app` | admin account, sessions, settings, templates, redundancy, program log |
 
 Spool Center rewrites the CUPS configuration files at every start; settings
 for the start belong in `.env`, everything else is set in the web interface.

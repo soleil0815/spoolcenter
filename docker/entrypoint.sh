@@ -25,7 +25,21 @@ CUPS_SOCKET="${CUPS_SOCKET:-/run/cups/cups.sock}"
 RUNDIR="${SPOOLCENTER_RUN:-/run/spoolcenter}"
 AVAHI_CONF="${AVAHI_CONF:-/etc/avahi/avahi-daemon.conf}"
 
-say() { printf '%s spoolcenter: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
+# Messages go to the container log and – once the run folder exists – to start.log, which the
+# diagnostic package reads (this run only; root-owned folder, so nobody can redirect the file)
+START_LOG=""
+SAID=0
+say() {
+    line="$(date '+%Y-%m-%d %H:%M:%S') spoolcenter: $*"
+    printf '%s\n' "$line"
+    [ -n "$START_LOG" ] || return 0
+    printf '%s\n' "$line" >> "$START_LOG" 2>/dev/null || true
+    SAID=$((SAID + 1))
+    # a long run with repeated messages: keep the file small
+    if [ $((SAID % 200)) = 0 ] && [ "$(wc -c < "$START_LOG" 2>/dev/null || echo 0)" -gt 1000000 ]; then
+        tail -n 2000 "$START_LOG" > "$START_LOG.tmp" 2>/dev/null && mv -f "$START_LOG.tmp" "$START_LOG" || true
+    fi
+}
 die() { say "ERROR: $*" >&2; exit 1; }
 
 # --- validate input (it ends up in configuration files) ---
@@ -59,6 +73,11 @@ SERVERROOT="$DATA/cups"
 SPOOLDIR="$DATA/spool"
 mkdir -p "$SERVERROOT/ppd" "$SERVERROOT/ssl" "$SPOOLDIR/tmp" "$DATA/app" "$(dirname "$CUPS_SOCKET")" "$RUNDIR"
 chmod 0755 "$RUNDIR"
+START_LOG="$RUNDIR/start.log"
+rm -f "$START_LOG" "$START_LOG.tmp"
+: > "$START_LOG"
+chmod 0644 "$START_LOG"
+say "Starting Spool Center ${SPOOLCENTER_VERSION:-dev}"
 for f in raw.types raw.convs snmp.conf; do
     if [ ! -e "$SERVERROOT/$f" ] && [ -e "/etc/cups/$f" ]; then
         cp "/etc/cups/$f" "$SERVERROOT/$f"
@@ -461,7 +480,7 @@ done
 say "CUPS is running, printing on port $CUPS_PORT"
 
 export CUPS_SOCKET CUPS_PORT WEB_PORT WEB_HTTPS
-export SPOOLCENTER_DATA="$DATA/app"
+export SPOOLCENTER_DATA="$DATA/app" SPOOLCENTER_START_LOG="$START_LOG"
 export CLUSTER_STATE_FILE="$STATE_FILE" CLUSTER_CAPS_FILE="$RUNDIR/net_admin"
 cd "$APP_DIR"
 if [ -n "$APP_USER" ]; then
