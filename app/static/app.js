@@ -1074,7 +1074,51 @@ async function pageSettings(main) {
 
   main.replaceChildren(pageHead(t("set.title"), null),
     h("div", { class: "stack", style: "max-width:760px" }, await clusterCard(row), general, await tlsCard(row), pwCard,
-      backup, info));
+      backup, diagCard(), info));
+}
+
+/* Diagnostics: findings at a glance and the anonymized diagnostic package. The check runs after the
+   page is shown, so the settings do not wait for it. */
+function diagCard() {
+  const list = h("div", { class: "stack", style: "gap:8px;margin:0 0 14px" });
+  const again = h("button", { class: "btn" }, t("diag.again"));
+  const dl = h("button", { class: "btn primary" }, icon("download"), t("diag.download"));
+  const pills = { error: "bad", warn: "warn", info: "info" };
+  const run = async () => {
+    list.replaceChildren(h("p", { class: "muted small", style: "margin:0" }, h("span", { class: "spinner" }), " " + t("diag.running")));
+    again.disabled = true;
+    try {
+      const r = await api("GET", "/api/diagnose");
+      list.replaceChildren(...(r.findings.length ? r.findings.map(f => h("div", { class: "row", style: "gap:10px;align-items:flex-start;flex-wrap:nowrap" },
+        h("span", { class: "pill " + (pills[f.level] || "plain"), style: "flex:none" }, t("diag." + f.level)),
+        h("span", { style: "font-size:14px" }, f.text)))
+        : [h("div", { class: "row", style: "gap:10px" }, h("span", { class: "pill ok" }, t("diag.ok")))]));
+    } catch (e) {
+      list.replaceChildren(h("div", { class: "note bad" }, t("diag.failed", { error: e.message })));
+    } finally { again.disabled = false; }
+  };
+  again.addEventListener("click", run);
+  dl.addEventListener("click", () => busy(dl, async () => {
+    try {
+      const res = await fetch("/api/diagnose/package", { headers: { "X-Lang": state.lang }, credentials: "same-origin" });
+      if (res.status === 401) { state.csrf = null; boot(); throw new Error(t("err.session")); }
+      if (!res.ok) {
+        const type = res.headers.get("content-type") || "";
+        const data = type.includes("application/json") ? await res.json() : null;
+        throw new Error(data && typeof data.detail === "string" ? data.detail : t("err.http", { status: res.status }));
+      }
+      const name = (/filename="([\w.-]+)"/.exec(res.headers.get("content-disposition") || "") || [])[1] || "spoolcenter-diagnose.zip";
+      const a = h("a", { href: URL.createObjectURL(await res.blob()), download: name });
+      document.body.append(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    } catch (e) { toast(e.message, true); }
+  }));
+  setTimeout(run, 0);
+  return h("div", { class: "card pad", id: "diagnose" }, h("h2", { style: "margin-bottom:8px" }, t("diag.title")),
+    h("p", { class: "muted small", style: "margin-top:0" }, t("diag.text"), " ",
+      h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("diagnose"); } }, t("diag.manual"))),
+    list, h("div", { class: "row" }, dl, again));
 }
 
 /* HTTPS certificate of this server (not copied to a redundancy partner: each server has its own key) */
@@ -1264,7 +1308,8 @@ function showCode(code, self) {
 // ------------------------------------------------------------------- help ---
 
 /* The manual (app/static/help/manual.<lang>.md), the same text as the PDF */
-const HELP_TOPICS = { redundancy: { de: "redundanz-zwei-server", en: "redundancy-two-servers" } };
+const HELP_TOPICS = { redundancy: { de: "redundanz-zwei-server", en: "redundancy-two-servers" },
+  diagnose: { de: "diagnose", en: "diagnostics" } };
 const HELP_PDF = { de: "SpoolCenter-Handbuch.pdf", en: "SpoolCenter-Manual.pdf" };
 
 function assetVersion() {

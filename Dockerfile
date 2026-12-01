@@ -44,7 +44,8 @@ RUN python3 -m venv /opt/venv \
 COPY app /opt/spoolcenter/app
 COPY docker /opt/spoolcenter/docker
 RUN chmod 0755 /opt/spoolcenter/docker/entrypoint.sh /opt/spoolcenter/docker/cluster-notify.sh \
-        /opt/spoolcenter/docker/cluster-check.sh \
+        /opt/spoolcenter/docker/cluster-check.sh /opt/spoolcenter/docker/spoolcenter-diagnose \
+ && ln -s /opt/spoolcenter/docker/spoolcenter-diagnose /usr/local/bin/spoolcenter-diagnose \
  && /opt/venv/bin/python -m compileall -q /opt/spoolcenter/app
 
 # Version and build name, set by the release / security update workflows ("dev" for local builds)

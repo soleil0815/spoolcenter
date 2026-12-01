@@ -187,6 +187,24 @@ Under **Settings → Backup**, **Download backup** saves printers, defaults, set
 
 For a complete backup (with admin account and log), back up the folder `./data` – preferably with the container stopped.
 
+## Diagnostics
+
+Under **Settings → Diagnostics** Spool Center checks itself and shows what is not right – as **Error**, **Warning** or **Note**: the container's health check, CUPS and the other services, printers (device ID for Windows, paused, error messages of the printer, generic PostScript driver), waiting and failed jobs, HTTPS certificate, redundancy, free space, errors in the log and templates with deleted printers.
+
+**Download diagnostic package** creates a ZIP file to pass on when you need help:
+
+- `summary.txt` – findings and the most important facts, `diagnose.json` – all details (versions, services, health check, printers, jobs, certificate, redundancy, database, settings, `.env`), `log.txt` – the newest lines of the program log and of the container start.
+- **Anonymized:** IP addresses, host and domain names, e-mail addresses, AD paths and user names are replaced by placeholders such as `ip-2 (private)` or `host-1` – the same value always gets the same placeholder in the package, so connections stay visible. **Kept on purpose** are queue and display names of the printers, models, drivers and printer UUIDs. **Never included** are passwords, keys, pairing and setup code, document names, user names of print jobs and printer locations. Nothing is sent anywhere by itself.
+
+**Without the web interface** (e.g. when Docker reports the container as "unhealthy"):
+
+```sh
+docker exec spoolcenter spoolcenter-diagnose                                  # findings as text
+docker exec spoolcenter spoolcenter-diagnose --zip > spoolcenter-diagnose.zip # the package
+```
+
+`--lang de` or `--lang en` chooses the language. The program log is also kept in `data/app/log/spoolcenter.log` (at most about 3 MB, older parts are dropped).
+
 ## Redundancy (two servers)
 
 Two Spool Center servers can share one **shared address** that clients print to. It always belongs to the **active** server; the other one is **passive** and stands by. If the active server fails, the other one takes the address over within a few seconds, and printing simply goes on. Everything is set up in the web interface: one server becomes the **master**, the second one is paired with it as **standby** using a **pairing code**.
@@ -325,7 +343,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Setup code lost | It is in the container log (line with "setup code") and in `data/app/setup-code.txt`. |
 | Admin password forgotten | Sign in with Active Directory and change it under **Settings**. Without Active Directory: download a backup (if a session is still open), stop the container, remove `data/app/spoolcenter.db`, start the container and create an admin account with the new setup code. The queues in CUPS stay; settings and templates come back with "Restore backup". |
 
-The container log shows details: `docker compose logs -f spoolcenter`.
+The container log shows details: `docker compose logs -f spoolcenter`. What Spool Center finds itself is shown under **Settings → Diagnostics** – when asking for help, attach the diagnostic package.
 
 ## Data
 
@@ -335,7 +353,7 @@ Everything is in the folder `./data` next to `docker-compose.yml`:
 |---|---|
 | `data/cups` | CUPS configuration, queues, printer descriptions |
 | `data/spool` | waiting jobs and the job history |
-| `data/app` | admin account, sessions, settings, templates, redundancy |
+| `data/app` | admin account, sessions, settings, templates, redundancy, program log (`log/`) |
 
 Spool Center writes the CUPS configuration files again at every start; settings for the start belong in `.env`, everything else you set in the web interface.
 

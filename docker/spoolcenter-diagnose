@@ -1,0 +1,17 @@
+#!/bin/sh
+# Spool Center – diagnostic package from the command line (POSIX sh)
+#   docker exec spoolcenter spoolcenter-diagnose               findings as text
+#   docker exec spoolcenter spoolcenter-diagnose --zip > spoolcenter-diagnose.zip
+#   options: --lang de|en
+# Runs as the web interface's user (never as root: the database must stay its own).
+set -eu
+APP_DIR="${APP_DIR:-/opt/spoolcenter}"
+APP_USER="${APP_USER:-spool}"
+DATA="${SPOOLCENTER_DATA_ROOT:-/data}"
+export SPOOLCENTER_DATA="${SPOOLCENTER_DATA:-$DATA/app}"
+cd "$APP_DIR"
+if [ "$(id -u)" = 0 ] && [ -n "$APP_USER" ]; then
+    exec setpriv --reuid="$APP_USER" --regid="$APP_USER" --init-groups --no-new-privs \
+        python3 -m app.diagnose "$@"
+fi
+exec python3 -m app.diagnose "$@"

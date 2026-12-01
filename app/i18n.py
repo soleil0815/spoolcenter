@@ -84,6 +84,8 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "template_not_found": ("Template not found.", "Vorlage nicht gefunden."),
     "not_a_backup": ("This is not a Spool Center backup.", "Das ist keine Spool-Center-Sicherung."),
     "not_found": ("Not found.", "Nicht gefunden."),
+    "diag_busy": ("A diagnosis is already running. Please try again in a moment.",
+                  "Es läuft bereits eine Diagnose. Bitte gleich noch einmal versuchen."),
     "forbidden": ("Access denied.", "Zugriff verweigert."),
     "cluster_standby": ("This server is on standby. Please make changes on the active server ({active}) – "
                         "they are copied here automatically.",

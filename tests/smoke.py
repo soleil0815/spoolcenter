@@ -183,4 +183,30 @@ key_mode = os.stat(os.path.join(DATA, "app", "tls", "server.key")).st_mode & 0o7
 if key_mode != 0o600 or [f for f in os.listdir(os.path.join(DATA, "app", "tls")) if f.startswith(".upload")]:
     sys.exit(f"FAIL: key file mode {oct(key_mode)} or leftovers in data/app/tls")
 
+step("diagnostics: findings and an anonymized package")
+diag = call("GET", "/api/diagnose")
+if not isinstance(diag.get("findings"), list) or diag.get("health") is not True:
+    sys.exit(f"FAIL: diagnostics: {diag}")
+if "raw_queue" not in {f["code"] for f in diag["findings"]} or not all(f.get("text") for f in diag["findings"]):
+    sys.exit(f"FAIL: diagnostics findings: {diag['findings']}")
+req = urllib.request.Request(BASE + "/api/diagnose/package", headers={"X-Lang": "de"})
+with opener.open(req, timeout=120) as resp:
+    package, disposition = resp.read(), resp.headers.get("Content-Disposition", "")
+if "spoolcenter-diagnose-" not in disposition:
+    sys.exit(f"FAIL: package file name: {disposition!r}")
+import io
+import zipfile
+z = zipfile.ZipFile(io.BytesIO(package))
+if sorted(z.namelist()) != ["README.txt", "diagnose.json", "log.txt", "summary.txt"]:
+    sys.exit(f"FAIL: package contents: {z.namelist()}")
+everything = "\n".join(z.read(n).decode("utf-8") for n in z.namelist())
+for secret in (code, "smoke-test-password", "druck.firma.local", "192.0.2.10"):
+    if secret in everything:
+        sys.exit(f"FAIL: the diagnostic package contains {secret!r}")
+report = json.loads(z.read("diagnose.json"))
+if not report["health"]["ok"] or report["processes"]["cupsd"] != 1 or report["processes"]["web-interface"] < 1:
+    sys.exit(f"FAIL: package health/processes: {report['health']} {report['processes']}")
+if "Setup completed" not in z.read("log.txt").decode("utf-8"):
+    sys.exit("FAIL: program log missing in the package")
+
 print("OK – smoke test passed")

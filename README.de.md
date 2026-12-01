@@ -54,6 +54,8 @@ Die Weboberfläche gibt es auf **Deutsch und Englisch**.
   (Rechnername per DNS oder Bonjour), als CSV exportierbar. Dokumentnamen sind
   standardmäßig ausgeblendet (Datenschutz).
 - **Sicherung:** Drucker, Voreinstellungen, Einstellungen und Vorlagen als Datei.
+- **Diagnose:** Befunde auf einen Blick und ein anonymisiertes Diagnosepaket (ZIP) zum
+  Weitergeben, wenn du Hilfe brauchst – auch per Befehl: `docker exec spoolcenter spoolcenter-diagnose`.
 - **Anmeldung:** lokaler Admin (immer verfügbar, auch als Notfallzugang),
   optional Active Directory.
 - **Redundanz (optional):** Zwei Server teilen sich eine Adresse. Fällt der
@@ -219,7 +221,7 @@ Alles liegt in `./data`:
 |---|---|
 | `data/cups` | CUPS-Konfiguration, Warteschlangen, Druckerbeschreibungen |
 | `data/spool` | wartende Aufträge und das Auftragsprotokoll |
-| `data/app` | Admin-Konto, Sitzungen, Einstellungen, Vorlagen, Redundanz |
+| `data/app` | Admin-Konto, Sitzungen, Einstellungen, Vorlagen, Redundanz, Programmprotokoll |
 
 Spool Center schreibt die CUPS-Konfigurationsdateien bei jedem Start neu;
 Einstellungen für den Start gehören in die `.env`, alles andere stellst du in

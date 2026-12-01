@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import cluster, config, device, hostnames, tls, winscript
+from . import cluster, config, device, diagnose, hostnames, tls, winscript
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, search_drivers
 from .db import Database
@@ -949,6 +949,42 @@ def backup(s: Session = Depends(session)) -> Response:
     stamp = time.strftime("%Y%m%d-%H%M")
     return Response(json.dumps(data, indent=2, ensure_ascii=False), media_type="application/json",
                     headers={"Content-Disposition": f'attachment; filename="spoolcenter-{stamp}.json"'})
+
+
+# --- diagnostics ------------------------------------------------------------------------
+
+_DIAG_LOCK = threading.Lock()   # one diagnosis at a time (it asks CUPS and the server itself)
+
+
+def _diag_module() -> Any:
+    import sys as _sys
+    return _sys.modules[__name__]
+
+
+@app.get("/api/diagnose")
+def diagnose_findings(request: Request, s: Session = Depends(session)) -> dict[str, Any]:
+    if not _DIAG_LOCK.acquire(timeout=60):
+        raise AppError("diag_busy", status=429)
+    try:
+        report, _ = diagnose.collect(_diag_module(), web=True, with_log=True)
+    finally:
+        _DIAG_LOCK.release()
+    return {"findings": diagnose.with_texts(report["findings"], lang(request)), "created": report["created"],
+            "health": (report.get("health") or {}).get("ok") if isinstance(report.get("health"), dict) else None}
+
+
+@app.get("/api/diagnose/package")
+def diagnose_package(request: Request, s: Session = Depends(session)) -> Response:
+    if not _DIAG_LOCK.acquire(timeout=60):
+        raise AppError("diag_busy", status=429)
+    try:
+        data, filename = diagnose.build_zip(_diag_module(), lang(request), web=True)
+    finally:
+        _DIAG_LOCK.release()
+    log.info("%s: diagnostic package downloaded", s.username)
+    return Response(data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                             "Cache-Control": "no-store"})
 
 
 class RestoreIn(BaseModel):
