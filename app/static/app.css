@@ -167,8 +167,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); outline
 .pcard .meta dd { margin: 0; word-break: break-all; }
 .pcard .meta dd.chips { display: flex; flex-wrap: wrap; gap: 4px; word-break: normal; }
 .pcard .foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px dashed var(--line); padding-top: 12px; }
-.pcard { position: relative; overflow: hidden; }
-.pcard::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--status, var(--line)); }
+.pcard { position: relative; }   /* no overflow: hidden – the actions menu must reach out of the card */
+.pcard::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--status, var(--line));
+  border-top-left-radius: inherit; border-bottom-left-radius: inherit; }
 .pcard.st-ok { --status: var(--ok); } .pcard.st-warn { --status: var(--warn); }
 .pcard.st-bad { --status: var(--bad); } .pcard.st-info { --status: var(--accent); }
 
@@ -198,6 +199,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); outline
   background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.15);
   padding: 5px;
 }
+.menu .pop.up { top: auto; bottom: calc(100% + 4px); }
 .menu .pop button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 7px; font: inherit; color: var(--text); cursor: pointer; }
 .menu .pop button:hover { background: var(--panel-2); }
 .menu .pop button.danger { color: var(--bad); }
