@@ -145,6 +145,10 @@ def test_findings_name_what_is_wrong_most_severe_first():
         assert want in codes, want
     found = {f["code"]: f for f in diagnose.findings(report)}
     assert found["printer_reasons"]["params"]["reasons"] == "media-empty-error"   # harmless CUPS note left out
+    toner = diagnose.findings({"printers": [{"name": "a", "display": "A", "driver": "everywhere",
+                                             "device_id_complete": True, "state": "idle", "accepting": True,
+                                             "reasons": ["toner-low-warning"]}]})
+    assert [(f["code"], f["level"]) for f in toner] == [("printer_reasons", "info")]   # a note, not a warning
     assert found["jobs_failed"]["params"] == {"n": 4, "printers": "sr2"}
     assert "503" in found["health_failed"]["params"]["detail"]
     report["cluster"]["sync"]["peer_reachable"] = False
@@ -179,7 +183,8 @@ def _fake_main(tmp_path, monkeypatch):
     db = Database(str(data / "spoolcenter.db"))
     db.execute("INSERT INTO admin(id, username, pw_hash, updated) VALUES(1, ?, 'x', 0)", (SECRETS["user"],))
     db.set_setting("public_host", SECRETS["host"])
-    db.set_queue_meta("DRUCKER-SR2", "postscript", 1, "Lexmark MB2236adw")
+    db.set_queue_meta("DRUCKER-SR2", "postscript", 1, "Lexmark MB2236adw",
+                      ppd="driverless:ipps://Lexmark-Rosenbaum._ipps._tcp.local/")
     db.save_template(None, "Lehre", {"printers": ["DRUCKER-SR2", "gone"], "default": "", "remove_unlisted": False})
     cfg = dataclasses.replace(config.load(), data_dir=str(data), web_https=True, ldap_url=SECRETS["ldap_url"],
                               ldap_domain="firma.example", ldap_base_dn="DC=firma,DC=example",
@@ -242,6 +247,7 @@ def test_package_contains_no_identifying_data(tmp_path, monkeypatch):
     p = report["printers"][0]
     assert p["name"] == "DRUCKER-SR2" and p["display"] == "DRUCKER SR2" and p["location_set"] is True
     assert p["uuid"] == "urn:uuid:80279b77-a347-377a-6d3c-49e84b677a1e" and p["device_id_complete"] is True
+    assert re.fullmatch(r"driverless:ipps://host-\d+/", p["driver_ppd"]), p["driver_ppd"]
     assert p["model"] == "Lexmark MB2236adw" and re.fullmatch(r"socket://ip-\d+ \(private\):9100", p["device_uri"])
     assert report["environment"]["CLUSTER_KEY"] == "<set>"
     assert report["cluster"]["vip_in_own_network"] in (True, False) and "(private)" in report["cluster"]["peer"]

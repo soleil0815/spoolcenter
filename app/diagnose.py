@@ -475,7 +475,9 @@ def _printers(m: Any, anon: Anonymizer) -> list[dict[str, Any]]:
         entry: dict[str, Any] = {
             "name": p["name"], "display": p["display"], "location_set": bool(p["location"]),
             "device_uri": anon.scrub(p["device_uri"]), "driver": meta.get("driver", ""),
-            "driver_name": p["model"], "driver_ppd": meta.get("ppd", ""), "model": meta.get("model", ""),
+            # the driver can name the printer's Bonjour address ("driverless:ipps://NAME._ipps._tcp.local/")
+            "driver_name": anon.scrub(p["model"]), "driver_ppd": anon.scrub(meta.get("ppd", "")),
+            "model": anon.scrub(meta.get("model", "")),
             "generation": m.DB.queue_generation(p["name"]), "state": p["state"], "reasons": p["reasons"],
             "message": anon.scrub(p["message"]), "shared": p["shared"], "accepting": p["accepting"],
             "queued": p["queued"], "is_class": p["is_class"],
@@ -747,10 +749,13 @@ def findings(report: dict[str, Any]) -> list[dict[str, Any]]:
                 add("printer_stopped", "warn", printer=name)
             if not p.get("accepting", True):
                 add("printer_rejecting", "warn", printer=name)
-            bad = [r for r in p.get("reasons", []) if r.endswith(("-error", "-warning", "-report"))
-                   and r not in ("cups-insecure-filter-warning",)]
-            if bad:
-                add("printer_reasons", "warn", printer=name, reasons=", ".join(bad[:5]))
+            reasons = [r for r in p.get("reasons", []) if r != "cups-insecure-filter-warning"]
+            errors = [r for r in reasons if r.endswith("-error")]
+            notes = [r for r in reasons if r.endswith(("-warning", "-report"))]   # e.g. toner-low-warning
+            if errors:
+                add("printer_reasons", "warn", printer=name, reasons=", ".join(errors[:5]))
+            if notes:
+                add("printer_reasons", "info", printer=name, reasons=", ".join(notes[:5]))
     jobs = report.get("jobs") or {}
     if isinstance(jobs, dict) and "active" in jobs:
         if jobs.get("waiting_over_1h"):

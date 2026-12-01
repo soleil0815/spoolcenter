@@ -6,6 +6,13 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Diagnostic package: the driver of a queue set up from a driverless printer
+  description named the printer's Bonjour address unchanged
+  (driverless:ipps://NAME._ipps._tcp.local/); it is now anonymized like other
+  host names. Driver and model fields are anonymized as well.
+- Diagnostics: printer warnings such as toner-low-warning are now notes,
+  printer errors (e.g. media-empty-error) stay warnings.
+
 ## 0.8.0 – 2026-12-01
 
 - Diagnostics: Settings → Diagnostics checks the server and lists errors,
