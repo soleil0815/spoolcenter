@@ -118,6 +118,28 @@ def _own_addresses() -> tuple[str, list[str]]:
     return host, ips[:20]
 
 
+def pem_blocks(data: bytes, kinds: tuple[bytes, ...]) -> list[bytes]:
+    """PEM blocks of the given kinds (e.g. b"CERTIFICATE"), found in one pass (no backtracking
+    regular expression on uploaded data)."""
+    blocks: list[bytes] = []
+    pos = 0
+    while True:
+        start = data.find(b"-----BEGIN ", pos)
+        if start < 0:
+            return blocks
+        head_end = data.find(b"-----", start + 11)
+        if head_end < 0:
+            return blocks
+        kind = data[start + 11:head_end]
+        end_marker = b"-----END " + kind + b"-----"
+        end = data.find(end_marker, head_end + 5)
+        if end < 0:
+            return blocks
+        if kind in kinds:
+            blocks.append(data[start:end + len(end_marker)])
+        pos = end + len(end_marker)
+
+
 class Certificates:
     def __init__(self, folder: str):
         self.dir = folder
@@ -240,9 +262,8 @@ class Certificates:
                                                "-passin", "stdin"], pw)
                         except AppError as exc:
                             raise TlsError("tls_pfx_failed") from exc
-                    certs = re.findall(rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", bundle, re.S)
-                    keys = re.findall(rb"-----BEGIN (?:RSA |EC )?PRIVATE KEY-----.+?-----END (?:RSA |EC )?PRIVATE KEY-----",
-                                      bundle, re.S)
+                    certs = pem_blocks(bundle, (b"CERTIFICATE",))
+                    keys = pem_blocks(bundle, (b"PRIVATE KEY", b"RSA PRIVATE KEY", b"EC PRIVATE KEY"))
                     if not certs or not keys:
                         raise TlsError("tls_pfx_failed")
                     self._write(key_src, keys[0], 0o600)
@@ -251,7 +272,7 @@ class Certificates:
                 else:
                     self._write(key_src, key, 0o600)
                     if b"-----BEGIN CERTIFICATE-----" in cert:
-                        chain = re.findall(rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", cert, re.S)
+                        chain = pem_blocks(cert, (b"CERTIFICATE",))
                     else:   # DER (.cer)
                         try:
                             chain = [_openssl(["openssl", "x509", "-inform", "DER", "-in", src])]

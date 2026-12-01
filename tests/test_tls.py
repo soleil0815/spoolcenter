@@ -131,3 +131,13 @@ def test_plain_http_is_redirected_to_https(request_head, location):
     p.data_received(request_head[5:])
     assert t.out.startswith(b"HTTP/1.1 301 ") and t.closed
     assert f"\r\nLocation: {location}\r\n".encode() in t.out
+
+
+def test_pem_blocks_are_found_in_one_pass():
+    c1, c2 = b"-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----", b"-----BEGIN CERTIFICATE-----\nB\n-----END CERTIFICATE-----"
+    k = b"-----BEGIN PRIVATE KEY-----\nK\n-----END PRIVATE KEY-----"
+    data = b"Bag Attributes\n" + c1 + b"\n" + k + b"\n" + c2 + b"\n-----BEGIN CERTIFICATE-----\nunfinished"
+    assert tls.pem_blocks(data, (b"CERTIFICATE",)) == [c1, c2]
+    assert tls.pem_blocks(data, (b"PRIVATE KEY",)) == [k]
+    hostile = b"-----BEGIN CERTIFICATE-----" * 3000           # stays fast: no backtracking
+    assert tls.pem_blocks(hostile, (b"CERTIFICATE",)) == []
