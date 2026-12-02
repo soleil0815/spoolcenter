@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.9.0 – 2026-12-02
+
 - Deployment: configuration profile for Mac, iPhone and iPad. Tick the shared
   printers, download a .mobileconfig with them as AirPrint printers (address,
   printers/NAME, port, TLS) and install it by double-click or distribute it via
