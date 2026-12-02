@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.10.0 – 2026-12-02
+
 - Deployment for the Mac: a shell script instead of the configuration profile.
   The profile from 0.9.0 did not set printers up on the Mac (the AirPrint
   payload only lists them for selection, the Printing payload falls back to a
