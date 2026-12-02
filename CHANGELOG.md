@@ -6,6 +6,19 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Deployment for the Mac: a shell script instead of the configuration profile.
+  The profile from 0.9.0 did not set printers up on the Mac (the AirPrint
+  payload only lists them for selection, the Printing payload falls back to a
+  generic driver without duplex). The script uses `lpadmin -m everywhere`, like
+  "Add printer → IP → AirPrint", so printers come with duplex and trays as
+  Spool Center reports them – tested with the HP LaserJet 1320. It works like
+  the Windows script: run it any number of times (sudo or MDM), renews changed
+  printers, brings back removed ones, optionally removes Spool Center printers
+  of this server that are no longer included, sets the default printer, and
+  never touches other printers.
+- Deployment page: Windows on top, Mac below, both with the same controls and
+  the shared templates; no printer is ticked at first.
+
 ## 0.9.0 – 2026-12-02
 
 - Deployment: configuration profile for Mac, iPhone and iPad. Tick the shared

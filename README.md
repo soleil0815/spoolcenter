@@ -42,8 +42,8 @@ The web interface is available in **English and German**.
   e.g. "Kyocera tray 2 – color – duplex".
 - **Sharing switch:** shared printers are announced via Bonjour/AirPrint.
   Macs, iPhones and iPads find them without drivers.
-- **Mac, iPhone and iPad:** a configuration profile (.mobileconfig) with the chosen
-  printers as AirPrint printers – by double-click or via MDM (Jamf, Intune …).
+- **Mac deployment:** the same as a shell script – run it with `sudo` or distribute it
+  via MDM; the printers come driverless with duplex and trays.
 - **Windows deployment:** tick printers, generate a script, done. For Group
   Policy (computer startup script) and Intune. It may run at every start,
   notices changed addresses and can remove old printers. A second small
@@ -189,7 +189,7 @@ certificate, Spool Center uses a self-signed one (renewed by itself). Under
 *Settings → HTTPS certificate* you store your own: PEM or DER with key (an
 encrypted key with its password), or a `.pfx`/`.p12` file. It takes effect at
 once, without a restart – also for encrypted printing (ipps) on port 631, which
-the Windows script and the Mac profile use when "Encrypted" is switched on.
+the Windows and Mac scripts use when "Encrypted" is switched on.
 
 **Behind a reverse proxy** that does TLS itself: set `WEB_HTTPS=false` and
 `TRUST_PROXY=true`, so cookies are marked `Secure` and origin checks and login
