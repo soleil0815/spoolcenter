@@ -966,13 +966,42 @@ async function pageDeploy(main) {
   const mac = h("div", { class: "card pad" },
     h("h2", { style: "margin-bottom:8px" }, t("dep.mac")),
     h("p", { class: "muted small", style: "margin-top:0" }, t("dep.mac_text")),
+    sharedList.length ? macProfile(sharedList) : null,
     sharedList.length
-      ? h("div", { class: "stack", style: "gap:6px" }, sharedList.map(p => h("div", { class: "copyline" }, h("code", {}, p.client_url),
-        h("button", { class: "btn icon small", "aria-label": t("common.copy"), onclick: () => copy(p.client_url) }, icon("copy")))))
+      ? h("details", { style: "margin-top:14px" }, h("summary", { class: "small" }, t("dep.mac_manual")),
+        h("p", { class: "muted small" }, t("dep.mac_manual_text")),
+        h("div", { class: "stack", style: "gap:6px" }, sharedList.map(p => h("div", { class: "copyline" }, h("code", {}, p.client_url),
+          h("button", { class: "btn icon small", "aria-label": t("common.copy"), onclick: () => copy(p.client_url) }, icon("copy"))))))
       : h("p", { class: "muted small" }, t("dep.mac_none")));
 
   main.replaceChildren(pageHead(t("dep.title"), t("dep.sub")), h("div", { class: "split" }, left, h("div", { class: "stack" }, out, mac)));
   out.replaceChildren(h("div", { class: "card pad muted" }, t("dep.pick_left")));
+}
+
+/* Configuration profile with AirPrint printers (Mac, iPhone, iPad): by double-click or via MDM */
+function macProfile(shared) {
+  const checks = shared.map(p => {
+    const c = h("input", { type: "checkbox", value: p.name, checked: true });
+    return [c, h("label", {}, c, h("span", { class: "n" }, p.display, h("small", {}, p.name)))];
+  });
+  const name = h("input", { type: "text", value: state.lang === "de" ? "Drucker" : "Printers", maxlength: "60" });
+  const tls = sw(true, null, t("dep.mac_tls"));
+  const btn = h("button", { class: "btn primary" }, icon("download"), t("dep.mac_profile"));
+  btn.addEventListener("click", () => busy(btn, async () => {
+    try {
+      const res = await api("POST", "/api/macprofile", { title: name.value.trim() || "Printers",
+        printers: checks.filter(([c]) => c.checked).map(([c]) => c.value), tls: tls.input.checked });
+      download(res.filename, res.content, "application/x-apple-aspen-config");
+      if (res.not_shared.length) toast(t("dep.warn_unshared", { list: res.not_shared.join(", ") }), true);
+    } catch (e) { toast(e.message, true); }
+  }));
+  return h("div", {},
+    h("div", { class: "small", style: "font-weight:600;margin-bottom:5px" }, t("dep.mac_profile_t")),
+    h("p", { class: "muted small", style: "margin-top:0" }, t("dep.mac_profile_text")),
+    h("div", { class: "checklist" }, checks.map(([, l]) => l)),
+    field(t("dep.mac_name"), name),
+    h("div", { style: "margin-bottom:12px" }, tls.el, h("small", { class: "muted", style: "display:block;margin-top:4px" }, t("dep.mac_tls_hint"))),
+    btn);
 }
 
 function showScripts(out, res, title) {

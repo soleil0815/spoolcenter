@@ -43,6 +43,8 @@ Die Weboberfläche gibt es auf **Deutsch und Englisch**.
   Farbe) pro Warteschlange, z. B. „Kyocera Fach 2 – Farbe – Duplex“.
 - **Freigabeschalter:** Freigegebene Drucker werden per Bonjour/AirPrint
   angekündigt. Macs, iPhones und iPads finden sie ohne Treiber.
+- **Mac, iPhone und iPad:** ein Konfigurationsprofil (.mobileconfig) mit den gewählten
+  Druckern als AirPrint-Drucker – per Doppelklick oder über MDM (Jamf, Intune …).
 - **Verteilung für Windows:** Drucker ankreuzen, Skript erzeugen, fertig. Für
   Gruppenrichtlinien (Computer-Startskript) und Intune. Es darf bei jedem Start
   laufen, bemerkt geänderte Adressen und kann alte Drucker entfernen. Ein

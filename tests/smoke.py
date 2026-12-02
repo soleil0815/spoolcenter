@@ -109,6 +109,11 @@ step("script, backup, delete, restore")
 script = call("POST", "/api/script", {"title": "CI", "printers": ["ci-hp"], "default": "ci-hp"})
 if "AddByAdaptivePort" not in script["machine"] or "Invoke-CimMethod -MethodName SetDefaultPrinter" not in script["user"]:
     sys.exit("FAIL: script incomplete")
+import plistlib
+profile = call("POST", "/api/macprofile", {"title": "CI", "printers": ["ci-hp"], "tls": True})
+entries = plistlib.loads(profile["content"].encode())["PayloadContent"][0]["AirPrint"]
+if profile["filename"] != "spoolcenter-ci.mobileconfig" or [e["ResourcePath"] for e in entries] != ["printers/ci-hp"]:
+    sys.exit(f"FAIL: Mac profile: {profile['filename']} {entries}")
 backup = call("GET", "/api/backup")
 call("DELETE", "/api/printers/ci-hp")
 report = call("POST", "/api/restore", backup)["report"]

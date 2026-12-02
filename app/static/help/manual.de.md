@@ -88,7 +88,7 @@ docker compose logs spoolcenter | grep "setup code"
 | Client | So geht’s |
 |---|---|
 | Windows 10/11 | Skript aus **Verteilung** (Gruppenrichtlinie, Intune) oder von Hand: *Drucker hinzufügen → „Freigegebenen Drucker über den Namen auswählen“* mit der angezeigten Adresse `http://server:631/printers/NAME` |
-| macOS, iPhone, iPad | finden freigegebene Drucker von selbst (Bonjour/AirPrint, gleiches Subnetz) |
+| macOS, iPhone, iPad | finden freigegebene Drucker von selbst (Bonjour/AirPrint, gleiches Subnetz) – oder per **Konfigurationsprofil** aus **Verteilung** (siehe *Verteilung für Mac, iPhone und iPad*) |
 | Linux | per Bonjour oder mit `ipp://server:631/printers/NAME` |
 
 Die Adresse für die Clients steht bei jedem Drucker und lässt sich kopieren. Bonjour reicht nur bis zur Grenze des Subnetzes. In anderen VLANs oder im Gäste-WLAN fügst du die Drucker über ihre Adresse hinzu.
@@ -110,7 +110,7 @@ Was sich mit echten Geräten gezeigt hat – nur Erprobtes. Andere Modelle derse
 ### HP LaserJet 1320 am Router (Fritzbox, Port 9100)
 
 - Der Drucker kann kein IPP. Anschluss **Socket** (Port 9100), dazu **Treiber nach Modell**: Suche „1320“, Eintrag **„HP LaserJet 1320 Series, hpcups“**. Damit bietet Windows beidseitigen Druck an (lange und kurze Seite).
-- **Mac:** Über Bonjour hinzugefügt, nimmt der Mac den allgemeinen PostScript-Treiber. Dann einmal unter *Systemeinstellungen → Drucker & Scanner → Drucker → Optionen & Füllstände → Optionen* die **Duplexeinheit** einschalten; danach steht „Doppelseitig“ im Druckdialog. Alternativ im Reiter **IP** hinzufügen: Adresse des Spool-Center-Servers, Protokoll **AirPrint**, Warteschlange `printers/NAME`. Dann übernimmt der Mac den Treiber von Spool Center, und Duplex ist gleich da.
+- **Mac:** Über Bonjour hinzugefügt, nimmt der Mac den allgemeinen PostScript-Treiber. Dann einmal unter *Systemeinstellungen → Drucker & Scanner → Drucker → Optionen & Füllstände → Optionen* die **Duplexeinheit** einschalten; danach steht „Doppelseitig“ im Druckdialog. Alternativ im Reiter **IP** hinzufügen: Adresse des Spool-Center-Servers, Protokoll **AirPrint**, Warteschlange `printers/NAME`. Dann übernimmt der Mac den Treiber von Spool Center, und Duplex ist gleich da. Am einfachsten geht das mit dem **Konfigurationsprofil** aus *Verteilung*.
 - **iPhone und iPad** drucken per AirPrint über Spool Center, obwohl der Drucker selbst kein AirPrint kann.
 
 ### Allgemein
@@ -154,6 +154,22 @@ Die Druckerverteilung der Gruppenrichtlinien kennt keine IPP-Drucker. Spool Cent
 **Protokoll auf dem Client:** `%ProgramData%\SpoolCenter\verteilung.log` (`deployment.log` bei Skripten, die auf Englisch erzeugt wurden).
 
 **Gehärtete PowerShell:** Die Skripte nutzen keine Drucker-Cmdlets, keine COM-Objekte und keine .NET-Aufrufe. Drucker lesen, anlegen und entfernen sie über die CIM-Klassen `Win32_Printer` und `MSFT_Printer` und hinterlassen so keine Warnungen (Ereignis 4104) im PowerShell-Protokoll. Bei der Ausführungsrichtlinie `AllSigned` die Skripte mit dem eigenen Codesignatur-Zertifikat signieren. Die Skripte werden in der Sprache der Weboberfläche erzeugt und als UTF-8 mit BOM gespeichert, damit Windows PowerShell 5.1 Umlaute richtig liest.
+
+## Verteilung für Mac, iPhone und iPad
+
+Unter **Verteilung → Mac, iPhone und iPad → Konfigurationsprofil** die Drucker anhaken, einen Namen vergeben und **Profil herunterladen**. Die Datei `spoolcenter-NAME.mobileconfig` richtet die Drucker per **AirPrint** ein – mit Duplex, Fächern und Formaten, wie Spool Center sie meldet. Anders als beim Hinzufügen über Bonjour greift der Mac dabei nicht zum allgemeinen PostScript-Treiber, und es klappt auch in anderen Netzen (VLAN, Gäste-WLAN), weil die Adresse des Servers im Profil steht. Bei Redundanz ist das die gemeinsame Adresse.
+
+- **Von Hand:** Am Mac die Datei doppelklicken, dann unter *Systemeinstellungen → Allgemein → Geräteverwaltung* installieren (macOS 13: *Datenschutz & Sicherheit → Profile*, ältere: *Systemeinstellungen → Profile*); das fragt nach dem Admin-Passwort, weil die Drucker für alle Benutzer des Macs eingerichtet werden. Aufs iPhone oder iPad per AirDrop oder Mail schicken, dann unter *Einstellungen → Profil geladen* installieren.
+- **Per MDM** (Jamf, Intune, Mosyle, Apple Business …): die Datei als eigenes Profil (Custom Profile) hochladen und den Geräten zuweisen.
+- **Ersetzen:** Ein neues Profil mit **demselben Namen** vom selben Server ersetzt das alte auf dem Gerät. Mit anderem Namen kommt es dazu. Wer das Profil entfernt, entfernt auch die Drucker.
+- **Signieren:** Das Profil ist nicht signiert; der Mac zeigt es als „nicht überprüft“ an, installieren lässt es sich trotzdem. Wer das nicht will, signiert es am Mac mit einem eigenen Zertifikat aus dem Schlüsselbund:
+
+```sh
+security cms -S -N "Name des Zertifikats" -i spoolcenter-NAME.mobileconfig -o spoolcenter-NAME-signiert.mobileconfig
+```
+
+- **Verschlüsselt (TLS)** ist eingeschaltet: Die Geräte drucken über `ipps` auf Port 631. Lässt sich ein Drucker damit nicht einrichten, das Profil ohne Verschlüsselung erzeugen.
+- Ins Profil gehören nur **freigegebene** Drucker – nur die nehmen Aufträge von anderen Geräten an.
 
 ## Einstellungen
 
