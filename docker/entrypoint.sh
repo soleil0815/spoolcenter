@@ -302,6 +302,52 @@ stop_keepalived() {
     fi
 }
 
+# An own HTTPS certificate (uploaded in the web interface) also serves printing over ipps on the
+# CUPS port. CUPS picks its certificate per connection from $SERVERROOT/ssl/NAME.crt/.key, NAME being
+# the reverse-DNS name of the address the client connected to, or else the server's host name; it
+# creates a self-signed one for a missing name. So the own certificate is written under every name
+# CUPS may look for: host name, DNS names in the certificate, reverse names of our addresses. Without
+# an own certificate the copies are removed again and CUPS uses its self-signed ones as before.
+TLS_SYNCED=""
+cups_tls_sync() {
+    tls_dir="$DATA/app/tls"
+    ssl_dir="$SERVERROOT/ssl"
+    if [ -f "$tls_dir/own" ] && [ -f "$tls_dir/server.crt" ] && [ -f "$tls_dir/server.key" ]; then
+        tls_state="own $(cat "$tls_dir/server.crt" "$tls_dir/server.key" | cksum) $(ip -o -4 addr show scope global 2>/dev/null | awk '{print $4}' | tr '\n' ' ')"
+    else
+        tls_state="self"
+    fi
+    [ "$tls_state" = "$TLS_SYNCED" ] && return 0
+    if [ -f "$ssl_dir/.spoolcenter-names" ]; then
+        while read -r n; do
+            case "$n" in ''|*/*) continue ;; esac
+            rm -f "$ssl_dir/$n.crt" "$ssl_dir/$n.key"
+        done < "$ssl_dir/.spoolcenter-names"
+        rm -f "$ssl_dir/.spoolcenter-names"
+        [ "$tls_state" = self ] && say "Printing (ipps): own certificate removed – CUPS uses its self-signed one again"
+    fi
+    if [ "$tls_state" != self ]; then
+        names=$( {
+            hostname
+            openssl x509 -in "$tls_dir/server.crt" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^ *DNS://p'
+            for ip in $(ip -o -4 addr show scope global 2>/dev/null | awk '{sub("/.*", "", $4); print $4}'); do
+                timeout 3 getent hosts "$ip" 2>/dev/null | awk '{for (i = 2; i <= NF; i++) print $i}'
+            done
+        } | while read -r n; do printf '%s\n%s\n' "$n" "$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]')"; done \
+          | grep -E '^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$' | sort -u)
+        : > "$ssl_dir/.spoolcenter-names"
+        for n in $names; do
+            # write a copy, never follow what might be in the folder already
+            rm -f "$ssl_dir/$n.crt" "$ssl_dir/$n.key"
+            cp "$tls_dir/server.crt" "$ssl_dir/$n.crt" && chmod 0644 "$ssl_dir/$n.crt"
+            (umask 077 && cp "$tls_dir/server.key" "$ssl_dir/$n.key")
+            printf '%s\n' "$n" >> "$ssl_dir/.spoolcenter-names"
+        done
+        say "Printing (ipps): own certificate used for $(printf '%s' "$names" | tr '\n' ' ')"
+    fi
+    TLS_SYNCED="$tls_state"
+}
+
 # Avahi: the same host name on both servers while redundancy is set up; the default otherwise
 avahi_name() {
     if [ "$CLUSTER" = 1 ]; then
@@ -507,6 +553,7 @@ CONF_SUM=$(cksum "$CONF" 2>/dev/null || true)
 # --- watch: follow the redundancy setting; if a service dies, end the container ---
 RETRY=0
 while :; do
+    cups_tls_sync || true
     SUM=$(cksum "$CONF" 2>/dev/null || true)
     if [ "$SUM" != "$CONF_SUM" ]; then
         CONF_SUM=$SUM

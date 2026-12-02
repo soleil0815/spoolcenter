@@ -110,10 +110,14 @@ script = call("POST", "/api/script", {"title": "CI", "printers": ["ci-hp"], "def
 if "AddByAdaptivePort" not in script["machine"] or "Invoke-CimMethod -MethodName SetDefaultPrinter" not in script["user"]:
     sys.exit("FAIL: script incomplete")
 import plistlib
-profile = call("POST", "/api/macprofile", {"title": "CI", "printers": ["ci-hp"], "tls": True})
+profile = call("POST", "/api/macprofile", {"title": "CI", "printers": ["ci-hp"]})
 entries = plistlib.loads(profile["content"].encode())["PayloadContent"][0]["AirPrint"]
-if profile["filename"] != "spoolcenter-ci.mobileconfig" or [e["ResourcePath"] for e in entries] != ["printers/ci-hp"]:
-    sys.exit(f"FAIL: Mac profile: {profile['filename']} {entries}")
+if (profile["filename"] != "spoolcenter-ci.mobileconfig" or [e["ResourcePath"] for e in entries] != ["printers/ci-hp"]
+        or "ForceTLS" in entries[0]):
+    sys.exit(f"FAIL: Mac profile (TLS off by default): {profile['filename']} {entries}")
+secure = call("POST", "/api/script", {"title": "CI", "printers": ["ci-hp"], "tls": True})
+if "https://" not in secure["machine"] or "https://" in script["machine"]:
+    sys.exit("FAIL: Windows script with/without IPPS")
 backup = call("GET", "/api/backup")
 call("DELETE", "/api/printers/ci-hp")
 report = call("POST", "/api/restore", backup)["report"]
@@ -188,9 +192,31 @@ if "druck.firma.local" not in served_cert():
 info = call("POST", "/api/tls", {"cert": b64("srv.pfx"), "key": "", "password": "geheim"})
 if not info["own"]:
     sys.exit(f"FAIL: PFX: {info}")
+# the own certificate also serves printing over ipps (the start script copies it for CUPS)
+cups_port = int(next(p for p in call("GET", "/api/printers")["printers"] if p["name"] == "ci-hp")["client_url"]
+                .split(":")[2].split("/")[0])
+
+
+def print_cert_has(name, want, wait=15):
+    for _ in range(wait * 2):
+        try:
+            pem = ssl.get_server_certificate((host.split(":")[0], cups_port))
+        except OSError:
+            pem = ""
+        out = subprocess.run(["openssl", "x509", "-noout", "-subject"], input=pem.encode(), capture_output=True)
+        if (name in out.stdout.decode()) == want:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+if not print_cert_has("druck.firma.local", True):
+    sys.exit("FAIL: the own certificate is not used for printing (ipps)")
 info = call("DELETE", "/api/tls")
 if info["own"] or not info["self_signed"] or "druck.firma.local" in served_cert():
     sys.exit(f"FAIL: back to self-signed: {info}")
+if not print_cert_has("druck.firma.local", False):
+    sys.exit("FAIL: printing (ipps) still uses the removed own certificate")
 key_mode = os.stat(os.path.join(DATA, "app", "tls", "server.key")).st_mode & 0o777
 if key_mode != 0o600 or [f for f in os.listdir(os.path.join(DATA, "app", "tls")) if f.startswith(".upload")]:
     sys.exit(f"FAIL: key file mode {oct(key_mode)} or leftovers in data/app/tls")

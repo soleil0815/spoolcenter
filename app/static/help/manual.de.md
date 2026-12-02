@@ -145,6 +145,8 @@ Die Druckerverteilung der Gruppenrichtlinien kennt keine IPP-Drucker. Spool Cent
 3. **Hauptskript (Computer):** als *Computer-Startskript* in die Gruppenrichtlinie (läuft als SYSTEM) oder als Intune-Plattformskript im Systemkontext – nicht als Anmeldeskript, es braucht Administratorrechte.
 4. **Standarddrucker (Benutzer):** Der Standarddrucker ist unter Windows eine Einstellung pro Benutzer. Dieses zweite kleine Skript gehört als Anmeldeskript in die Benutzerkonfiguration. Der Drucker muss vorher vom Hauptskript eingerichtet sein.
 
+**Verschlüsselt (IPPS):** Standardmäßig aus – die Rechner drucken dann über `http://server:631/…`, unverschlüsselt im eigenen Netz. Eingeschaltet drucken sie über `https://server:631/…`. Dafür braucht der Server ein **eigenes Zertifikat**, dem die Rechner vertrauen, z. B. aus eurer eigenen Zertifizierungsstelle, die per Gruppenrichtlinie verteilt ist (siehe *HTTPS-Zertifikat*); mit dem selbst signierten druckt Windows in der Regel nicht. Wer die Einstellung ändert, ändert die Adresse: Das neue Skript richtet die Drucker dann einmal neu ein.
+
 **Vorlagen:** Zusammenstellungen lassen sich unter einem Namen speichern („Verwaltung“, „Labor“ …) und später wieder laden, ändern oder löschen.
 
 **Was das Hauptskript tut:** Es richtet die Drucker für den ganzen Rechner als IPP-Drucker mit dem eingebauten IPP-Klassentreiber ein. Es darf bei jedem Start laufen: Vorhandenes bleibt unverändert – auch die Einstellungen, die Benutzer selbst gemacht haben. Neu eingerichtet wird ein Drucker nur, wenn sich seine Adresse geändert hat oder er auf dem Server neu eingelesen bzw. sein Treiber gewechselt wurde; ein eigener Drucker, den jemand entfernt hat, wird wieder eingerichtet.
@@ -168,7 +170,7 @@ Unter **Verteilung → Mac, iPhone und iPad → Konfigurationsprofil** die Druck
 security cms -S -N "Name des Zertifikats" -i spoolcenter-NAME.mobileconfig -o spoolcenter-NAME-signiert.mobileconfig
 ```
 
-- **Verschlüsselt (TLS)** ist eingeschaltet: Die Geräte drucken über `ipps` auf Port 631. Lässt sich ein Drucker damit nicht einrichten, das Profil ohne Verschlüsselung erzeugen.
+- **Verschlüsselt (TLS)** ist standardmäßig aus. Eingeschaltet drucken die Geräte über `ipps` auf Port 631 – dafür ein eigenes Zertifikat hinterlegen, dem die Geräte vertrauen (siehe *HTTPS-Zertifikat*).
 - Ins Profil gehören nur **freigegebene** Drucker – nur die nehmen Aufträge von anderen Geräten an.
 
 ## Einstellungen
@@ -210,6 +212,8 @@ Die Weboberfläche läuft auf Port 8631 mit HTTPS. Wer `http://` eintippt, wird 
 Ist der Schlüssel bzw. die `.pfx`-Datei mit einem **Passwort** geschützt, trägst du es dazu ein; gespeichert wird es nicht. Spool Center prüft, ob Schlüssel und Zertifikat zusammengehören und ob das Zertifikat noch gilt, und nimmt es dann sofort in Gebrauch – ohne Neustart. Die Karte zeigt, für welche Namen es gilt, wer es ausgestellt hat, bis wann es gilt (rot ab 30 Tagen vor Ablauf) und den SHA-256-Fingerabdruck. **Zurück zu selbst signiert** entfernt das eigene Zertifikat wieder.
 
 Das Zertifikat sollte alle Namen und Adressen enthalten, unter denen die Oberfläche aufgerufen wird (z. B. `druck.firma.local` und die IP-Adresse). Ein eigenes Zertifikat erneuert Spool Center nicht selbst – rechtzeitig ein neues hinterlegen.
+
+**Auch fürs Drucken:** Ein eigenes Zertifikat gilt zugleich für verschlüsseltes Drucken (`ipps`, `https://`) auf dem Druckport 631 – ein zweites Zertifikat ist nicht nötig. Das Startskript gibt es CUPS innerhalb weniger Sekunden weiter, unter allen Namen, nach denen CUPS sucht (Rechnername, die Namen im Zertifikat, die Namen der eigenen Adressen); das Containerprotokoll meldet „Printing (ipps): own certificate used for …“. Ohne eigenes Zertifikat nimmt CUPS sein eigenes, selbst signiertes. Verschlüsselt drucken die Clients nur, wenn das in der **Verteilung** eingeschaltet ist.
 
 **Redundanz:** Jeder Server hat sein eigenes Zertifikat; es wird nicht übertragen. Am besten ein Zertifikat für beide Servernamen und die gemeinsame Adresse auf beiden Servern hinterlegen. Die beiden Server sprechen untereinander ebenfalls über HTTPS.
 

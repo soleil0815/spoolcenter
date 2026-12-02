@@ -14,6 +14,12 @@ added by the patch-day workflow.
   Bonjour; it also works across networks. A profile with the same name replaces
   the previous one. Manual: new chapter "Deployment for Mac, iPhone and iPad",
   including how to sign the profile.
+- Deployment: "Encrypted" option for the Windows script (https:// / ipps) and
+  the Mac profile (ForceTLS), off by default – it needs a certificate the
+  clients trust. Templates remember it.
+- An own HTTPS certificate now also serves encrypted printing (ipps) on the
+  CUPS port: the start script hands it to CUPS under every name CUPS looks for
+  and removes the copies again when you go back to self-signed.
 
 ## 0.8.2 – 2026-12-01
 

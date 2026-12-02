@@ -909,6 +909,7 @@ async function pageDeploy(main) {
   updDefault();
   const title = h("input", { type: "text", value: state.lang === "de" ? "Drucker" : "Printers", maxlength: "60" });
   const remove = sw(false, null, t("dep.remove"));
+  const wtls = sw(false, null, t("dep.tls"));
   const tplSel = select([["", t("dep.load")]].concat(templates.map(x => [String(x.id), x.name])), "");
   const out = h("div", {});
 
@@ -920,6 +921,7 @@ async function pageDeploy(main) {
     updDefault();
     def.value = tp.default || "";
     remove.input.checked = !!tp.remove_unlisted;
+    wtls.input.checked = !!tp.tls;
     const missing = (tp.printers || []).filter(n => !checks[n]);
     if (missing.length) toast(t("dep.missing", { list: missing.join(", ") }), true);
   });
@@ -929,14 +931,14 @@ async function pageDeploy(main) {
   const delTpl = h("button", { class: "btn danger" }, t("dep.del_tpl"));
   gen.addEventListener("click", () => busy(gen, async () => {
     try {
-      const res = await api("POST", "/api/script", { title: title.value.trim() || "Printers", printers: chosen(), default: def.value, remove_unlisted: remove.input.checked });
+      const res = await api("POST", "/api/script", { title: title.value.trim() || "Printers", printers: chosen(), default: def.value, remove_unlisted: remove.input.checked, tls: wtls.input.checked });
       showScripts(out, res, title.value.trim() || "printers");
     } catch (e) { toast(e.message, true); }
   }));
   saveTpl.addEventListener("click", () => busy(saveTpl, async () => {
     const name = title.value.trim();
     if (!name) { toast(t("dep.need_name"), true); return; }
-    const body = { name, printers: chosen(), default: def.value, remove_unlisted: remove.input.checked };
+    const body = { name, printers: chosen(), default: def.value, remove_unlisted: remove.input.checked, tls: wtls.input.checked };
     const existing = templates.find(x => x.name === name);
     try {
       if (existing) await api("PUT", `/api/templates/${existing.id}`, body);
@@ -960,6 +962,7 @@ async function pageDeploy(main) {
     printers.length ? list : h("p", { class: "muted" }, t("dep.none_yet")),
     field(t("dep.default"), def, t("dep.default_hint")),
     h("div", { style: "margin-bottom:16px" }, remove.el, h("small", { class: "muted", style: "display:block;margin-top:4px" }, t("dep.remove_hint"))),
+    h("div", { style: "margin-bottom:16px" }, wtls.el, h("small", { class: "muted", style: "display:block;margin-top:4px" }, t("dep.tls_hint"))),
     h("div", { class: "row" }, gen, saveTpl, templates.length ? delTpl : null));
 
   const sharedList = printers.filter(p => p.shared);
@@ -985,7 +988,7 @@ function macProfile(shared) {
     return [c, h("label", {}, c, h("span", { class: "n" }, p.display, h("small", {}, p.name)))];
   });
   const name = h("input", { type: "text", value: state.lang === "de" ? "Drucker" : "Printers", maxlength: "60" });
-  const tls = sw(true, null, t("dep.mac_tls"));
+  const tls = sw(false, null, t("dep.mac_tls"));
   const btn = h("button", { class: "btn primary" }, icon("download"), t("dep.mac_profile"));
   btn.addEventListener("click", () => busy(btn, async () => {
     try {

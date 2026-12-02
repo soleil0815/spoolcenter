@@ -188,7 +188,8 @@ The web interface speaks HTTPS on port 8631 – no reverse proxy needed.
 certificate, Spool Center uses a self-signed one (renewed by itself). Under
 *Settings → HTTPS certificate* you store your own: PEM or DER with key (an
 encrypted key with its password), or a `.pfx`/`.p12` file. It takes effect at
-once, without a restart.
+once, without a restart – also for encrypted printing (ipps) on port 631, which
+the Windows script and the Mac profile use when "Encrypted" is switched on.
 
 **Behind a reverse proxy** that does TLS itself: set `WEB_HTTPS=false` and
 `TRUST_PROXY=true`, so cookies are marked `Secure` and origin checks and login
