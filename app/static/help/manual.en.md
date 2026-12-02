@@ -88,7 +88,7 @@ docker compose logs spoolcenter | grep "setup code"
 | Client | How |
 |---|---|
 | Windows 10/11 | script from **Deployment** (Group Policy, Intune) or by hand: *Add a printer → "Select a shared printer by name"* with the address shown, `http://server:631/printers/NAME` |
-| macOS, iPhone, iPad | find shared printers by themselves (Bonjour/AirPrint, same subnet) – or via **configuration profile** from **Deployment** (see *Deployment for Mac, iPhone and iPad*) |
+| macOS, iPhone, iPad | find shared printers by themselves (Bonjour/AirPrint, same subnet) – Macs also via **script** from **Deployment** (see *Deployment for the Mac*) |
 | Linux | via Bonjour or with `ipp://server:631/printers/NAME` |
 
 The address for clients is shown with each printer and can be copied. Bonjour only reaches as far as the subnet. In other VLANs or the guest Wi-Fi, add the printers by their address.
@@ -110,7 +110,7 @@ What showed up with real devices – only what was tested. Other models of the s
 ### HP LaserJet 1320 on a router (Fritzbox, port 9100)
 
 - The printer cannot do IPP. Connection **Socket** (port 9100), plus **driver by model**: search "1320", entry **"HP LaserJet 1320 Series, hpcups"**. Windows then offers two-sided printing (long and short edge).
-- **Mac:** Added via Bonjour, the Mac uses the generic PostScript driver. Then switch on the **duplex unit** once under *System Settings → Printers & Scanners → printer → Options & Supplies → Options*; afterwards "Two-Sided" appears in the print dialog. Alternatively add it in the **IP** tab: address of the Spool Center server, protocol **AirPrint**, queue `printers/NAME`. The Mac then takes over the driver from Spool Center and duplex is there right away. The easiest way is the **configuration profile** from *Deployment*.
+- **Mac:** Added via Bonjour, the Mac uses the generic PostScript driver. Then switch on the **duplex unit** once under *System Settings → Printers & Scanners → printer → Options & Supplies → Options*; afterwards "Two-Sided" appears in the print dialog. Alternatively add it in the **IP** tab: address of the Spool Center server, protocol **AirPrint**, queue `printers/NAME`. The Mac then takes over the driver from Spool Center and duplex is there right away. The easiest way is the **Mac script** from *Deployment*.
 - **iPhone and iPad** print via AirPrint through Spool Center, although the printer itself cannot do AirPrint.
 
 ### In general
@@ -157,21 +157,17 @@ Group Policy printer deployment does not know IPP printers. Spool Center therefo
 
 **Hardened PowerShell:** The scripts use no printer cmdlets, no COM objects and no .NET calls. They read, create and remove printers through the CIM classes `Win32_Printer` and `MSFT_Printer` and so leave no warnings (event 4104) in the PowerShell log. With the execution policy `AllSigned`, sign the scripts with your own code signing certificate. Scripts are created in the language of the web interface and saved as UTF-8 with BOM, so that Windows PowerShell 5.1 reads non-ASCII characters correctly.
 
-## Deployment for Mac, iPhone and iPad
+## Deployment for the Mac
 
-Under **Deployment → Mac, iPhone and iPad → Configuration profile** tick the printers, give it a name and click **Download profile**. The file `spoolcenter-NAME.mobileconfig` sets the printers up via **AirPrint** – with duplex, trays and paper sizes as Spool Center reports them. Unlike adding them via Bonjour, the Mac does not fall back to the generic PostScript driver, and it also works on other networks (VLAN, guest Wi-Fi), because the server's address is in the profile. With redundancy that is the shared address.
+Under **Deployment → Mac** everything works as for Windows: load a template or tick printers, optionally **default printer**, **Remove printers that are no longer included** and **Encrypted (IPPS)**, then **Generate script** and download it (`spoolcenter-NAME.sh`). Templates are shared by Windows and Mac.
 
-- **By hand:** On the Mac double-click the file, then install it under *System Settings → General → Device Management* (macOS 13: *Privacy & Security → Profiles*, older: *System Preferences → Profiles*); it asks for an admin password, because the printers are set up for all users of the Mac. Send it to an iPhone or iPad by AirDrop or mail, then install it under *Settings → Profile Downloaded*.
-- **Via MDM** (Jamf, Intune, Mosyle, Apple Business …): upload the file as a custom profile and assign it to the devices.
-- **Replacing:** A new profile with **the same name** from the same server replaces the old one on the device. With another name it is added. Removing the profile removes the printers too.
-- **Signing:** The profile is unsigned; the Mac shows it as "unverified" but installs it anyway. If you do not want that, sign it on the Mac with your own certificate from the keychain:
-
-```sh
-security cms -S -N "certificate name" -i spoolcenter-NAME.mobileconfig -o spoolcenter-NAME-signed.mobileconfig
-```
-
-- **Encrypted (TLS)** is off by default. Switched on, the devices print via `ipps` on port 631 – store an own certificate the devices trust for that (see *HTTPS certificate*).
-- Only **shared** printers belong in the profile – only they accept jobs from other devices.
+- **Running it:** in Terminal `sudo sh spoolcenter-NAME.sh` – or as a script in your MDM solution (Jamf, Intune, Mosyle …), where it runs as root. It is written in POSIX sh and runs on every macOS.
+- **What it does:** It sets the printers up for all users of the Mac, with `lpadmin -m everywhere`. The Mac asks the queue in Spool Center what it can – duplex, trays, paper sizes – just like adding it in the IP tab with AirPrint. So a printer with a driver by model (e.g. the HP LaserJet 1320) also gets two-sided printing on the Mac, without the detour via the generic PostScript driver.
+- **Any number of times:** Existing printers stay. A printer is set up again when its address changes or it was read again or got another driver on the server; a removed printer comes back.
+- **Recognising its own printers:** The printers are called `SpoolCenter-QUEUE` internally; the script remembers its own under `/Library/Application Support/SpoolCenter/printers`. It never touches other printers, and "Remove printers that are no longer included" only removes Spool Center printers of this server.
+- **Default printer:** is set for the whole Mac; each user can still choose another one.
+- **Log:** `/Library/Logs/SpoolCenter/deployment.log` (`verteilung.log` for scripts generated in German).
+- **iPhone and iPad** need none of this: they find shared printers via AirPrint by themselves.
 
 ## Settings
 

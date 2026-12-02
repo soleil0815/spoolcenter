@@ -43,8 +43,8 @@ Die Weboberfläche gibt es auf **Deutsch und Englisch**.
   Farbe) pro Warteschlange, z. B. „Kyocera Fach 2 – Farbe – Duplex“.
 - **Freigabeschalter:** Freigegebene Drucker werden per Bonjour/AirPrint
   angekündigt. Macs, iPhones und iPads finden sie ohne Treiber.
-- **Mac, iPhone und iPad:** ein Konfigurationsprofil (.mobileconfig) mit den gewählten
-  Druckern als AirPrint-Drucker – per Doppelklick oder über MDM (Jamf, Intune …).
+- **Verteilung für den Mac:** dasselbe als Shell-Skript – mit `sudo` starten oder per MDM
+  verteilen; die Drucker kommen treiberlos mit Duplex und Fächern.
 - **Verteilung für Windows:** Drucker ankreuzen, Skript erzeugen, fertig. Für
   Gruppenrichtlinien (Computer-Startskript) und Intune. Es darf bei jedem Start
   laufen, bemerkt geänderte Adressen und kann alte Drucker entfernen. Ein
@@ -197,7 +197,7 @@ eigenes Zertifikat hinterlegt ist, nimmt Spool Center ein selbst signiertes
 du dein eigenes: PEM oder DER mit Schlüssel (ein verschlüsselter Schlüssel mit
 seinem Passwort) oder eine `.pfx`/`.p12`-Datei. Es gilt sofort, ohne Neustart –
 auch für verschlüsseltes Drucken (ipps) auf Port 631, das Windows-Skript und
-Mac-Profil nutzen, wenn „Verschlüsselt“ eingeschaltet ist.
+Mac-Skript nutzen, wenn „Verschlüsselt“ eingeschaltet ist.
 
 **Hinter einem Reverse Proxy**, der TLS selbst macht: `WEB_HTTPS=false` und
 `TRUST_PROXY=true` setzen, damit Cookies als `Secure` markiert werden und

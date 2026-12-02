@@ -890,10 +890,17 @@ async function pageDeploy(main) {
   let templates = [];
   try { await loadPrinters(); templates = (await api("GET", "/api/templates")).templates; }
   catch (e) { main.replaceChildren(h("div", { class: "note bad" }, e.message)); return; }
-  const printers = state.printers;
+  main.replaceChildren(pageHead(t("dep.title"), t("dep.sub")),
+    deploySection("windows", state.printers, templates), deploySection("mac", state.printers, templates));
+}
+
+/* One deployment section: Windows (PowerShell) or Mac (shell script). Same controls on both, the
+   templates are shared; no printer is ticked at first. Settings on the left, the script on the right. */
+function deploySection(kind, printers, templates) {
+  const isWin = kind === "windows";
   const checks = {};
   const def = h("select", {});
-  function chosen() { return printers.filter(p => checks[p.name].checked).map(p => p.name); }
+  const chosen = () => printers.filter(p => checks[p.name].checked).map(p => p.name);
   function updDefault() {
     const cur = def.value;
     def.replaceChildren(h("option", { value: "" }, t("dep.default_none")),
@@ -909,7 +916,7 @@ async function pageDeploy(main) {
   updDefault();
   const title = h("input", { type: "text", value: state.lang === "de" ? "Drucker" : "Printers", maxlength: "60" });
   const remove = sw(false, null, t("dep.remove"));
-  const wtls = sw(false, null, t("dep.tls"));
+  const tls = sw(false, null, t("dep.tls"));
   const tplSel = select([["", t("dep.load")]].concat(templates.map(x => [String(x.id), x.name])), "");
   const out = h("div", {});
 
@@ -921,7 +928,7 @@ async function pageDeploy(main) {
     updDefault();
     def.value = tp.default || "";
     remove.input.checked = !!tp.remove_unlisted;
-    wtls.input.checked = !!tp.tls;
+    tls.input.checked = !!tp.tls;
     const missing = (tp.printers || []).filter(n => !checks[n]);
     if (missing.length) toast(t("dep.missing", { list: missing.join(", ") }), true);
   });
@@ -930,15 +937,17 @@ async function pageDeploy(main) {
   const saveTpl = h("button", { class: "btn" }, t("dep.save_tpl"));
   const delTpl = h("button", { class: "btn danger" }, t("dep.del_tpl"));
   gen.addEventListener("click", () => busy(gen, async () => {
+    const name = title.value.trim() || "Printers";
+    const body = { title: name, printers: chosen(), default: def.value, remove_unlisted: remove.input.checked, tls: tls.input.checked };
     try {
-      const res = await api("POST", "/api/script", { title: title.value.trim() || "Printers", printers: chosen(), default: def.value, remove_unlisted: remove.input.checked, tls: wtls.input.checked });
-      showScripts(out, res, title.value.trim() || "printers");
+      if (isWin) showScripts(out, await api("POST", "/api/script", body), name);
+      else showMacScript(out, await api("POST", "/api/macscript", body), name);
     } catch (e) { toast(e.message, true); }
   }));
   saveTpl.addEventListener("click", () => busy(saveTpl, async () => {
     const name = title.value.trim();
     if (!name) { toast(t("dep.need_name"), true); return; }
-    const body = { name, printers: chosen(), default: def.value, remove_unlisted: remove.input.checked, tls: wtls.input.checked };
+    const body = { name, printers: chosen(), default: def.value, remove_unlisted: remove.input.checked, tls: tls.input.checked };
     const existing = templates.find(x => x.name === name);
     try {
       if (existing) await api("PUT", `/api/templates/${existing.id}`, body);
@@ -954,57 +963,32 @@ async function pageDeploy(main) {
     try { await api("DELETE", `/api/templates/${tp.id}`); toast(t("msg.deleted")); go("deploy"); } catch (e) { toast(e.message, true); }
   });
 
-  const left = h("div", { class: "card pad" },
-    h("h2", { style: "margin-bottom:12px" }, t("dep.windows")),
+  const hint = (el, text) => h("div", { style: "margin-bottom:16px" }, el, h("small", { class: "muted", style: "display:block;margin-top:4px" }, text));
+  const form = h("div", { class: "card pad" },
     templates.length ? field(t("dep.template"), tplSel) : null,
     field(t("dep.name"), title, t("dep.name_hint")),
     h("div", { class: "small", style: "font-weight:600;margin-bottom:5px" }, t("dep.printers")),
     printers.length ? list : h("p", { class: "muted" }, t("dep.none_yet")),
-    field(t("dep.default"), def, t("dep.default_hint")),
-    h("div", { style: "margin-bottom:16px" }, remove.el, h("small", { class: "muted", style: "display:block;margin-top:4px" }, t("dep.remove_hint"))),
-    h("div", { style: "margin-bottom:16px" }, wtls.el, h("small", { class: "muted", style: "display:block;margin-top:4px" }, t("dep.tls_hint"))),
+    field(t("dep.default"), def, t(isWin ? "dep.default_hint" : "dep.mac_default_hint")),
+    hint(remove.el, t("dep.remove_hint")),
+    hint(tls.el, t(isWin ? "dep.tls_hint" : "dep.mac_tls_hint")),
     h("div", { class: "row" }, gen, saveTpl, templates.length ? delTpl : null));
-
-  const sharedList = printers.filter(p => p.shared);
-  const mac = h("div", { class: "card pad" },
-    h("h2", { style: "margin-bottom:8px" }, t("dep.mac")),
-    h("p", { class: "muted small", style: "margin-top:0" }, t("dep.mac_text")),
-    sharedList.length ? macProfile(sharedList) : null,
-    sharedList.length
-      ? h("details", { style: "margin-top:14px" }, h("summary", { class: "small" }, t("dep.mac_manual")),
-        h("p", { class: "muted small" }, t("dep.mac_manual_text")),
-        h("div", { class: "stack", style: "gap:6px" }, sharedList.map(p => h("div", { class: "copyline" }, h("code", {}, p.client_url),
-          h("button", { class: "btn icon small", "aria-label": t("common.copy"), onclick: () => copy(p.client_url) }, icon("copy"))))))
-      : h("p", { class: "muted small" }, t("dep.mac_none")));
-
-  main.replaceChildren(pageHead(t("dep.title"), t("dep.sub")), h("div", { class: "split" }, left, h("div", { class: "stack" }, out, mac)));
-  out.replaceChildren(h("div", { class: "card pad muted" }, t("dep.pick_left")));
+  out.replaceChildren(h("div", { class: "card pad muted" }, t(isWin ? "dep.pick_left" : "dep.mac_pick")));
+  return h("section", { class: "deploy-section" },
+    h("h2", { class: "section-title" }, t(isWin ? "dep.windows" : "dep.mac")),
+    h("p", { class: "muted small section-sub" }, t(isWin ? "dep.windows_text" : "dep.mac_text")),
+    h("div", { class: "split" }, form, out));
 }
 
-/* Configuration profile with AirPrint printers (Mac, iPhone, iPad): by double-click or via MDM */
-function macProfile(shared) {
-  const checks = shared.map(p => {
-    const c = h("input", { type: "checkbox", value: p.name, checked: true });
-    return [c, h("label", {}, c, h("span", { class: "n" }, p.display, h("small", {}, p.name)))];
-  });
-  const name = h("input", { type: "text", value: state.lang === "de" ? "Drucker" : "Printers", maxlength: "60" });
-  const tls = sw(false, null, t("dep.mac_tls"));
-  const btn = h("button", { class: "btn primary" }, icon("download"), t("dep.mac_profile"));
-  btn.addEventListener("click", () => busy(btn, async () => {
-    try {
-      const res = await api("POST", "/api/macprofile", { title: name.value.trim() || "Printers",
-        printers: checks.filter(([c]) => c.checked).map(([c]) => c.value), tls: tls.input.checked });
-      download(res.filename, res.content, "application/x-apple-aspen-config");
-      if (res.not_shared.length) toast(t("dep.warn_unshared", { list: res.not_shared.join(", ") }), true);
-    } catch (e) { toast(e.message, true); }
-  }));
-  return h("div", {},
-    h("div", { class: "small", style: "font-weight:600;margin-bottom:5px" }, t("dep.mac_profile_t")),
-    h("p", { class: "muted small", style: "margin-top:0" }, t("dep.mac_profile_text")),
-    h("div", { class: "checklist" }, checks.map(([, l]) => l)),
-    field(t("dep.mac_name"), name),
-    h("div", { style: "margin-bottom:12px" }, tls.el, h("small", { class: "muted", style: "display:block;margin-top:4px" }, t("dep.mac_tls_hint"))),
-    btn);
+function showMacScript(out, res, title) {
+  const fname = `spoolcenter-${slug(title) || "printers"}.sh`;
+  out.replaceChildren(h("div", { class: "card pad" },
+    res.not_shared && res.not_shared.length ? h("div", { class: "note warn" }, t("dep.warn_unshared", { list: res.not_shared.join(", ") })) : null,
+    h("p", { class: "small muted", style: "margin-top:0" }, t("dep.mac_hint")),
+    h("div", { class: "row", style: "margin-bottom:10px" },
+      h("button", { class: "btn primary", onclick: () => download(fname, res.script, "text/x-shellscript;charset=utf-8") }, icon("download"), fname),
+      h("button", { class: "btn", onclick: () => copy(res.script) }, icon("copy"), t("common.copy"))),
+    h("pre", { class: "code" }, res.script)));
 }
 
 function showScripts(out, res, title) {

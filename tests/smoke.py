@@ -109,12 +109,10 @@ step("script, backup, delete, restore")
 script = call("POST", "/api/script", {"title": "CI", "printers": ["ci-hp"], "default": "ci-hp"})
 if "AddByAdaptivePort" not in script["machine"] or "Invoke-CimMethod -MethodName SetDefaultPrinter" not in script["user"]:
     sys.exit("FAIL: script incomplete")
-import plistlib
-profile = call("POST", "/api/macprofile", {"title": "CI", "printers": ["ci-hp"]})
-entries = plistlib.loads(profile["content"].encode())["PayloadContent"][0]["AirPrint"]
-if (profile["filename"] != "spoolcenter-ci.mobileconfig" or [e["ResourcePath"] for e in entries] != ["printers/ci-hp"]
-        or "ForceTLS" in entries[0]):
-    sys.exit(f"FAIL: Mac profile (TLS off by default): {profile['filename']} {entries}")
+mac = call("POST", "/api/macscript", {"title": "CI", "printers": ["ci-hp"], "default": "ci-hp"})["script"]
+if ("lpadmin -p" not in mac or "'SpoolCenter-ci-hp'" not in mac or "/printers/ci-hp'" not in mac
+        or subprocess.run(["sh", "-n"], input=mac, text=True).returncode):
+    sys.exit("FAIL: Mac script")
 secure = call("POST", "/api/script", {"title": "CI", "printers": ["ci-hp"], "tls": True})
 if "https://" not in secure["machine"] or "https://" in script["machine"]:
     sys.exit("FAIL: Windows script with/without IPPS")

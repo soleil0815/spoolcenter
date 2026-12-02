@@ -238,6 +238,9 @@ legend { font-size: 13px; font-weight: 600; padding: 0 6px; }
 /* --- deployment --- */
 .split { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; align-items: start; }
 .split > * { min-width: 0; }
+.deploy-section + .deploy-section { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line); }
+.deploy-section .section-title { font-size: 19px; margin: 0 0 2px; }
+.deploy-section .section-sub { margin: 0 0 14px; }
 .checklist { display: grid; gap: 2px; max-height: 360px; overflow: auto; margin-bottom: 14px; }
 .checklist label { display: flex; gap: 10px; align-items: center; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
 .checklist label:hover { background: var(--panel-2); }
