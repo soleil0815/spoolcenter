@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import cluster, config, device, diagnose, hostnames, tls, winscript
+from . import cluster, config, device, diagnose, hostnames, macprofile, tls, winscript
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, search_drivers
 from .db import Database
@@ -856,6 +856,30 @@ def make_script(body: ScriptIn, request: Request, s: Session = Depends(session))
             raise AppError("default_not_selected")
         result["user"] = winscript.default_printer_script(body.title, printers[body.default]["display"], lg)
     return result
+
+
+class MacProfileIn(BaseModel):
+    title: str = Field(default="Printers", max_length=80)
+    printers: list[str] = Field(max_length=200)
+    tls: bool = True
+
+
+@app.post("/api/macprofile")
+def make_mac_profile(body: MacProfileIn, request: Request, s: Session = Depends(session)) -> dict:
+    """Configuration profile with AirPrint printers for Mac, iPhone and iPad (see macprofile.py)."""
+    printers = {p["name"]: p for p in CUPS.printers()}
+    chosen = []
+    for name in dict.fromkeys(body.printers):
+        p = printers.get(name)
+        if not p:
+            raise AppError("queue_missing", name=name)
+        chosen.append({"queue": name, "name": p["display"], "shared": p["shared"]})
+    if not chosen:
+        raise AppError("pick_printer")
+    title = body.title.strip() or "Printers"
+    content = macprofile.build(title, public_host(request), CFG.cups_port, chosen, body.tls, lang(request))
+    return {"filename": macprofile.filename(title), "content": content.decode("utf-8"),
+            "not_shared": [c["name"] for c in chosen if not c["shared"]]}
 
 
 class TemplateIn(BaseModel):

@@ -42,6 +42,8 @@ The web interface is available in **English and German**.
   e.g. "Kyocera tray 2 – color – duplex".
 - **Sharing switch:** shared printers are announced via Bonjour/AirPrint.
   Macs, iPhones and iPads find them without drivers.
+- **Mac, iPhone and iPad:** a configuration profile (.mobileconfig) with the chosen
+  printers as AirPrint printers – by double-click or via MDM (Jamf, Intune …).
 - **Windows deployment:** tick printers, generate a script, done. For Group
   Policy (computer startup script) and Intune. It may run at every start,
   notices changed addresses and can remove old printers. A second small

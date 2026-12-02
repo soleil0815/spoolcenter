@@ -6,6 +6,15 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Deployment: configuration profile for Mac, iPhone and iPad. Tick the shared
+  printers, download a .mobileconfig with them as AirPrint printers (address,
+  printers/NAME, port, TLS) and install it by double-click or distribute it via
+  MDM. The Mac then uses AirPrint with the capabilities Spool Center reports
+  instead of the generic PostScript driver it picks for some models found by
+  Bonjour; it also works across networks. A profile with the same name replaces
+  the previous one. Manual: new chapter "Deployment for Mac, iPhone and iPad",
+  including how to sign the profile.
+
 ## 0.8.2 – 2026-12-01
 
 - Manual: new chapter "Experience with printer models" – tested settings for
