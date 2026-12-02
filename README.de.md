@@ -195,7 +195,9 @@ Die Weboberfläche spricht HTTPS auf Port 8631 – ohne Reverse Proxy.
 eigenes Zertifikat hinterlegt ist, nimmt Spool Center ein selbst signiertes
 (und erneuert es selbst). Unter *Einstellungen → HTTPS-Zertifikat* hinterlegst
 du dein eigenes: PEM oder DER mit Schlüssel (ein verschlüsselter Schlüssel mit
-seinem Passwort) oder eine `.pfx`/`.p12`-Datei. Es gilt sofort, ohne Neustart.
+seinem Passwort) oder eine `.pfx`/`.p12`-Datei. Es gilt sofort, ohne Neustart –
+auch für verschlüsseltes Drucken (ipps) auf Port 631, das Windows-Skript und
+Mac-Profil nutzen, wenn „Verschlüsselt“ eingeschaltet ist.
 
 **Hinter einem Reverse Proxy**, der TLS selbst macht: `WEB_HTTPS=false` und
 `TRUST_PROXY=true` setzen, damit Cookies als `Secure` markiert werden und

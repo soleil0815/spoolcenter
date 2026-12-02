@@ -145,6 +145,8 @@ Group Policy printer deployment does not know IPP printers. Spool Center therefo
 3. **Main script (computer):** as a *computer startup script* in Group Policy (runs as SYSTEM) or as an Intune platform script in the system context – not as a logon script, it needs administrator rights.
 4. **Default printer (user):** On Windows the default printer is a per-user setting. This second, small script belongs in the user configuration as a logon script. The printer must have been set up by the main script first.
 
+**Encrypted (IPPS):** Off by default – the computers then print via `http://server:631/…`, unencrypted within your own network. Switched on, they print via `https://server:631/…`. That needs an **own certificate** on the server that the computers trust, e.g. from your own certificate authority distributed by Group Policy (see *HTTPS certificate*); with the self-signed one Windows usually does not print. Changing the setting changes the address: the new script then sets the printers up once more.
+
 **Templates:** Selections can be saved under a name ("Administration", "Lab" …) and loaded, changed or deleted later.
 
 **What the main script does:** It sets the printers up for the whole computer as IPP printers with the built-in IPP class driver. It may run at every start: what exists stays unchanged – including settings users made themselves. A printer is only set up anew if its address changed or it was read again or got another driver on the server; a printer of its own that someone removed is set up again.
@@ -168,7 +170,7 @@ Under **Deployment → Mac, iPhone and iPad → Configuration profile** tick the
 security cms -S -N "certificate name" -i spoolcenter-NAME.mobileconfig -o spoolcenter-NAME-signed.mobileconfig
 ```
 
-- **Encrypted (TLS)** is switched on: the devices print via `ipps` on port 631. If a printer cannot be set up that way, create the profile without encryption.
+- **Encrypted (TLS)** is off by default. Switched on, the devices print via `ipps` on port 631 – store an own certificate the devices trust for that (see *HTTPS certificate*).
 - Only **shared** printers belong in the profile – only they accept jobs from other devices.
 
 ## Settings
@@ -210,6 +212,8 @@ The web interface runs on port 8631 with HTTPS. Whoever types `http://` is redir
 If the key or the `.pfx` file is protected by a **password**, enter it as well; it is not stored. Spool Center checks that key and certificate belong together and that the certificate is still valid, and uses it at once – without a restart. The card shows which names it is valid for, who issued it, until when it is valid (red from 30 days before expiry) and the SHA-256 fingerprint. **Back to self-signed** removes the own certificate again.
 
 The certificate should contain all names and addresses the interface is opened with (e.g. `printserver.example.local` and the IP address). Spool Center does not renew an own certificate – store a new one in time.
+
+**For printing too:** An own certificate also serves encrypted printing (`ipps`, `https://`) on the printing port 631 – no second certificate is needed. The start script hands it to CUPS within a few seconds, under every name CUPS looks for (host name, the names in the certificate, the names of the own addresses); the container log says "Printing (ipps): own certificate used for …". Without an own certificate CUPS uses its own self-signed one. Clients only print encrypted when that is switched on under **Deployment**.
 
 **Redundancy:** Each server has its own certificate; it is not copied. Best store one certificate for both server names and the shared address on both servers. The two servers talk to each other over HTTPS as well.
 

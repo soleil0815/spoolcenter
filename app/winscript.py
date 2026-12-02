@@ -108,9 +108,10 @@ def safe_title(text: str) -> str:
     return re.sub(r"[^\w .()+&-]", "", text or "")[:80] or "Printers"
 
 
-def client_url(public_host: str, port: int, queue: str) -> str:
+def client_url(public_host: str, port: int, queue: str, tls: bool = False) -> str:
+    """The queue's address for clients; tls: encrypted (ipps) - Windows needs a certificate it trusts."""
     host = f"[{public_host}]" if ":" in public_host and not public_host.startswith("[") else public_host
-    return f"http://{host}:{port}/printers/{queue}"
+    return f"{'https' if tls else 'http'}://{host}:{port}/printers/{queue}"
 
 
 def machine_script(title: str, server_id: str, printers: list[dict], remove_unlisted: bool,

@@ -44,7 +44,7 @@ def filename(title: str) -> str:
     return f"spoolcenter-{_label(title)}.mobileconfig"
 
 
-def build(title: str, host: str, port: int, printers: list[dict[str, str]], tls: bool = True,
+def build(title: str, host: str, port: int, printers: list[dict[str, str]], tls: bool = False,
           lang: str = "en") -> bytes:
     """printers: [{"queue": CUPS queue name, "name": display name}] - the profile as XML plist."""
     t = TEXT["de" if lang == "de" else "en"]

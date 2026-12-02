@@ -48,3 +48,12 @@ def test_without_tls_and_with_other_port_and_names():
     assert macprofile.filename("Büro 2.OG") == "spoolcenter-buero-2-og.mobileconfig"
     assert macprofile.filename("") == "spoolcenter-printers.mobileconfig"
     assert macprofile.filename("Café Straße") == "spoolcenter-cafe-strasse.mobileconfig"
+
+
+def test_tls_is_off_unless_asked_for():
+    from app import winscript
+    (entry,) = plistlib.loads(macprofile.build("x", "192.0.2.10", 631, PRINTERS[:1]))["PayloadContent"][0]["AirPrint"]
+    assert "ForceTLS" not in entry
+    assert winscript.client_url("192.0.2.10", 631, "ci-hp") == "http://192.0.2.10:631/printers/ci-hp"
+    assert winscript.client_url("192.0.2.10", 631, "ci-hp", tls=True) == "https://192.0.2.10:631/printers/ci-hp"
+    assert winscript.client_url("2001:db8::10", 631, "ci-hp", True) == "https://[2001:db8::10]:631/printers/ci-hp"

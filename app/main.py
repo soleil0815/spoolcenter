@@ -829,6 +829,7 @@ class ScriptIn(BaseModel):
     printers: list[str] = Field(max_length=200)
     default: str = Field(default="", max_length=63)
     remove_unlisted: bool = False
+    tls: bool = False   # https:// (ipps) - only with a certificate the computers trust
 
 
 @app.post("/api/script")
@@ -841,7 +842,7 @@ def make_script(body: ScriptIn, request: Request, s: Session = Depends(session))
         p = printers.get(name)
         if not p:
             raise AppError("queue_missing", name=name)
-        chosen.append({"name": p["display"], "url": winscript.client_url(host, CFG.cups_port, name),
+        chosen.append({"name": p["display"], "url": winscript.client_url(host, CFG.cups_port, name, body.tls),
                        "location": p["location"], "shared": p["shared"],
                        "generation": DB.queue_generation(name)})
     if not chosen:
@@ -861,7 +862,7 @@ def make_script(body: ScriptIn, request: Request, s: Session = Depends(session))
 class MacProfileIn(BaseModel):
     title: str = Field(default="Printers", max_length=80)
     printers: list[str] = Field(max_length=200)
-    tls: bool = True
+    tls: bool = False   # ForceTLS - only with a certificate the devices accept
 
 
 @app.post("/api/macprofile")
@@ -887,6 +888,7 @@ class TemplateIn(BaseModel):
     printers: list[str] = Field(max_length=200)
     default: str = Field(default="", max_length=63)
     remove_unlisted: bool = False
+    tls: bool = False
 
 
 @app.get("/api/templates")
@@ -896,7 +898,7 @@ def list_templates(s: Session = Depends(session)) -> dict:
 
 def _template_data(body: TemplateIn) -> dict:
     return {"printers": [p for p in body.printers if isinstance(p, str)][:200],
-            "default": body.default, "remove_unlisted": body.remove_unlisted}
+            "default": body.default, "remove_unlisted": body.remove_unlisted, "tls": body.tls}
 
 
 @app.post("/api/templates")
@@ -1473,7 +1475,7 @@ def _mirror_templates(templates: list[dict[str, Any]]) -> None:
     wanted = {}
     for t in templates:
         try:
-            tin = TemplateIn(**{k: t.get(k) for k in ("name", "printers", "default", "remove_unlisted")
+            tin = TemplateIn(**{k: t.get(k) for k in ("name", "printers", "default", "remove_unlisted", "tls")
                                 if t.get(k) is not None})
         except Exception:
             continue
