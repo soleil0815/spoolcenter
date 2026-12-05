@@ -267,15 +267,19 @@ pre.code { margin: 0; padding: 14px; background: var(--panel-2); border: 1px sol
 .toast.bad { border-left-color: var(--magenta); }
 
 .spinner { width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; display: inline-block; }
+.main { min-width: 0; }   /* wide tables scroll inside .tablewrap, not the whole page */
+
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 900px) {
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: minmax(0, 1fr); }
   .side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 10px; }
   .brand { padding: 4px 8px; }
   .nav { display: flex; flex-wrap: wrap; gap: 2px; }
   .nav button { width: auto; }
-  .side .spacer, .side .who { display: none; }
+  .side .spacer { display: none; }
+  /* signing out, language and the source link must stay reachable on phones */
+  .side .who { width: 100%; padding: 8px 8px 2px; }
   .main { padding: 18px 14px 40px; }
   .split, .grid2 { grid-template-columns: 1fr; }
 }
@@ -307,9 +311,9 @@ textarea.code-box { width: 100%; resize: none; word-break: break-all; }
 .manual h3 { font-size: 16px; margin: 22px 0 8px; scroll-margin-top: 16px; }
 .manual p, .manual ul, .manual ol { margin: 0 0 12px; }
 .manual li { margin: 3px 0; }
-.manual code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; }
+.manual code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 .manual pre { margin: 0 0 14px; padding: 12px 14px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; overflow: auto; }
-.manual pre code { background: none; padding: 0; font-size: 12.5px; line-height: 1.45; }
+.manual pre code { background: none; padding: 0; overflow-wrap: normal; font-size: 12.5px; line-height: 1.45; }
 .manual figure { margin: 8px 0 18px; }
 .manual img { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; display: block; }
 .manual figcaption { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
@@ -317,4 +321,4 @@ textarea.code-box { width: 100%; resize: none; word-break: break-all; }
 .manual table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
 .manual th, .manual td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .manual th { font-weight: 600; }
-@media (max-width: 900px) { .manual-wrap { grid-template-columns: 1fr; } .manual-toc { position: static; } }
+@media (max-width: 900px) { .manual-wrap { grid-template-columns: minmax(0, 1fr); } .manual-toc { position: static; } }

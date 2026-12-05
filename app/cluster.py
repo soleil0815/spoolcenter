@@ -448,6 +448,30 @@ def fetch(cfg: ClusterConfig, path: str, timeout: float = 10.0) -> dict[str, Any
 
 # --- what the interface shows -------------------------------------------------------------------
 
+class UnpairWatch:
+    """Decides when "the partner says it is not paired with us" is believed.
+
+    Such refusals are not signed (the partner may no longer have the key), so whoever can answer on
+    the partner's address – a spoofed address, a man in the middle – could send them. Only an answer
+    that has lasted for GRACE seconds ends the pairing here; a short disturbance changes nothing.
+    """
+
+    GRACE = 600
+
+    def __init__(self) -> None:
+        self.first = 0.0
+        self.count = 0
+
+    def seen(self, now: float) -> bool:
+        if not self.count:
+            self.first = now
+        self.count += 1
+        return self.count >= 2 and now - self.first >= self.GRACE
+
+    def reset(self) -> None:
+        self.first, self.count = 0.0, 0
+
+
 @dataclass
 class SyncStatus:
     peer_reachable: bool = False

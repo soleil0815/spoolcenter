@@ -53,7 +53,11 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "queue_exists": ("A queue with this name already exists.", "Eine Warteschlange mit diesem Namen gibt es schon."),
     "queue_not_found": ("Queue not found.", "Warteschlange nicht gefunden."),
     "queue_missing": ("Queue {name} does not exist.", "Warteschlange {name} gibt es nicht."),
-    "value_invalid": ("Invalid value for {key}.", "Ungültiger Wert für {key}."),
+    "display_duplicate": ("“{first}” and “{second}” have the same display name “{display}”. Windows names "
+                          "printers by it: please rename one of them or select only one.",
+                          "„{first}“ und „{second}“ haben denselben Anzeigenamen „{display}“. Windows benennt "
+                          "Drucker danach: Bitte einem einen anderen Namen geben oder nur einen auswählen."),
+    "value_invalid": ("Invalid value for {field}.", "Ungültiger Wert für {field}."),
     "action_unknown": ("Unknown action.", "Unbekannte Aktion."),
     "job_invalid": ("Invalid job number.", "Ungültige Auftragsnummer."),
     "same_queue": ("Source and target are the same.", "Quelle und Ziel sind gleich."),

@@ -171,7 +171,7 @@ Alle Werte mit Erklärung stehen in `.env.example`. Die wichtigsten:
 | `PAPER_SIZE` | a4 | Standardpapier für neue Warteschlangen (`a4`, `letter`, leer) |
 | `POLL_INTERVAL` | 300 | Abfrage der Füllstände in Sekunden |
 | `WEB_HTTPS` | true | HTTPS auf dem Webport; `false` nur hinter einem Reverse Proxy, der TLS macht |
-| `TRUST_PROXY` | false | hinter einem Reverse Proxy auf `true` setzen |
+| `TRUST_PROXY` | false | hinter genau einem Reverse Proxy auf `true` setzen (Port 8631 nur von ihm erreichbar) |
 | `LDAP_*` | leer | Active Directory, siehe unten |
 
 ### Active Directory
@@ -193,7 +193,8 @@ die CA-Datei nach `data/` legen und `LDAP_CA_FILE=/data/firma-ca.pem` setzen.
 Die Weboberfläche spricht HTTPS auf Port 8631 – ohne Reverse Proxy.
 `http://` auf demselben Port wird auf `https://` umgeleitet. Solange kein
 eigenes Zertifikat hinterlegt ist, nimmt Spool Center ein selbst signiertes
-(und erneuert es selbst). Unter *Einstellungen → HTTPS-Zertifikat* hinterlegst
+(und erneuert es beim Containerstart, wenn es in weniger als 30 Tagen
+abläuft). Unter *Einstellungen → HTTPS-Zertifikat* hinterlegst
 du dein eigenes: PEM oder DER mit Schlüssel (ein verschlüsselter Schlüssel mit
 seinem Passwort) oder eine `.pfx`/`.p12`-Datei. Es gilt sofort, ohne Neustart –
 auch für verschlüsseltes Drucken (ipps) auf Port 631, das Windows-Skript und

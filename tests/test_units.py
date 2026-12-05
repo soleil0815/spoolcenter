@@ -181,7 +181,7 @@ def test_validate_accepts_umlauts():
 
 def test_ps_quote_escapes_all_single_quotes():
     assert winscript.ps_quote("a'b") == "'a''b'"
-    assert winscript.ps_quote("a\u2019b") == "'a\u2019\u2019b'"
+    assert winscript.ps_quote("a\u2019b") == "('' + 'a' + [char]0x2019 + 'b')"
     assert winscript.ps_quote("x\ny") == "'xy'"
 
 
@@ -192,7 +192,7 @@ def test_safe_title_blocks_comment_escape():
 def test_machine_script_contains_printers():
     s = winscript.machine_script("Verwaltung", "druck.local", [
         {"name": "Büro", "url": "http://druck.local:631/printers/Buero", "location": "EG"}], True)
-    assert "@{ Name = 'Büro'; Url = 'http://druck.local:631/printers/Buero'; Location = 'EG'; Version = '' }" in s
+    assert "@{ Name = ('' + 'B' + [char]0x00FC + 'ro'); Url = 'http://druck.local:631/printers/Buero'; Location = 'EG'; Version = '' }" in s
     assert "$RemoveUnlisted = $true" in s
     assert "-MethodName AddByAdaptivePort -Arguments $NewPrinter" in s
     de = winscript.machine_script("Verwaltung", "druck.local", [{"name": "x", "url": "u"}], False, "de")
@@ -253,8 +253,8 @@ def test_password_hash_and_session_flow():
         with pytest.raises(AppError) as e:
             auth.complete_setup(code, "admin2", "y" * 12)  # only once
         assert e.value.key == "setup_done"
-        assert auth.authenticate("admin", "x" * 12) == "local"
-        assert auth.authenticate("ADMIN", "x" * 12) == "local"
+        assert auth.authenticate("admin", "x" * 12) == ("local", "admin")
+        assert auth.authenticate("ADMIN", "x" * 12) == ("local", "admin")
         assert auth.authenticate("admin", "y" * 12) is None
         assert auth.authenticate("admin", "") is None
         tok, s = auth.create_session("admin", "local")

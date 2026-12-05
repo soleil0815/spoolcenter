@@ -34,7 +34,7 @@ in between by hand.
   shared queues. Restrict `ALLOW_FROM` to your networks.
 - Problems that need administrator rights on the server or in Spool Center, or a modified installation.
 - Missing hardening of your own environment (reverse proxy, TLS, firewall) – see the README.
-- Redundancy: the configuration travels between the two servers signed but unencrypted (it contains no
-  passwords), and VRRP relies on a trustworthy local network – see the manual (app/static/help/manual.en.md),
+- Redundancy: the configuration travels between the two servers signed, over HTTPS without certificate
+  check or plain HTTP (it contains no passwords), and VRRP relies on a trustworthy local network – see the manual (app/static/help/manual.en.md),
   section "Security of the redundancy". Whoever knows a pairing code can pair a server; it is shown once and
   should be treated like a password.

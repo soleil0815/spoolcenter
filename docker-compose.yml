@@ -1,7 +1,7 @@
 # Spool Center
 #
 #   docker compose up -d
-#   Web interface: http://SERVER-IP:8631
+#   Web interface: https://SERVER-IP:8631
 #   Setup code:    docker compose logs spoolcenter
 
 services:

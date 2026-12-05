@@ -6,6 +6,41 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+Code audit 2026-12:
+
+- CUPS: changing a queue's description or location over the network
+  (IPP Set-Printer-Attributes) now needs administration from the server itself,
+  like every other change. Before, any computer allowed to print could rename a
+  queue for the clients and even add lines to the CUPS configuration.
+- Creating a printer with an invalid default no longer leaves a half-created
+  queue behind (error 500, "queue exists" on the next try); a restore with such
+  a value or a template named twice no longer stops halfway.
+- Sign-in: a user name typed in other upper/lower case no longer signs you out
+  at once; Active Directory sessions end when AD sign-in is switched off, and a
+  password change ends all other sessions. Failed attempts are counted before
+  the password check (parallel guesses), and a flood of other names or
+  addresses no longer resets the counters. With `TRUST_PROXY=true` the client
+  address is the one the proxy added, not one the client sent.
+- The program log no longer records the text typed as user name on a failed
+  sign-in (often a password); the diagnostic package also hides user names of
+  Active Directory sign-ins whose sessions have ended.
+- Printers answering slowly or with broken data no longer stop the supply
+  levels of all printers or block the web interface; "Read again" asks the
+  queue's own address and port.
+- Windows script: printers set up before the address changed (public address
+  set later, redundancy) are renewed instead of skipped; names with letters such
+  as "ł" work also when the script is copied and saved without BOM; two queues
+  with the same display name are refused instead of replacing each other on
+  every run.
+- Redundancy: the server ends its pairing only when the partner says "not
+  paired" for 10 minutes (such answers are unsigned; before, two answers 5
+  seconds apart were enough).
+- Interface: messages like "created" or "saved" are visible again after a
+  dialog closes; on phones sign-out and language are shown and wide pages no
+  longer scroll sideways.
+- Security update: Python package updates are now recognised (the package list
+  was empty since pip is removed from the image).
+
 ## 0.10.0 – 2026-12-02
 
 - Deployment for the Mac: a shell script instead of the configuration profile.

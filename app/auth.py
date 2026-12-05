@@ -78,6 +78,7 @@ class RateLimiter:
     WINDOW = 15 * 60
     MAX_FAILS = 5
     LOCK = 5 * 60
+    MAX_KEYS = 10000
 
     def __init__(self) -> None:
         self._fails: dict[str, list[float]] = {}
@@ -87,25 +88,57 @@ class RateLimiter:
     def retry_after(self, *keys: str) -> int:
         now = time.monotonic()
         with self._lock:
-            wait = 0.0
-            for k in keys:
-                until = self._locked.get(k, 0)
-                if until > now:
-                    wait = max(wait, until - now)
-            return int(wait) + (1 if wait else 0)
+            return self._wait(now, keys)
+
+    def _wait(self, now: float, keys: tuple[str, ...]) -> int:
+        wait = 0.0
+        for k in keys:
+            until = self._locked.get(k, 0)
+            if until > now:
+                wait = max(wait, until - now)
+        return int(wait) + (1 if wait else 0)
+
+    def attempt(self, *keys: str) -> int:
+        """Checks the lock and counts the attempt in one step (seconds to wait, or 0).
+
+        Counting before the password is checked keeps parallel requests from all passing the
+        check before the first failure is recorded; success() removes the attempt again.
+        """
+        now = time.monotonic()
+        with self._lock:
+            wait = self._wait(now, keys)
+            if not wait:
+                self._record(now, keys)
+            return wait
 
     def fail(self, *keys: str) -> None:
         now = time.monotonic()
         with self._lock:
-            for k in keys:
-                lst = [t for t in self._fails.get(k, []) if now - t < self.WINDOW]
-                lst.append(now)
-                self._fails[k] = lst
-                if len(lst) >= self.MAX_FAILS:
-                    self._locked[k] = now + self.LOCK
-                    self._fails[k] = []
-            if len(self._fails) > 10000:  # bound memory
-                self._fails.clear()
+            self._record(now, keys)
+
+    def _record(self, now: float, keys: tuple[str, ...]) -> None:
+        for k in keys:
+            lst = [t for t in self._fails.get(k, []) if now - t < self.WINDOW]
+            lst.append(now)
+            self._fails[k] = lst
+            if len(lst) >= self.MAX_FAILS:
+                self._locked[k] = now + self.LOCK
+                self._fails[k] = []
+        if len(self._fails) > self.MAX_KEYS:
+            self._prune(now)
+
+    def _prune(self, now: float) -> None:
+        # Bound memory without forgetting everything: a flood of new keys (e.g. many user names)
+        # must not reset the counter of the account under attack. Drop expired entries first,
+        # then the keys with the fewest recent failures.
+        for k in [k for k, lst in self._fails.items() if not lst or now - lst[-1] >= self.WINDOW]:
+            del self._fails[k]
+        for k in [k for k, until in self._locked.items() if until <= now]:
+            del self._locked[k]
+        if len(self._fails) > self.MAX_KEYS:
+            order = sorted(self._fails, key=lambda k: (len(self._fails[k]), self._fails[k][-1]))
+            for k in order[:len(self._fails) - self.MAX_KEYS // 2]:
+                del self._fails[k]
 
     def success(self, *keys: str) -> None:
         with self._lock:
@@ -161,18 +194,19 @@ class Auth:
             pass
 
     # --- login ---
-    def authenticate(self, username: str, password: str) -> str | None:
-        """Returns the source ("local"/"ldap") or None."""
+    def authenticate(self, username: str, password: str) -> tuple[str, str] | None:
+        """Returns (source, user name) – source "local"/"ldap", the local admin's name as stored –
+        or None."""
         if not USERNAME_RE.match(username) or not password or len(password) > MAX_PASSWORD:
             verify_password("x", _DUMMY_HASH)
             return None
         row = self.db.one("SELECT username, pw_hash FROM admin WHERE id = 1")
         if row and hmac.compare_digest(row["username"].lower().encode(), username.lower().encode()):
             # The local admin is never handed to LDAP, even with a wrong password.
-            return "local" if verify_password(password, row["pw_hash"]) else None
+            return ("local", row["username"]) if verify_password(password, row["pw_hash"]) else None
         verify_password(password, _DUMMY_HASH)
         if self.cfg.ldap_enabled and ldap_authenticate(self.cfg, username, password):
-            return "ldap"
+            return "ldap", username
         return None
 
     def change_local_password(self, current: str, new: str) -> None:
@@ -204,6 +238,10 @@ class Auth:
         if now - row["last_seen"] > idle or now - row["created"] > 24 * 3600:
             self.destroy_session(token)
             return None
+        if row["source"] == "ldap" and not self.cfg.ldap_enabled:
+            # AD sign-in switched off: its sessions end too
+            self.destroy_session(token)
+            return None
         if row["source"] == "local":
             admin = self.db.one("SELECT username FROM admin WHERE id = 1")
             if not admin or admin["username"] != row["username"]:
@@ -216,9 +254,9 @@ class Auth:
     def destroy_session(self, token: str) -> None:
         self.db.execute("DELETE FROM sessions WHERE token_hash = ?", (_sha(token),))
 
-    def destroy_other_sessions(self, keep_token: str, username: str) -> None:
-        self.db.execute("DELETE FROM sessions WHERE username = ? AND token_hash != ?",
-                        (username, _sha(keep_token)))
+    def destroy_other_sessions(self, keep_token: str) -> None:
+        """Ends every session except the given one – also those of AD accounts."""
+        self.db.execute("DELETE FROM sessions WHERE token_hash != ?", (_sha(keep_token),))
 
     def cleanup(self) -> None:
         cutoff = int(time.time()) - 24 * 3600

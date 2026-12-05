@@ -16,6 +16,7 @@ import pwd
 import socket
 import ssl
 import struct
+import threading
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -143,7 +144,11 @@ def _dec_value(tag: int, data: bytes) -> Any:
             return ""
         ll = struct.unpack(">H", data[:2])[0]
         rest = data[2 + ll:]
+        if len(rest) < 2:
+            raise IppError("invalid text with language")
         tl = struct.unpack(">H", rest[:2])[0]
+        if 2 + tl > len(rest):
+            raise IppError("invalid text with language")
         return rest[2:2 + tl].decode("utf-8", "replace")
     if tag == TAG_RANGE and len(data) == 8:
         return struct.unpack(">ii", data)
@@ -202,6 +207,16 @@ def _read_collection(r: _Reader, depth: int) -> dict[str, Any]:
 
 
 def decode_response(data: bytes) -> IppResponse:
+    """Decodes a response; anything malformed raises IppError (never another exception)."""
+    try:
+        return _decode(data)
+    except IppError:
+        raise
+    except (struct.error, IndexError, ValueError, TypeError, RecursionError) as exc:
+        raise IppError(f"malformed response: {type(exc).__name__}") from exc
+
+
+def _decode(data: bytes) -> IppResponse:
     r = _Reader(data)
     r.take(2)  # version
     status = r.u16()
@@ -270,7 +285,24 @@ def _insecure_tls_context() -> ssl.SSLContext:
 
 
 def _post(conn: http.client.HTTPConnection, path: str, body: bytes,
-          headers: dict[str, str]) -> tuple[int, bytes]:
+          headers: dict[str, str], deadline: float | None = None) -> tuple[int, bytes]:
+    # The socket timeout only limits each single read: a device sending one byte a second (or
+    # endless "100 Continue" lines) would keep the request open forever. The deadline closes
+    # the connection when the whole request takes longer.
+    timer = None
+    fired = threading.Event()
+    if deadline:
+        def stop() -> None:
+            fired.set()
+            sock = conn.sock
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        timer = threading.Timer(deadline, stop)
+        timer.daemon = True
+        timer.start()
     try:
         conn.request("POST", path, body=body, headers={
             "Content-Type": "application/ipp",
@@ -281,10 +313,16 @@ def _post(conn: http.client.HTTPConnection, path: str, body: bytes,
         data = resp.read(MAX_RESPONSE + 1)
         if len(data) > MAX_RESPONSE:
             raise IppError("response too large")
+        if fired.is_set():
+            raise IppError("connection failed: timed out (too slow)")
         return resp.status, data
     except (OSError, http.client.HTTPException) as exc:
+        if fired.is_set():
+            raise IppError("connection failed: timed out (too slow)") from exc
         raise IppError(f"connection failed: {exc}") from exc
     finally:
+        if timer:
+            timer.cancel()
         conn.close()
 
 
@@ -307,7 +345,7 @@ def network_request(host: str, port: int, path: str, tls: bool, op: int,
         conn = http.client.HTTPConnection(host, port, timeout=timeout)
     body = encode_request(op, _next_id(), attrs)
     hosthdr = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
-    status, data = _post(conn, path, body, {"Host": hosthdr})
+    status, data = _post(conn, path, body, {"Host": hosthdr}, deadline=3 * timeout)
     if status == 426:
         raise IppError("TLS required")
     if status != 200:

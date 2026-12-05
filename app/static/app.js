@@ -156,7 +156,12 @@ function dialog(title, body, buttons) {
       h("button", { class: "btn icon", type: "button", "aria-label": t("common.close"), onclick: () => d.close() }, "✕")),
     h("div", { class: "dbody" }, body),
     h("div", { class: "dfoot" }, buttons));
-  d.addEventListener("close", () => d.remove());
+  d.addEventListener("close", () => {
+    // messages shown just before closing (e.g. "created") move out, so they stay visible
+    const box = document.getElementById("toasts");
+    if (box) d.querySelectorAll(".dtoasts .toast").forEach(el => box.append(el));
+    d.remove();
+  });
   document.body.append(d);
   d.showModal();
   return d;
@@ -183,12 +188,14 @@ function langSelect() {
 
 function label(kind, v) {
   const L = LABELS[state.lang] || LABELS.en;
-  if (kind === "media") return (L.media && L.media[v]) || MEDIA_COMMON[v] || v;
+  // own properties only: a printer reporting e.g. "constructor" must not show a built-in function
+  const own = (map, k) => (map && Object.prototype.hasOwnProperty.call(map, k) ? map[k] : undefined);
+  if (kind === "media") return own(L.media, v) || own(MEDIA_COMMON, v) || v;
   if (kind === "media-source") {
     const m = /^(tray|roll)-(\d+)$/.exec(v);
     if (m) return L["media-source"][m[1]].replace("{n}", m[2]);
   }
-  return (L[kind] && L[kind][v]) || v;
+  return own(own(L, kind), v) || v;
 }
 const MAPPABLE_MEDIA = Object.keys(MEDIA_COMMON).concat(Object.keys(LABELS.en.media));
 
@@ -851,7 +858,8 @@ function jobRow(j, hidden) {
 // -------------------------------------------------------------------- log ---
 
 async function pageLog(main) {
-  const search = h("input", { type: "search", placeholder: t("log.filter"), style: "width:300px" });
+  const search = h("input", { type: "search", placeholder: t("log.filter"), "aria-label": t("log.filter"),
+    style: "width:300px;max-width:100%" });
   const csvBtn = h("button", { class: "btn" }, icon("download"), t("log.csv"));
   csvBtn.addEventListener("click", () => busy(csvBtn, async () => {
     try { download("print-log.csv", await api("GET", "/api/log.csv"), "text/csv;charset=utf-8"); }

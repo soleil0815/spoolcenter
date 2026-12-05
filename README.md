@@ -119,7 +119,7 @@ vulnerabilities every day. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 | Client | How |
 |---|---|
-| Windows 10/11 | Script from "Deployment" (GPO/Intune) or manually: *Add printer → add by address* with the shown address `http://server:631/printers/NAME` |
+| Windows 10/11 | Script from "Deployment" (GPO/Intune) or manually: *Add printer → "Select a shared printer by name"* with the shown address `http://server:631/printers/NAME` |
 | macOS, iPhone, iPad | find shared printers automatically (Bonjour/AirPrint, same subnet) |
 | Linux | found via Bonjour, or `ipp://server:631/printers/NAME` |
 
@@ -164,7 +164,7 @@ All values with explanations are in `.env.example`. The most important ones:
 | `PAPER_SIZE` | a4 | default paper for new queues (`a4`, `letter`, empty) |
 | `POLL_INTERVAL` | 300 | supply level polling in seconds |
 | `WEB_HTTPS` | true | HTTPS on the web port; `false` only behind a reverse proxy that does TLS |
-| `TRUST_PROXY` | false | set to `true` behind a reverse proxy |
+| `TRUST_PROXY` | false | set to `true` behind exactly one reverse proxy (port 8631 reachable only from it) |
 | `LDAP_*` | empty | Active Directory, see below |
 
 ### Active Directory
@@ -185,7 +185,8 @@ With your own certificate authority put the CA file into `data/` and set
 
 The web interface speaks HTTPS on port 8631 – no reverse proxy needed.
 `http://` on the same port is redirected to `https://`. Until you store an own
-certificate, Spool Center uses a self-signed one (renewed by itself). Under
+certificate, Spool Center uses a self-signed one (renewed at container start when it
+expires within 30 days). Under
 *Settings → HTTPS certificate* you store your own: PEM or DER with key (an
 encrypted key with its password), or a `.pfx`/`.p12` file. It takes effect at
 once, without a restart – also for encrypted printing (ipps) on port 631, which

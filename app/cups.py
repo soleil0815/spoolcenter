@@ -445,6 +445,7 @@ class Cups:
             shared: bool, defaults: dict[str, str], ppd: str = "") -> list[str]:
         """Creates the queue. Returns the defaults that could not be applied."""
         self.validate(name, display, location)
+        self.check_defaults(defaults)  # before lpadmin: a bad value must not leave a queue behind
         model = self._model_arg(driver, ppd, uri)
         if any(p["name"].lower() == name.lower() for p in self.printers()):
             raise CupsError("queue_exists")
@@ -457,18 +458,24 @@ class Cups:
         # "everywhere" queries the printer and builds the description from it
         try:
             self._run(args, timeout=90)
-        except CupsError:
-            # remove a half-created queue again
+            if driver == "raw":
+                return []
+            self._complete_device_id_quietly(name)
+            return self.apply_defaults(name, defaults)
+        except Exception:
+            # remove a half-created queue again (also when setting the defaults failed)
             if any(p["name"] == name for p in self.printers()):
                 try:
                     self._run(["lpadmin", "-x", name])
                 except CupsError:
                     pass
             raise
-        if driver == "raw":
-            return []
-        self._complete_device_id_quietly(name)
-        return self.apply_defaults(name, defaults)
+
+    @staticmethod
+    def check_defaults(defaults: dict[str, str] | None) -> None:
+        for k, v in (defaults or {}).items():
+            if k in DEFAULT_KEYS and v and not VALUE_RE.match(v):
+                raise CupsError("value_invalid", field=k)
 
     def _complete_device_id_quietly(self, name: str) -> None:
         # The queue works without it: a failure here must not fail creating it
@@ -606,10 +613,8 @@ class Cups:
         CUPS 2.x reports the defaults from the PPD file to clients, so they are
         set there and not just stored as a loose option.
         """
+        self.check_defaults(defaults)
         wanted = {k: v for k, v in (defaults or {}).items() if k in DEFAULT_KEYS and v}
-        for k, v in wanted.items():
-            if not VALUE_RE.match(v):
-                raise CupsError("value_invalid", key=k)
         if not wanted:
             return []
         ppd = self.get_ppd(name)

@@ -74,6 +74,10 @@ def get_attributes(host: str, port: int, path: str, tls: bool, attrs: list[str],
     return pa
 
 
+def _is_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def markers(pa: dict[str, Any]) -> list[dict[str, Any]]:
     names = ipp.as_list(pa.get("marker-names"))
     types = ipp.as_list(pa.get("marker-types"))
@@ -82,7 +86,8 @@ def markers(pa: dict[str, Any]) -> list[dict[str, Any]]:
     lows = ipp.as_list(pa.get("marker-low-levels"))
     out = []
     for i, name in enumerate(names[:32]):
-        level = levels[i] if i < len(levels) and isinstance(levels[i], int) else -1
+        level = levels[i] if i < len(levels) and _is_int(levels[i]) else -1
+        level = level if -3 <= level <= 100 else -1
         color = colors[i] if i < len(colors) and isinstance(colors[i], str) else ""
         # marker-colors may be "#00FFFF", "#00FFFF#FF00FF" or "none"
         color = color if re.match(r"^#[0-9A-Fa-f]{6}", color) else ""
@@ -91,7 +96,7 @@ def markers(pa: dict[str, Any]) -> list[dict[str, Any]]:
             "type": str(types[i])[:40] if i < len(types) else "",
             "color": color[:7],
             "level": level,          # -1/-2 unknown, -3 "some remaining"
-            "low": lows[i] if i < len(lows) and isinstance(lows[i], int) else 10,
+            "low": lows[i] if i < len(lows) and _is_int(lows[i]) and 0 <= lows[i] <= 100 else 10,
         })
     return out
 
@@ -100,7 +105,7 @@ def state_text(pa: dict[str, Any]) -> dict[str, Any]:
     st = pa.get("printer-state")
     reasons = [r for r in ipp.as_list(pa.get("printer-state-reasons")) if isinstance(r, str) and r != "none"]
     return {
-        "state": {3: "idle", 4: "processing", 5: "stopped"}.get(st, "unknown"),
+        "state": {3: "idle", 4: "processing", 5: "stopped"}.get(st, "unknown") if _is_int(st) else "unknown",
         "reasons": reasons[:20],
         "message": str(pa.get("printer-state-message") or "")[:200],
     }

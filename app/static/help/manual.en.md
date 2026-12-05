@@ -198,7 +198,7 @@ Under **Deployment → Mac** everything works as for Windows: load a template or
 
 The web interface runs on port 8631 with HTTPS. Whoever types `http://` is redirected to `https://` on the same port. You need no reverse proxy for it.
 
-**Self-signed:** Until you store an own certificate, Spool Center makes one itself – for the server's name and addresses – and renews it in time before it expires. The browser warns about it once; then you can confirm the exception.
+**Self-signed:** Until you store an own certificate, Spool Center makes one itself – for the server's name and addresses – and renews it when the container starts and less than 30 days are left (it is valid for 825 days, so any restart within two years is enough). The browser warns about it once; then you can confirm the exception.
 
 **Own certificate:** Under **Settings → HTTPS certificate** choose
 
@@ -211,7 +211,7 @@ The certificate should contain all names and addresses the interface is opened w
 
 **For printing too:** An own certificate also serves encrypted printing (`ipps`, `https://`) on the printing port 631 – no second certificate is needed. The start script hands it to CUPS within a few seconds, under every name CUPS looks for (host name, the names in the certificate, the names of the own addresses); the container log says "Printing (ipps): own certificate used for …". Without an own certificate CUPS uses its own self-signed one. Clients only print encrypted when that is switched on under **Deployment**.
 
-**Redundancy:** Each server has its own certificate; it is not copied. Best store one certificate for both server names and the shared address on both servers. The two servers talk to each other over HTTPS as well.
+**Redundancy:** Each server has its own certificate; it is not copied. Best store one certificate for both server names and the shared address on both servers. The two servers talk to each other over HTTPS, but without checking the partner's certificate (plain HTTP if the partner runs with `WEB_HTTPS=false`); what protects the configuration is the signature with the pairing key, not TLS.
 
 **Behind a reverse proxy** that does TLS itself: set `WEB_HTTPS=false` and `TRUST_PROXY=true` in `.env` and open port 8631 in the firewall for the proxy only.
 
@@ -314,7 +314,7 @@ Under **Settings → Redundancy** each server shows its state, the partner, whet
 | Remove pairing | standby | The standby works on its own again and keeps its configuration. The master keeps the shared address and waits for a new standby. |
 | Make master | standby | Only if the old master is gone for good: the standby becomes the master, keeps the shared address and gets a new pairing code for a new standby. If the old master is reachable, its redundancy is ended. |
 
-If the partner cannot be reached when you remove the pairing, Spool Center tells you. When it comes back later, it notices at start that it is no longer paired, ends its pairing by itself and does not take the shared address.
+If the partner cannot be reached when you remove the pairing, Spool Center tells you. When it comes back later, it notices that it is no longer paired and does not take the shared address; if the partner keeps saying so for 10 minutes, it ends its pairing by itself (a shorter answer like that – which anybody could fake – changes nothing).
 
 ### What happens when …
 
@@ -347,7 +347,7 @@ If the passive server's configuration ever differs from the active one's (e.g. a
 
 - **Pairing code:** It contains a random key (256 bits). Whoever knows it can pair a server – treat it like a password. It is shown only once; a new code makes the old one invalid.
 - **Synchronisation:** Every request between the servers and every answer is signed with HMAC-SHA256 and this key, content included. A server only accepts requests that are at most two minutes old, and each only once. The pairing request is accepted from any address in the same network, but only with the key; after that a server only answers its partner's address. Neither side uses data that is not signed correctly.
-- **Network:** The configuration travels unencrypted (it contains no passwords). VRRP runs only between the two servers; keepalived ignores VRRP packets from other addresses. Like every VRRP solution this assumes a trusted local network.
+- **Network:** The configuration travels over HTTPS without certificate check, or plain HTTP with `WEB_HTTPS=false` (it contains no passwords); the signature with the pairing key protects it against changes. VRRP runs only between the two servers; keepalived ignores VRRP packets from other addresses. Like every VRRP solution this assumes a trusted local network.
 - **`NET_ADMIN`** allows changing addresses of the server's network card. Spool Center gives this right only to the start script and keepalived; if you never use redundancy, you can remove the two `cap_add` lines from `docker-compose.yml`.
 - The redundancy settings are in `data/app/cluster.conf` (readable only by Spool Center). The web interface writes the file – please do not edit it by hand.
 
@@ -393,7 +393,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Docker or Dockhand report the container as "unhealthy" although everything works | Containers that Watchtower or Dockhand recreate with their old settings keep the health check from before HTTPS. Spool Center answers it again; cleaner is to recreate the container once (`docker compose up -d --force-recreate`), then the current check applies. |
 | The Windows script sets nothing up | Run it as a computer startup script or in the system context. Check the log under `%ProgramData%\SpoolCenter\`. |
 | Setup code lost | It is in the container log (line with "setup code") and in `data/app/setup-code.txt`. |
-| Admin password forgotten | Sign in with Active Directory and change it under **Settings**. Without Active Directory: download a backup (if a session is still open), stop the container, remove `data/app/spoolcenter.db`, start the container and create an admin account with the new setup code. The queues in CUPS stay; settings and templates come back with "Restore backup". |
+| Admin password forgotten | Download a backup (if a session is still open), stop the container, remove `data/app/spoolcenter.db`, start the container and create an admin account with the new setup code. The queues in CUPS stay; settings and templates come back with "Restore backup". |
 
 The container log shows details: `docker compose logs -f spoolcenter`. What Spool Center finds itself is shown under **Settings → Diagnostics** – when asking for help, attach the diagnostic package.
 

@@ -1,3 +1,9 @@
 # Known false positives for the ZAP scan (zap-scan.sh): one line per rule, TAB separated:
 # <rule id>	IGNORE	<why it is not a problem here>
 # Only the code audit adds lines here, each with a reason – never to silence a real finding.
+40025	IGNORE	Proxy Disclosure: the app is the TLS-terminating origin itself; it sends no Via/Server/X-Forwarded headers and answers TRACE/OPTIONS with 405 for any Max-Forwards value (checked with curl in the 2026-12 audit).
+2	IGNORE	Private IP Disclosure: the RFC 1918 addresses in app.js/i18n.js are fixed example placeholders in input hints (e.g. 192.168.1.50), not real hosts; API answers are behind the login.
+10035	IGNORE	HSTS deliberately not sent: the default certificate is self-signed and the UI is usually reached by IP (HSTS ignored) or changing names, where HSTS would lock users out after a certificate change; with WEB_HTTPS=false HSTS belongs on the reverse proxy. http:// on the port is redirected to https://.
+10027	IGNORE	Suspicious Comments: keyword hits in harmless comments of app.js (licence note) and icon.svg (drawing notes); no credentials, internal names or TODOs.
+10015	IGNORE	Re-examine Cache-control: the index page is a static shell without user data (Cache-Control: no-cache); all data comes from /api/*, which sends no-store.
+10049	IGNORE	Storable/cacheable content: only public static assets (versioned with ?v=hash) and error pages are cacheable; authenticated data (/api/*) is no-store.
