@@ -77,6 +77,9 @@ class ClusterConfig:
     name: str = "spoolcenter"
     router_id: int = 51
     sync_interval: int = 30
+    # Master only, right after pairing: the code's key, until the standby uses the session key (lets a
+    # standby that lost the pairing answer try again). The code itself never works for a second pairing.
+    pair_key: bytes = b""
 
     @property
     def enabled(self) -> bool:
@@ -154,29 +157,73 @@ def render_conf(cfg: ClusterConfig) -> str:
 
 
 class ConfStore:
-    """data/app/cluster.conf, re-read when it changes."""
+    """data/app/cluster.conf, re-read when it changes.
+
+    The code's key of a fresh pairing (pair_key) lives in a file of its own, cluster.pairkey: the
+    entrypoint follows cluster.conf and restarts keepalived when it changes, which forgetting that key
+    must not do."""
 
     def __init__(self, path: str, sync_interval: int = 30):
         self.path = path
         self.sync_interval = sync_interval
         self._lock = threading.Lock()
-        self._cache: tuple[float, ClusterConfig] | None = None
+        self._cache: tuple[tuple[float, float], ClusterConfig] | None = None
+
+    @property
+    def pair_path(self) -> str:
+        return os.path.join(os.path.dirname(self.path), "cluster.pairkey")
+
+    def _mtimes(self) -> tuple[float, float] | None:
+        try:
+            conf = os.stat(self.path).st_mtime
+        except OSError:
+            return None
+        try:
+            pair = os.stat(self.pair_path).st_mtime
+        except OSError:
+            pair = 0.0
+        return conf, pair
 
     def get(self) -> ClusterConfig:
-        try:
-            mtime = os.stat(self.path).st_mtime
-        except OSError:
+        mtimes = self._mtimes()
+        if mtimes is None:
             return ClusterConfig(sync_interval=self.sync_interval)
         with self._lock:
-            if self._cache and self._cache[0] == mtime:
+            if self._cache and self._cache[0] == mtimes:
                 return self._cache[1]
             try:
                 with open(self.path, encoding="utf-8") as f:
                     cfg = parse_conf(f.read(4096), self.sync_interval)
             except (OSError, ClusterError):
                 cfg = ClusterConfig(sync_interval=self.sync_interval)
-            self._cache = (mtime, cfg)
+            try:
+                with open(self.pair_path, encoding="utf-8") as f:
+                    pair = f.read(100).strip()
+                if cfg.configured and KEY_RE.match(pair):
+                    cfg = replace(cfg, pair_key=bytes.fromhex(pair))
+            except OSError:
+                pass
+            self._cache = (mtimes, cfg)
             return cfg
+
+    def _write_pair_key(self, key: bytes) -> None:
+        if not key:
+            try:
+                os.remove(self.pair_path)
+            except FileNotFoundError:
+                pass
+            return
+        tmp = f"{self.pair_path}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(key.hex() + "\n")
+        os.replace(tmp, self.pair_path)
+
+    def forget_pair_key(self) -> None:
+        """The standby uses the new key: the code's key goes – cluster.conf and cluster.ready stay."""
+        with self._lock:
+            self._cache = None
+            self._write_pair_key(b"")
 
     @property
     def ready_path(self) -> str:
@@ -212,6 +259,7 @@ class ConfStore:
                 os.remove(self.ready_path)
             except FileNotFoundError:
                 pass
+            self._write_pair_key(cfg.pair_key if cfg is not None else b"")
             if cfg is None:
                 try:
                     os.remove(self.path)
@@ -317,6 +365,24 @@ def net_admin_available(path: str | None = None) -> bool:
             return f.read(10).strip() == "1"
     except OSError:
         return False
+
+
+# --- one-time pairing ---------------------------------------------------------------------------
+#
+# The pairing code carries a key K. Pairing derives a new key from K and one random value of each
+# server; both servers then use only that one. So a code works for exactly one pairing: whoever sees it
+# later (a screenshot, a ticket) can neither pair another server nor speak for the partner.
+
+PAIR_NONCE_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def new_pair_nonce() -> str:
+    return secrets.token_hex(32)
+
+
+def session_key(code_key: bytes, standby_nonce: str, master_nonce: str, standby_ip: str) -> bytes:
+    return hmac.new(code_key, "\n".join(("spoolcenter-pairing", standby_nonce, master_nonce, standby_ip)).encode(),
+                    hashlib.sha256).digest()
 
 
 # --- signing ------------------------------------------------------------------------------------
@@ -447,6 +513,30 @@ def fetch(cfg: ClusterConfig, path: str, timeout: float = 10.0) -> dict[str, Any
 
 
 # --- what the interface shows -------------------------------------------------------------------
+
+class UnpairWatch:
+    """Decides when "the partner says it is not paired with us" is believed.
+
+    Such refusals are not signed (the partner may no longer have the key), so whoever can answer on
+    the partner's address – a spoofed address, a man in the middle – could send them. Only an answer
+    that has lasted for GRACE seconds ends the pairing here; a short disturbance changes nothing.
+    """
+
+    GRACE = 600
+
+    def __init__(self) -> None:
+        self.first = 0.0
+        self.count = 0
+
+    def seen(self, now: float) -> bool:
+        if not self.count:
+            self.first = now
+        self.count += 1
+        return self.count >= 2 and now - self.first >= self.GRACE
+
+    def reset(self) -> None:
+        self.first, self.count = 0.0, 0
+
 
 @dataclass
 class SyncStatus:

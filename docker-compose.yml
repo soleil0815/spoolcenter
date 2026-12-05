@@ -1,7 +1,7 @@
 # Spool Center
 #
 #   docker compose up -d
-#   Web interface: http://SERVER-IP:8631
+#   Web interface: https://SERVER-IP:8631
 #   Setup code:    docker compose logs spoolcenter
 
 services:
@@ -26,5 +26,6 @@ services:
       - NET_ADMIN
     volumes:
       - ./data:/data
-      # Only with BONJOUR=host (the server already runs its own avahi-daemon):
+      # Only with BONJOUR=host (the server already runs its own avahi-daemon). Root in the container is
+      # then also root on the host's D-Bus – better switch the host's avahi off (see README):
       # - /run/dbus:/run/dbus

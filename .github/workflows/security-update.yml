@@ -186,13 +186,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push the tested images
+      # Tag first, images after: if the push fails (main moved, tag exists), nothing is published
+      - name: Changelog and tag
         if: steps.new.outputs.new == 'true'
-        run: sh .github/scripts/publish.sh "$IMAGE" "${RUNNER_TEMP}/images" "$NAME" "$NAME" "$MINOR" latest
-      - name: Changelog, tag and release page
-        if: steps.new.outputs.new == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eu
           body="${RUNNER_TEMP}/entry.md"
@@ -202,11 +198,35 @@ jobs:
             n="$(wc -l < "${RUNNER_TEMP}/updated.txt" | tr -d ' ')"
             [ "$n" -le 40 ] || echo "  - … and $((n - 40)) more"
           } > "$body"
+          # A re-run after a failed image push: the tag of this very update is already there – go on
+          if git ls-remote --exit-code --tags origin "refs/tags/v${NAME}" >/dev/null 2>&1; then
+            git fetch -q origin "refs/tags/v${NAME}:refs/tags/v${NAME}"
+            if [ "$(git rev-parse "v${NAME}^{commit}")" = "$(git rev-parse "v${RELEASE}^{commit}")" ]; then
+              echo "::notice title=Security update::tag v${NAME} was pushed by an earlier attempt – publishing its images"
+              exit 0
+            fi
+            echo "::error title=Security update::tag v${NAME} exists for another commit – nothing is published"
+            exit 1
+          fi
           sh .github/scripts/changelog.sh security "$NAME" "$(date -u +%F)" "$body"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -q -am "Security update ${NAME}"
           git tag -a "v${NAME}" -m "Spool Center ${NAME} (security update)" "v${RELEASE}^{commit}"
-          git push origin "HEAD:refs/heads/main" "refs/tags/v${NAME}"
-          gh release create "v${NAME}" --title "Spool Center ${NAME} (security update)" --notes-file "$body"
+          git push --atomic origin "HEAD:refs/heads/main" "refs/tags/v${NAME}"
+      - name: Push the tested images
+        if: steps.new.outputs.new == 'true'
+        run: sh .github/scripts/publish.sh "$IMAGE" "${RUNNER_TEMP}/images" "$NAME" "$NAME" "$MINOR" latest
+      - name: Release page
+        if: steps.new.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          body="${RUNNER_TEMP}/entry.md"
+          if gh release view "v${NAME}" >/dev/null 2>&1; then
+            echo "release page v${NAME} exists already"
+          else
+            gh release create "v${NAME}" --title "Spool Center ${NAME} (security update)" --notes-file "$body"
+          fi
           echo "::notice title=Security update::${NAME} published"

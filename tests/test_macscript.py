@@ -128,7 +128,7 @@ def test_errors_are_reported_and_root_is_required(mac):
 
 def test_names_and_addresses():
     assert macscript.mac_name("ci-hp") == "SpoolCenter-ci-hp"
-    assert macscript.mac_name("a b/c") == "SpoolCenter-a_b_c"
+    assert macscript.mac_name("a b/c").startswith("SpoolCenter-a_b_c-")   # changed name: plus a checksum
     assert macscript.client_url("192.0.2.10", 631, "q") == "ipp://192.0.2.10:631/printers/q"
     assert macscript.client_url("2001:db8::1", 631, "q", tls=True) == "ipps://[2001:db8::1]:631/printers/q"
     assert macscript.sh_quote("it's") == "'it'\\''s'"

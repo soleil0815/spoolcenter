@@ -6,6 +6,88 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+Code audit 2026-12:
+
+- CUPS: changing a queue's description or location over the network
+  (IPP Set-Printer-Attributes) now needs administration from the server itself,
+  like every other change. Before, any computer allowed to print could rename a
+  queue for the clients and even add lines to the CUPS configuration.
+- Creating a printer with an invalid default no longer leaves a half-created
+  queue behind (error 500, "queue exists" on the next try); a restore with such
+  a value or a template named twice no longer stops halfway.
+- Sign-in: a user name typed in other upper/lower case no longer signs you out
+  at once; Active Directory sessions end when AD sign-in is switched off, and a
+  password change ends all other sessions. Failed attempts are counted before
+  the password check (parallel guesses), and a flood of other names or
+  addresses no longer resets the counters. With `TRUST_PROXY=true` the client
+  address is the one the proxy added, not one the client sent.
+- The program log no longer records the text typed as user name on a failed
+  sign-in (often a password); the diagnostic package also hides user names of
+  Active Directory sign-ins whose sessions have ended.
+- Printers answering slowly or with broken data no longer stop the supply
+  levels of all printers or block the web interface; "Read again" asks the
+  queue's own address and port.
+- Windows script: printers set up before the address changed (public address
+  set later, redundancy) are renewed instead of skipped; names with letters such
+  as "ł" work also when the script is copied and saved without BOM; two queues
+  with the same display name are refused instead of replacing each other on
+  every run.
+- Redundancy: the server ends its pairing only when the partner says "not
+  paired" for 10 minutes (such answers are unsigned; before, two answers 5
+  seconds apart were enough).
+- Interface: messages like "created" or "saved" are visible again after a
+  dialog closes; on phones sign-out and language are shown and wide pages no
+  longer scroll sideways.
+- Security update: Python package updates are now recognised (the package list
+  was empty since pip is removed from the image).
+
+Suggestions from the audit, accepted:
+
+- Redundancy: a pairing code works for one pairing only. Both servers derive a
+  new key from it with one random value each; whoever sees the code later can
+  neither pair a server nor speak for the partner (unless they
+  also recorded the pairing traffic). When the standby leaves, the
+  master waits with a new key (create a new code for the next standby). Older
+  standby versions still pair with the code's key.
+- Sign-in: wrong passwords lock only the address they come from (IPv6: its /64);
+  for one user name across all addresses they only slow down (30 tries, then 5
+  minutes), and a try refused by that brake does not count against the admin's
+  own address. One address can no longer keep the admin locked out.
+- Printers: two-sided as default now also marks the duplex unit as installed
+  (Generic PostScript), so clients really get two-sided. A default once set can
+  no longer be "reset" to a printer default that does not exist any more.
+- Queues without extra data (made by hand or by older versions) keep their
+  driver in backups, redundancy and "Read again" (read from CUPS instead of
+  guessing; a description added by hand that is not installed fails visibly
+  instead of becoming raw). Creating, renaming and deleting queues happen one at a time; a
+  rename no longer loses jobs that arrive meanwhile; renaming onto a leftover
+  entry works.
+- Raw printers: the test page is refused with an explanation (it would print as
+  garbage), the Mac script leaves raw queues out with a note, ports 9100–9109
+  are always treated as raw (nothing is sent to them), and the status says
+  "device not checked" instead of "ready" when nothing is known yet.
+- Query: clear messages for an unknown name, a closed port (with the port you
+  entered) and a port without IPP. CUPS refusals show CUPS's reason instead of
+  a garbled "0x{status:04x}".
+- Deleting a printer removes it from templates; a printer created again under
+  the same name counts its version on, so Windows and Mac scripts set it up anew.
+- Interface: frequent CUPS job messages in German and English; cancelling a job
+  asks first ("Cancel job"); validation messages at the field; "Create" waits for
+  a new query after the address changed; replacing a template asks first; the
+  shared address of the redundancy is a visible value, not a hidden guess;
+  keyboard: printer menu with arrow keys and focus return, deployment tabs with
+  arrow keys, auto-refresh keeps the focus; stronger borders of inputs and
+  switches; larger tap targets on touch screens.
+- Mac script: a queue name with a dot ("Floor.1") gets a short checksum in its Mac
+  name, so it can never meet another queue ("Floor_1"). Macs that have such a
+  printer from an earlier script set it up once more under the new name; with
+  "remove printers no longer included" the old one goes.
+- `BONJOUR=host`: README, `.env.example` and manual explain that root in the
+  container is then root on the host's D-Bus, and how to avoid it.
+- Release workflow: changelog commit and tag are pushed (atomically) before the
+  images, so a failed push publishes nothing; a re-run after a failed image push
+  goes on with the images of that tag.
+
 ## 0.10.0 – 2026-12-02
 
 - Deployment for the Mac: a shell script instead of the configuration profile.

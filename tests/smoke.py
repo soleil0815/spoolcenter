@@ -100,10 +100,14 @@ call("POST", "/api/printers/ci-ps/shared", {"shared": True})
 call("POST", "/api/printers/ci-ps/action", {"action": "pause"})
 call("POST", "/api/printers/ci-ps/action", {"action": "resume"})
 
-step("test page creates a job")
-job = call("POST", "/api/printers/ci-raw/action", {"action": "test"})["job"]
-if not job.startswith("ci-raw-"):
+step("test page creates a job that the jobs page shows; raw queues refuse it")
+job = call("POST", "/api/printers/ci-ps/action", {"action": "test"})["job"]
+if not job.startswith("ci-ps-"):
     sys.exit(f"FAIL: no job id: {job!r}")
+active = call("GET", "/api/jobs?which=active")["jobs"]
+if not any(f"{j['printer']}-{j['id']}" == job for j in active):
+    sys.exit(f"FAIL: test page {job} not on the jobs page: {active!r}")
+call("POST", "/api/printers/ci-raw/action", {"action": "test"}, expect=400)   # would print as garbage
 
 step("script, backup, delete, restore")
 script = call("POST", "/api/script", {"title": "CI", "printers": ["ci-hp"], "default": "ci-hp"})

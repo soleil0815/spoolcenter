@@ -136,8 +136,39 @@ function sw(checked, onchange, labelText, disabled) {
   return { el: h("label", { class: "switch" }, input, h("span", { class: "track" }), labelText ? h("span", {}, labelText) : null), input };
 }
 
+/* Redraws a list that refreshes itself without losing the keyboard focus: elements carry a
+   data-fk key (e.g. "menu:<queue>"), and the element with the same key gets the focus back. */
+function redrawKeepingFocus(container, children) {
+  const active = document.activeElement;
+  const key = active && container.contains(active) ? active.getAttribute("data-fk") : null;
+  container.replaceChildren(...children);
+  if (key) {
+    const again = [...container.querySelectorAll("[data-fk]")].find(el => el.getAttribute("data-fk") === key);
+    if (again) again.focus();
+  }
+}
+
 function field(labelText, control, hint) {
   return h("label", { class: "field" }, h("span", {}, labelText), control, hint ? (hint instanceof Node ? hint : h("small", {}, hint)) : null);
+}
+
+/* A message right at the field (stays until the input changes) instead of a passing toast */
+function fieldError(control, msg) {
+  const label = control.closest("label") || control.parentElement;
+  let el = label.querySelector(".field-error");
+  if (!el) {
+    el = h("small", { class: "field-error", role: "alert", id: "err-" + Math.random().toString(36).slice(2, 10) });
+    label.append(el);
+    control.addEventListener("input", () => {
+      control.removeAttribute("aria-invalid");
+      el.remove();
+    }, { once: true });
+  }
+  el.textContent = msg;
+  control.setAttribute("aria-invalid", "true");
+  control.setAttribute("aria-describedby", el.id);
+  control.focus();
+  return null;
 }
 
 function select(options, value) {
@@ -151,12 +182,21 @@ function select(options, value) {
 }
 
 function dialog(title, body, buttons) {
-  const d = h("dialog", {},
-    h("div", { class: "dhead" }, h("h2", {}, title),
+  const titleId = "dlg-" + Math.random().toString(36).slice(2, 10);
+  const d = h("dialog", { "aria-labelledby": titleId },
+    h("div", { class: "dhead" }, h("h2", { id: titleId }, title),
       h("button", { class: "btn icon", type: "button", "aria-label": t("common.close"), onclick: () => d.close() }, "✕")),
     h("div", { class: "dbody" }, body),
     h("div", { class: "dfoot" }, buttons));
-  d.addEventListener("close", () => d.remove());
+  d.addEventListener("close", () => {
+    // messages shown just before closing (e.g. "created") move out, so they stay visible: into the
+    // dialog still open below this one, or onto the page
+    const below = [...document.querySelectorAll("dialog[open]")].filter(x => x !== d).pop();
+    const box = below ? (below.querySelector(".dtoasts") || below.appendChild(h("div", { class: "dtoasts", role: "status" })))
+      : document.getElementById("toasts");
+    if (box) d.querySelectorAll(".dtoasts .toast").forEach(el => box.append(el));
+    d.remove();
+  });
   document.body.append(d);
   d.showModal();
   return d;
@@ -183,14 +223,37 @@ function langSelect() {
 
 function label(kind, v) {
   const L = LABELS[state.lang] || LABELS.en;
-  if (kind === "media") return (L.media && L.media[v]) || MEDIA_COMMON[v] || v;
+  // own properties only: a printer reporting e.g. "constructor" must not show a built-in function
+  const own = (map, k) => (map && Object.prototype.hasOwnProperty.call(map, k) ? map[k] : undefined);
+  if (kind === "media") return own(L.media, v) || own(MEDIA_COMMON, v) || v;
   if (kind === "media-source") {
     const m = /^(tray|roll)-(\d+)$/.exec(v);
     if (m) return L["media-source"][m[1]].replace("{n}", m[2]);
   }
-  return (L[kind] && L[kind][v]) || v;
+  return own(own(L, kind), v) || v;
 }
 const MAPPABLE_MEDIA = Object.keys(MEDIA_COMMON).concat(Object.keys(LABELS.en.media));
+
+/* Frequent messages of CUPS and its backends: shown in the interface language (the original is the
+   tooltip). Anything else stays as CUPS wrote it. */
+const CUPS_TEXTS = {
+  "The printer may not exist or is unavailable at this time.": "cm.unavailable",
+  "The printer is not responding.": "cm.not_responding",
+  "Waiting for printer to become available.": "cm.waiting_printer",
+  "Waiting for job to complete.": "cm.waiting_job",
+  "Connecting to printer.": "cm.connecting",
+  "Printer is busy.": "cm.busy",
+  "Unable to locate printer.": "cm.not_found",
+  "Job completed.": "cm.completed",
+  "Sending data to printer.": "cm.sending",
+  "Preparing to print.": "cm.preparing",
+  "Printer is not accepting jobs.": "cm.not_accepting",
+  "The printer is in use.": "cm.busy",
+};
+function cupsText(msg) {
+  const key = CUPS_TEXTS[(msg || "").trim()];
+  return key ? t(key) : msg;
+}
 
 function reasonText(r) {
   const base = r.replace(/-(report|warning|error)$/, "");
@@ -211,6 +274,8 @@ function printerStatus(p) {
   const warns = reasons.filter(r => r.endsWith("-warning") || r.endsWith("-report") || /low/.test(r));
   if (p.state === "processing") return ["info", t("st.printing")];
   if (warns.length) return ["warn", reasonText(warns[0]) || warns[0]];
+  // no device data (not checked yet, or an address that cannot be checked): do not claim "ready"
+  if (!dev) return ["plain", t("st.unchecked")];
   return ["ok", t("st.ready")];
 }
 
@@ -419,7 +484,7 @@ async function pagePrinters(main) {
         h("button", { class: "btn primary", disabled: readOnly(), onclick: () => addPrinterDialog() }, icon("plus"), t("pr.empty_btn"))));
       return;
     }
-    list.replaceChildren(...data.printers.map(printerCard));
+    redrawKeepingFocus(list, data.printers.map(printerCard));
   };
   await render();
   state.timer = setInterval(render, 15000);
@@ -446,7 +511,9 @@ function printerCard(p) {
       toast(t(on ? "pr.now_shared" : "pr.unshared", { name: p.display }));
     } catch (e) { input.checked = !on; toast(e.message, true); }
   }, t("pr.shared"), readOnly());
-  const menuBtn = h("button", { class: "btn icon", "aria-label": t("pr.more"), "aria-haspopup": "true" }, icon("dots"));
+  const menuBtn = h("button", { class: "btn icon", "aria-label": t("pr.more"), "aria-haspopup": "menu", "aria-expanded": "false",
+    "data-fk": "menu:" + p.name }, icon("dots"));
+  share.input.setAttribute("data-fk", "share:" + p.name);
   const menu = h("div", { class: "menu" }, menuBtn);
   menuBtn.addEventListener("click", ev => { ev.stopPropagation(); openMenu(menu, p); });
   const showDriverName = p.driver === "model" || p.driver === "";
@@ -466,7 +533,7 @@ function printerCard(p) {
     markerList(p.device),
     p.shared ? h("div", { class: "copyline", title: t("pr.client_url") },
       h("code", {}, p.client_url),
-      h("button", { class: "btn icon small", "aria-label": t("pr.copy_url"), onclick: () => copy(p.client_url) }, icon("copy"))) : null,
+      h("button", { class: "btn icon small", "aria-label": t("pr.copy_url"), "data-fk": "copy:" + p.name, onclick: () => copy(p.client_url) }, icon("copy"))) : null,
     h("div", { class: "foot" }, share.el, drvKey ? h("span", { class: "pill plain" }, t(drvKey)) : null));
 }
 
@@ -478,9 +545,18 @@ function defaultChips(d) {
   return items.length ? [h("dt", {}, t("def.legend")), h("dd", { class: "chips" }, items)] : null;
 }
 
-function closeMenus() { document.querySelectorAll(".menu .pop").forEach(m => m.remove()); }
+function closeMenus(refocus) {
+  document.querySelectorAll(".menu .pop").forEach(m => {
+    const btn = m.parentElement && m.parentElement.querySelector("[aria-haspopup]");
+    m.remove();
+    if (btn) {
+      btn.setAttribute("aria-expanded", "false");
+      if (refocus) btn.focus();   // keyboard users go on where they were
+    }
+  });
+}
 document.addEventListener("click", closeMenus);
-document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenus(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenus(true); });
 
 function openMenu(menu, p) {
   const wasOpen = menu.querySelector(".pop");
@@ -490,7 +566,7 @@ function openMenu(menu, p) {
   const paused = p.state === "stopped";
   const pop = h("div", { class: "pop", role: "menu" },
     act(t("menu.edit"), () => editPrinterDialog(p)),
-    act(t("menu.test"), () => testPage(p)),
+    p.driver === "raw" ? null : act(t("menu.test"), () => testPage(p)),   // raw: CUPS's page would print as garbage
     act(t(paused ? "menu.resume" : "menu.pause"), () => printerAction(p, paused ? "resume" : "pause", t(paused ? "msg.resumed" : "msg.paused"))),
     act(t(p.accepting ? "menu.reject" : "menu.accept"), () => printerAction(p, p.accepting ? "reject" : "accept", t("common.done"))),
     act(t("menu.refresh"), () => printerAction(p, "refresh", t("msg.queried"))),
@@ -505,6 +581,17 @@ function openMenu(menu, p) {
     h("hr"),
     act(t("menu.delete"), () => deletePrinter(p), "danger"));
   menu.append(pop);
+  const opener = menu.querySelector("[aria-haspopup]");
+  if (opener) opener.setAttribute("aria-expanded", "true");
+  // arrow keys, Home and End move between the entries (menu pattern)
+  pop.addEventListener("keydown", e => {
+    const items = [...pop.querySelectorAll("button")];
+    const i = items.indexOf(document.activeElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    items[(to + items.length) % items.length].focus();
+  });
   // open upwards when it does not fit below the button but does above
   const r = pop.getBoundingClientRect(), b = menu.getBoundingClientRect();
   if (r.bottom > window.innerHeight - 8 && b.top - r.height - 8 > 0) pop.classList.add("up");
@@ -567,7 +654,10 @@ function defaultsFieldset(choices, current) {
   const rows = [];
   const add = (key, title, values) => {
     if (!values || !values.length) return;
-    sels[key] = select([["", t("def.printer")]].concat(values.map(v => [v, label(key, v)])), current[key] || "");
+    // A value once set stays in the printer description: "printer default" could not bring the old one
+    // back, so it is only offered while nothing is set
+    const empty = current[key] ? [] : [["", t("def.printer")]];
+    sels[key] = select(empty.concat(values.map(v => [v, label(key, v)])), current[key] || "");
     rows.push(field(title, sels[key]));
   };
   add("media-source", t("def.tray"), choices["media-source"]);
@@ -665,6 +755,13 @@ function addPrinterDialog(fromPrinter) {
     createBtn.disabled = false;
   };
   form.addEventListener("submit", ev => { ev.preventDefault(); probe(); });
+  // "Create" uses what the query found: after changing the address, query again first
+  host.addEventListener("input", () => {
+    if (!collect) return;
+    collect = null;
+    createBtn.disabled = true;
+    result.prepend(h("div", { class: "note warn" }, t("add.query_again")));
+  });
   createBtn.addEventListener("click", () => busy(createBtn, async () => {
     if (!collect) return;
     const body = collect();
@@ -740,8 +837,8 @@ function buildAddForm(target, info, fromPrinter) {
       driver: drv.driver, ppd: drv.ppd, shared: shared.input.checked, model: info.model || "",
       defaults: drv.driver === "raw" ? {} : defs.values(),
     };
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(body.name)) { toast(t("add.queue_invalid"), true); name.focus(); return null; }
-    if (!body.display) { toast(t("add.display_missing"), true); display.focus(); return null; }
+    if (!body.display) return fieldError(display, t("add.display_missing"));
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(body.name)) return fieldError(name, t("add.queue_invalid"));
     return body;
   };
 }
@@ -773,7 +870,8 @@ async function editPrinterDialog(p) {
     if (!drv) { toast(t("drvp.pick"), true); return; }
     const changed = drv.driver !== startDriver || (drv.driver === "model" && drv.ppd !== (opts.ppd || ""));
     const newName = queue.value.trim();
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(newName)) { toast(t("add.queue_invalid"), true); queue.focus(); return; }
+    if (!display.value.trim()) return fieldError(display, t("add.display_missing"));
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(newName)) return fieldError(queue, t("add.queue_invalid"));
     if (newName !== p.name && !await confirmBox(t("edit.rename_t"), t("edit.rename_q", { old: p.name, name: newName }), t("common.save"))) return;
     try {
       const res = await api("PUT", `/api/printers/${encodeURIComponent(p.name)}`, {
@@ -803,13 +901,14 @@ async function pageJobs(main) {
     let data;
     try { data = await api("GET", "/api/jobs?which=active"); if (!state.printers.length) await loadPrinters(); }
     catch (e) { body.replaceChildren(h("tr", {}, h("td", { colspan: "8" }, e.message))); return; }
+    // an open "Redirect" list would close under the user's hand: wait for the next round
     if (document.activeElement && document.activeElement.tagName === "SELECT" && body.contains(document.activeElement)) return;
     titles.classList.toggle("hidden", data.titles_hidden);
     if (!data.jobs.length) {
       body.replaceChildren(h("tr", {}, h("td", { colspan: "8", class: "muted", style: "text-align:center;padding:30px" }, t("jobs.empty"))));
       return;
     }
-    body.replaceChildren(...data.jobs.map(j => jobRow(j, data.titles_hidden)));
+    redrawKeepingFocus(body, data.jobs.map(j => jobRow(j, data.titles_hidden)));
   };
   await render();
   state.timer = setInterval(render, 5000);
@@ -831,6 +930,7 @@ function jobRow(j, hidden) {
   const others = state.printers.filter(p => p.name !== j.printer);
   const move = select([["", t("jobs.move")]].concat(others.map(p => [p.name, p.display])), "");
   move.style.width = "auto";
+  move.setAttribute("aria-label", t("jobs.move_label", { id: j.id }));
   move.addEventListener("change", () => { if (move.value) act("move", move.value); });
   const disp = (state.printers.find(p => p.name === j.printer) || {}).display || j.printer;
   return h("tr", {},
@@ -838,20 +938,23 @@ function jobRow(j, hidden) {
     hidden ? null : h("td", {}, j.title || "–"),
     h("td", {}, j.user || "–", hostCell(j, true)),
     h("td", {}, disp),
-    h("td", {}, jobPill(j.state), j.message ? h("div", { class: "small muted" }, j.message) : null),
+    h("td", {}, jobPill(j.state), j.message ? h("div", { class: "small muted", title: j.message }, cupsText(j.message)) : null),
     h("td", {}, fmtTime(j.created)),
     h("td", { class: "num" }, j.kbytes ? j.kbytes + " KB" : "–"),
     h("td", { class: "actions" }, h("div", { class: "row", style: "justify-content:flex-end;flex-wrap:nowrap" },
-      j.state === "held" ? h("button", { class: "btn small", onclick: () => act("release") }, t("jobs.resume"))
-        : h("button", { class: "btn small", onclick: () => act("hold") }, t("jobs.hold")),
+      j.state === "held" ? h("button", { class: "btn small", "data-fk": "hold:" + j.id, onclick: () => act("release") }, t("jobs.resume"))
+        : h("button", { class: "btn small", "data-fk": "hold:" + j.id, onclick: () => act("hold") }, t("jobs.hold")),
       others.length ? move : null,
-      h("button", { class: "btn small danger", onclick: () => act("cancel") }, t("jobs.cancel")))));
+      h("button", { class: "btn small danger", "data-fk": "cancel:" + j.id, onclick: async () => {
+        if (await confirmBox(t("jobs.cancel_t"), t("jobs.cancel_q", { id: j.id, name: disp }), t("jobs.cancel"), true)) act("cancel");
+      } }, t("jobs.cancel")))));
 }
 
 // -------------------------------------------------------------------- log ---
 
 async function pageLog(main) {
-  const search = h("input", { type: "search", placeholder: t("log.filter"), style: "width:300px" });
+  const search = h("input", { type: "search", placeholder: t("log.filter"), "aria-label": t("log.filter"),
+    style: "width:300px;max-width:100%" });
   const csvBtn = h("button", { class: "btn" }, icon("download"), t("log.csv"));
   csvBtn.addEventListener("click", () => busy(csvBtn, async () => {
     try { download("print-log.csv", await api("GET", "/api/log.csv"), "text/csv;charset=utf-8"); }
@@ -948,7 +1051,8 @@ function deploySection(kind, printers, templates) {
     const name = title.value.trim();
     if (!name) { toast(t("dep.need_name"), true); return; }
     const body = { name, printers: chosen(), default: def.value, remove_unlisted: remove.input.checked, tls: tls.input.checked };
-    const existing = templates.find(x => x.name === name);
+    const existing = templates.find(x => x.name.toLowerCase() === name.toLowerCase());
+    if (existing && !await confirmBox(t("dep.tpl_overwrite_t"), t("dep.tpl_overwrite_q", { name: existing.name }), t("common.save"))) return;
     try {
       if (existing) await api("PUT", `/api/templates/${existing.id}`, body);
       else await api("POST", "/api/templates", body);
@@ -984,6 +1088,7 @@ function showMacScript(out, res, title) {
   const fname = `spoolcenter-${slug(title) || "printers"}.sh`;
   out.replaceChildren(h("div", { class: "card pad" },
     res.not_shared && res.not_shared.length ? h("div", { class: "note warn" }, t("dep.warn_unshared", { list: res.not_shared.join(", ") })) : null,
+    res.raw_skipped && res.raw_skipped.length ? h("div", { class: "note warn" }, t("dep.warn_mac_raw", { list: res.raw_skipped.join(", ") })) : null,
     h("p", { class: "small muted", style: "margin-top:0" }, t("dep.mac_hint")),
     h("div", { class: "row", style: "margin-bottom:10px" },
       h("button", { class: "btn primary", onclick: () => download(fname, res.script, "text/x-shellscript;charset=utf-8") }, icon("download"), fname),
@@ -996,11 +1101,15 @@ function showScripts(out, res, title) {
   // Windows PowerShell 5.1 needs UTF-8 with BOM for non-ASCII characters, plus CRLF line endings
   const ps = text => "﻿" + text.replace(/\r?\n/g, "\r\n");
   const tabs = h("div", { class: "tabs", role: "tablist" });
-  const panel = h("div", {});
+  const panelId = "pnl-" + Math.random().toString(36).slice(2, 10);
+  const panel = h("div", { id: panelId, role: "tabpanel" });
   const items = [[t("dep.main"), `spoolcenter-${file}.ps1`, res.machine, t("dep.main_hint")]];
   if (res.user) items.push([t("dep.user"), `spoolcenter-${file}-default.ps1`, res.user, t("dep.user_hint")]);
   const show = idx => {
-    tabs.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-selected", i === idx ? "true" : "false"));
+    tabs.querySelectorAll("button").forEach((b, i) => {
+      b.setAttribute("aria-selected", i === idx ? "true" : "false");
+      b.tabIndex = i === idx ? 0 : -1;   // one tab stop; arrow keys move between the tabs
+    });
     const [, fname, text, hint] = items[idx];
     panel.replaceChildren(
       h("p", { class: "small muted", style: "margin-top:0" }, hint),
@@ -1009,7 +1118,17 @@ function showScripts(out, res, title) {
         h("button", { class: "btn", onclick: () => copy(text) }, icon("copy"), t("common.copy"))),
       h("pre", { class: "code" }, text));
   };
-  items.forEach((it, i) => tabs.append(h("button", { role: "tab", onclick: () => show(i) }, it[0])));
+  items.forEach((it, i) => tabs.append(h("button", { role: "tab", "aria-controls": panelId, onclick: () => show(i) }, it[0])));
+  tabs.addEventListener("keydown", e => {
+    const btns = [...tabs.querySelectorAll("button")];
+    const i = btns.indexOf(document.activeElement);
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: btns.length - 1 }[e.key];
+    if (i < 0 || to === undefined) return;
+    e.preventDefault();
+    const n = (to + btns.length) % btns.length;
+    show(n);
+    btns[n].focus();
+  });
   out.replaceChildren(h("div", { class: "card pad" },
     res.not_shared && res.not_shared.length ? h("div", { class: "note warn" }, t("dep.warn_unshared", { list: res.not_shared.join(", ") })) : null,
     tabs, panel));
@@ -1219,7 +1338,8 @@ async function clusterCard(row) {
 
   if (!c.configured) {
     const guess = /^\d+\.\d+\.\d+\.\d+$/.test(c.own_ip || "") ? c.own_ip.replace(/\.\d+$/, ".250") + "/24" : "192.168.0.250/24";
-    const vip = h("input", { type: "text", placeholder: guess, autocomplete: "off", spellcheck: "false", maxlength: 40 });
+    // a real, visible value (not a grey placeholder that is silently used): the admin sees what is taken
+    const vip = h("input", { type: "text", value: guess, autocomplete: "off", spellcheck: "false", maxlength: 40 });
     const name = h("input", { type: "text", value: "spoolcenter", autocomplete: "off", spellcheck: "false", maxlength: 40 });
     const makeBtn = h("button", { class: "btn primary", type: "submit" }, t("cl.make_master"));
     const masterForm = h("form", { class: "stack", style: "gap:10px" },
@@ -1230,7 +1350,7 @@ async function clusterCard(row) {
     masterForm.addEventListener("submit", async e => {
       e.preventDefault();
       try {
-        const res = await busy(makeBtn, () => api("POST", "/api/cluster/master", { vip: vip.value.trim() || guess, name: name.value.trim() }));
+        const res = await busy(makeBtn, () => api("POST", "/api/cluster/master", { vip: vip.value.trim(), name: name.value.trim() }));
         await showCode(res.code, self);
         done(res);
       } catch (err) { toast(err.message, true); }
@@ -1299,7 +1419,7 @@ async function clusterCard(row) {
   if (c.last_report && c.last_report.length) {
     report = h("details", { style: "margin:0 0 12px" }, h("summary", {}, t("cl.report")),
       h("ul", { class: "small" }, c.last_report.map(r => h("li", {}, h("strong", {}, r.name), ": ",
-        t("cl.act_" + r.action), r.message ? " – " + r.message : ""))));
+        t("cl.act_" + r.action), r.message ? " – " + ((state.lang === "de" && r.message_de) || r.message) : ""))));
   }
   return card(...notes, grid(...rows), report, actions, h("div", { style: "margin-top:12px" }, manual));
 }

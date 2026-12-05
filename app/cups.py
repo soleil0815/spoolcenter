@@ -7,6 +7,7 @@ They are always called with an argument list, never through a shell.
 
 from __future__ import annotations
 
+import functools
 import http.client
 import os
 import re
@@ -43,6 +44,14 @@ TESTPAGES = ["/usr/share/cups/data/testprint", "/usr/share/cups/data/default-tes
 
 class CupsError(AppError):
     pass
+
+
+def _one_at_a_time(method: Any) -> Any:
+    @functools.wraps(method)
+    def run(self: Any, *args: Any, **kwargs: Any) -> Any:
+        with self._queues_lock:
+            return method(self, *args, **kwargs)
+    return run
 
 
 # IPP media names → names in PPD files (the way CUPS assigns them)
@@ -124,6 +133,25 @@ _MEDIA_SOURCES = (["auto", "main", "alternate", "manual", "by-pass-tray", "envel
                    "disc", "main-roll", "alternate-roll"]
                   + [f"tray-{i}" for i in range(1, 21)] + [f"roll-{i}" for i in range(1, 11)])
 _PPD_DEFAULT_RE = re.compile(r"^\*Default(Duplex|ColorModel|InputSlot|PageSize):\s*(\S+)")
+
+
+_DUPLEX_CONSTRAINT_RE = re.compile(r"^\*UIConstraints:\s*\*Duplex\s+\*(\w+)\s+(False|NotInstalled|None)\s*$",
+                                   re.M)
+
+
+def duplexer_args(ppd_text: str, args: list[str]) -> list[str]:
+    """Two-sided as default needs the duplex unit marked as installed, if the driver has such an
+    option (Generic PostScript: "Option1/Duplexer"). Otherwise CUPS keeps answering clients
+    "one-sided" although the description says two-sided."""
+    if not any(a.startswith("Duplex=") and not a.endswith("=None") for a in args):
+        return []
+    out: list[str] = []
+    for opt, _off in dict.fromkeys(_DUPLEX_CONSTRAINT_RE.findall(ppd_text)):
+        values = re.findall(rf"^\*{opt}\s+([^/:\s]+)", ppd_text, re.M)
+        on = next((c for c in values if c.lower() in ("true", "installed")), None)
+        if on:
+            out += ["-o", f"{opt}={on}"]
+    return out
 
 
 def ppd_to_ipp(ppd_text: str) -> tuple[dict[str, str], dict[str, list[str]]]:
@@ -275,6 +303,10 @@ class Cups:
         self._drivers: list[tuple[str, str]] = []
         self._drivers_at = 0.0
         self._drivers_lock = threading.Lock()
+        # Creating, renaming, changing and deleting queues one at a time: "does it exist?" and the
+        # change must not interleave (two requests creating the same name, the web interface and the
+        # redundancy sync at the same moment)
+        self._queues_lock = threading.RLock()
 
     # --- helpers ---
     def _run(self, args: list[str], timeout: int = 30) -> str:
@@ -311,8 +343,11 @@ class Cups:
         except ipp.IppError as exc:
             raise CupsError("cups_unreachable", status=503, detail=str(exc)) from exc
         if not resp.ok and resp.status != 0x0406:  # not-found = empty list
-            msg = resp.first(ipp.TAG_OPERATION).get("status-message", "")
-            raise CupsError("cups_error", status=resp.status, detail=msg)
+            msg = str(resp.first(ipp.TAG_OPERATION).get("status-message", "") or "").strip()
+            # (not "status=": that is the HTTP status of the answer)
+            if msg:
+                raise CupsError("cups_error", detail=msg)
+            raise CupsError("cups_error_code", code=f"0x{resp.status:04x}")
         return resp
 
     def alive(self) -> bool:
@@ -409,6 +444,10 @@ class Cups:
             self._drivers_at = time.monotonic()
             return self._drivers
 
+    def drivers_cached(self) -> list[tuple[str, str]]:
+        """The drivers from the last "lpinfo -m" (possibly empty) – never runs it (for page views)."""
+        return self._drivers
+
     def driver_name(self, ppd: str) -> str | None:
         for name, desc in self.drivers():
             if name == ppd:
@@ -441,10 +480,12 @@ class Cups:
         if not TEXT_RE.match(location or ""):
             raise CupsError("location_invalid")
 
+    @_one_at_a_time
     def add(self, name: str, display: str, location: str, uri: str, driver: str,
             shared: bool, defaults: dict[str, str], ppd: str = "") -> list[str]:
         """Creates the queue. Returns the defaults that could not be applied."""
         self.validate(name, display, location)
+        self.check_defaults(defaults)  # before lpadmin: a bad value must not leave a queue behind
         model = self._model_arg(driver, ppd, uri)
         if any(p["name"].lower() == name.lower() for p in self.printers()):
             raise CupsError("queue_exists")
@@ -457,18 +498,24 @@ class Cups:
         # "everywhere" queries the printer and builds the description from it
         try:
             self._run(args, timeout=90)
-        except CupsError:
-            # remove a half-created queue again
+            if driver == "raw":
+                return []
+            self._complete_device_id_quietly(name)
+            return self.apply_defaults(name, defaults)
+        except Exception:
+            # remove a half-created queue again (also when setting the defaults failed)
             if any(p["name"] == name for p in self.printers()):
                 try:
                     self._run(["lpadmin", "-x", name])
                 except CupsError:
                     pass
             raise
-        if driver == "raw":
-            return []
-        self._complete_device_id_quietly(name)
-        return self.apply_defaults(name, defaults)
+
+    @staticmethod
+    def check_defaults(defaults: dict[str, str] | None) -> None:
+        for k, v in (defaults or {}).items():
+            if k in DEFAULT_KEYS and v and not VALUE_RE.match(v):
+                raise CupsError("value_invalid", field=k)
 
     def _complete_device_id_quietly(self, name: str) -> None:
         # The queue works without it: a failure here must not fail creating it
@@ -484,6 +531,7 @@ class Cups:
                    "-o", f"printer-is-shared={'true' if shared else 'false'}"])
         return self.apply_defaults(name, defaults)
 
+    @_one_at_a_time
     def rename(self, old: str, new: str) -> None:
         """Gives a queue a new name. CUPS cannot rename queues: a new queue is created with the same
         address, printer description (including its defaults), name, location and sharing; waiting
@@ -533,8 +581,18 @@ class Cups:
                 os.remove(tmp)
         if not cur["accepting"]:
             self._run(["cupsreject", new])
-        if cur["queued"]:
+        # The old queue takes no new jobs from now on; then all its jobs move – also those that came
+        # in while the new queue was being created – so deleting it loses none
+        self._run(["cupsreject", old])
+        try:
             self._run(["lpmove", old, new])
+        except CupsError:
+            if cur["accepting"]:   # the old queue keeps working as before
+                try:
+                    self._run(["cupsaccept", old])
+                except CupsError:
+                    pass
+            raise
         if cur["state"] == "stopped":
             self._run(["cupsdisable", new])
         self._run(["lpadmin", "-x", old])
@@ -542,6 +600,7 @@ class Cups:
     def _exists(self, name: str) -> bool:
         return any(p["name"].lower() == name.lower() for p in self.printers())
 
+    @_one_at_a_time
     def change_driver(self, name: str, driver: str, ppd: str, uri: str) -> None:
         """Switches the driver of an existing queue (device address stays)."""
         self._check_name(name)
@@ -606,16 +665,15 @@ class Cups:
         CUPS 2.x reports the defaults from the PPD file to clients, so they are
         set there and not just stored as a loose option.
         """
+        self.check_defaults(defaults)
         wanted = {k: v for k, v in (defaults or {}).items() if k in DEFAULT_KEYS and v}
-        for k, v in wanted.items():
-            if not VALUE_RE.match(v):
-                raise CupsError("value_invalid", key=k)
         if not wanted:
             return []
         ppd = self.get_ppd(name)
         if not ppd:
             return sorted(wanted)  # raw queue: no description, no defaults
         args, skipped = ppd_default_args(ppd_choices(ppd), wanted)
+        args += duplexer_args(ppd, args)
         if args:
             self._run(["lpadmin", "-p", name, *args])
         return skipped
@@ -629,6 +687,7 @@ class Cups:
         self._check_name(name)
         self._run(["lpadmin", "-p", name, "-o", f"printer-is-shared={'true' if shared else 'false'}"])
 
+    @_one_at_a_time
     def delete(self, name: str) -> None:
         self._check_name(name)
         self._run(["lpadmin", "-x", name])

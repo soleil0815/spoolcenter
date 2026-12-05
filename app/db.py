@@ -154,6 +154,8 @@ class Database:
 
     def rename_queue(self, old: str, new: str) -> None:
         """A queue got a new name: its driver info and the templates follow."""
+        # a leftover row under the new name (queue removed outside Spool Center) would block the rename
+        self.execute("DELETE FROM queues WHERE name = ? AND name != ?", (new, old))
         self.execute("UPDATE queues SET name = ? WHERE name = ?", (new, old))
         for t in self.templates():
             printers = t.get("printers") or []
@@ -166,7 +168,28 @@ class Database:
             self.save_template(t["id"], t["name"], data)
 
     def delete_queue(self, name: str) -> None:
+        # The version is remembered: a queue created again under this name counts on from it, so
+        # Windows and Mac scripts set the (possibly different) printer up anew on the computers
+        self.set_internal(f"gone_generation:{name.lower()}", self.queue_generation(name))
         self.execute("DELETE FROM queues WHERE name = ?", (name,))
+
+    def continue_generation(self, name: str) -> None:
+        """A queue (new or renamed) under the name of a deleted one: its version counts on from there."""
+        gone = self.get_internal(f"gone_generation:{name.lower()}")
+        if isinstance(gone, int) and gone >= 1:
+            self.set_queue_generation(name, max(self.queue_generation(name), gone + 1))
+
+    def remove_from_templates(self, name: str) -> None:
+        """A deleted queue leaves the templates (a later queue with the same name must not join them)."""
+        for t in self.templates():
+            printers = t.get("printers") or []
+            if name not in printers and t.get("default") != name:
+                continue
+            data = {k: v for k, v in t.items() if k not in ("id", "name")}
+            data["printers"] = [p for p in printers if p != name]
+            if data.get("default") == name:
+                data["default"] = ""
+            self.save_template(t["id"], t["name"], data)
 
     # --- templates for distribution scripts ---
     def templates(self) -> list[dict[str, Any]]:

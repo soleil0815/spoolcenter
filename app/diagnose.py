@@ -42,6 +42,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 FORMAT = 1                 # structure of diagnose.json – raise on incompatible changes
+_LOG_USER = re.compile(r" spoolcenter: (?:Login (\S+) \(|Password changed for (\S+)$|Setup completed, admin (\S+)$)")
+_OLD_FAILED = re.compile(r"Failed login for .* from")
 LOG_LINES = 3000           # newest lines of the program log in log.txt
 LOG_DIR = "log"            # below the app data folder (applog.py)
 START_LOG = os.environ.get("SPOOLCENTER_START_LOG", "/run/spoolcenter/start.log")
@@ -869,6 +871,13 @@ def collect(m: Any, web: bool = True, with_log: bool = True) -> tuple[dict[str, 
     report["templates"] = _safe(lambda: _templates(m, {p["name"] for p in printers_raw}), anon)
     report["storage"] = _safe(lambda: _storage(m), anon)
     program, start = log_lines(m.CFG.data_dir) if with_log else ([], [])
+    # Lines of older versions recorded the text typed as user name on a failed sign-in (often a password)
+    program = [_OLD_FAILED.sub("Failed login from", ln) for ln in program]
+    for ln in program:
+        # AD accounts whose sessions have already ended are only known from the log
+        hit = _LOG_USER.search(ln)
+        if hit:
+            anon.add("user", next(g for g in hit.groups() if g))
     report["log_stats"] = log_stats(program + start)
     report["findings"] = findings(report)
     log: list[str] = []

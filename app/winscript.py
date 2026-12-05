@@ -92,14 +92,36 @@ TEXT = {
 }
 
 
-def ps_quote(text: str) -> str:
-    """Safe PowerShell string in single quotes.
+# Windows PowerShell 5.1 reads a script without BOM (copied into Notepad and saved) as Windows-1252.
+# Then "ł" (UTF-8 C5 82) contains "‚", which PowerShell treats as a single quote and which would end
+# the string, and "ü" becomes "Ã¼" – another printer name than with BOM. So every character outside
+# ASCII is written as a [char] code: names are the same however the script was saved.
+def _ps_risky(ch: str) -> bool:
+    return ord(ch) > 127
 
-    PowerShell also treats the typographic variants ‘ ’ ‚ ‛ as single quotes,
-    so all of them are doubled.
+
+def ps_quote(text: str) -> str:
+    """Safe PowerShell string in single quotes (an expression in parentheses if it needs [char] codes).
+
+    PowerShell also treats the typographic variants ‘ ’ ‚ ‛ as single quotes; like every non-ASCII
+    character they never appear literally in the result.
     """
     text = re.sub(r"[\x00-\x1f\x7f]", "", text)
-    return "'" + re.sub(r"(['‘’‚‛])", r"\1\1", text) + "'"
+    if not any(_ps_risky(ch) for ch in text):
+        return "'" + text.replace("'", "''") + "'"
+    parts, buf = ["''"], ""
+    for ch in text:
+        if _ps_risky(ch):
+            if buf:
+                parts.append("'" + buf.replace("'", "''") + "'")
+                buf = ""
+            units = ch.encode("utf-16-be")  # outside the BMP: two [char] (surrogate pair)
+            parts += ["[char]0x%04X" % int.from_bytes(units[i:i + 2], "big") for i in range(0, len(units), 2)]
+        else:
+            buf += ch
+    if buf:
+        parts.append("'" + buf.replace("'", "''") + "'")
+    return "(" + " + ".join(parts) + ")"
 
 
 def safe_title(text: str) -> str:
@@ -139,6 +161,7 @@ def machine_script(title: str, server_id: str, printers: list[dict], remove_unli
 
 $ErrorActionPreference = 'Stop'
 $Marker = {ps_quote(MARKER + ' ' + server_id)}
+$AnyMarker = {ps_quote(MARKER + ' * | *')}
 $RemoveUnlisted = ${'true' if remove_unlisted else 'false'}
 
 $Printers = @(
@@ -170,7 +193,9 @@ $Installed = @(Get-CimInstance -ClassName Win32_Printer)
 foreach ($p in $Printers) {{
     $Entry = "$Marker | $($p.Url)"
     if ($p.Version) {{ $Entry = "$Entry | $($p.Version)" }}
-    $Ours = "$($Known[$p.Name])" -like "$Marker | *"
+    # Also an entry with another server address is ours (public address set later, redundancy):
+    # the printer is renewed with the new address instead of being skipped for ever
+    $Ours = "$($Known[$p.Name])" -like $AnyMarker
     try {{
         $existing = @($Installed | Where-Object {{ $_.Name -eq $p.Name }})[0]
         if ($existing) {{

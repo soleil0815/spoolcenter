@@ -18,6 +18,7 @@ POSIX sh (/bin/sh exists on every macOS); run as root: by hand with sudo or via 
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 
@@ -74,8 +75,18 @@ def sh_quote(text: str) -> str:
 
 
 def mac_name(queue: str) -> str:
-    """The printer's internal name on the Mac: letters, digits, - and _ only."""
-    return PREFIX + re.sub(r"[^A-Za-z0-9_-]", "_", queue)[:100]
+    """The printer's internal name on the Mac: letters, digits, - and _ only.
+
+    A queue name that had to be changed for that ("Floor.1") gets a short checksum of the real name,
+    so it can never meet another queue ("Floor_1") – the same name in every script."""
+    clean = re.sub(r"[^A-Za-z0-9_-]", "_", queue)[:100]
+    if clean != queue:
+        clean += "-" + hashlib.sha256(queue.encode()).hexdigest()[:6]
+    return PREFIX + clean
+
+
+def mac_names(queues: list[str]) -> dict[str, str]:
+    return {q: mac_name(q) for q in queues}
 
 
 def client_url(public_host: str, port: int, queue: str, tls: bool = False) -> str:
@@ -95,11 +106,12 @@ def script(title: str, server_id: str, printers: list[dict], remove_unlisted: bo
 
     def msg(key: str) -> str:
         return '"' + t[key].replace('"', '\\"') + '"'
+    names = mac_names([p["queue"] for p in printers] + ([default] if default else []))
     rows = []
     for p in printers:
         rows.append("printer " + " ".join(sh_quote(str(v)) for v in (
-            mac_name(p["queue"]), p["url"], p.get("generation") or 1, p["display"], p.get("location") or "")))
-    default_name = mac_name(default) if default else ""
+            names[p["queue"]], p["url"], p.get("generation") or 1, p["display"], p.get("location") or "")))
+    default_name = names[default] if default else ""
     return f"""#!/bin/sh
 # shellcheck disable=SC2016
 # {t["title"]}: {safe_title(title)}

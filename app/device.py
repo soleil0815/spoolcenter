@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
 import socket
 from typing import Any
@@ -10,9 +11,11 @@ from typing import Any
 from . import ipp
 from .i18n import AppError
 
+log = logging.getLogger("spoolcenter")
+
 HOST_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?"
                      r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*$")
-PATH_RE = re.compile(r"^/[A-Za-z0-9/._~-]{0,200}$")
+PATH_RE = re.compile(r"^/[A-Za-z0-9/._~-]{0,200}\Z")
 
 IPP_PATHS = ["/ipp/print", "/ipp", "/ipp/printer", "/printers/lp1", "/"]
 
@@ -41,11 +44,15 @@ def normalize_host(host: str) -> str:
     host = (host or "").strip()
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
+    if "%" in host:
+        # IPv6 zone ("fe80::1%eth0") names an interface of this server: clients cannot use it, and
+        # CUPS refuses it in a device address
+        raise DeviceError("host_invalid")
     try:
         return str(ipaddress.ip_address(host))
     except ValueError:
         pass
-    if not HOST_RE.match(host):
+    if not HOST_RE.fullmatch(host):
         raise DeviceError("host_invalid")
     return host.lower()
 
@@ -74,6 +81,10 @@ def get_attributes(host: str, port: int, path: str, tls: bool, attrs: list[str],
     return pa
 
 
+def _is_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def markers(pa: dict[str, Any]) -> list[dict[str, Any]]:
     names = ipp.as_list(pa.get("marker-names"))
     types = ipp.as_list(pa.get("marker-types"))
@@ -82,7 +93,8 @@ def markers(pa: dict[str, Any]) -> list[dict[str, Any]]:
     lows = ipp.as_list(pa.get("marker-low-levels"))
     out = []
     for i, name in enumerate(names[:32]):
-        level = levels[i] if i < len(levels) and isinstance(levels[i], int) else -1
+        level = levels[i] if i < len(levels) and _is_int(levels[i]) else -1
+        level = level if -3 <= level <= 100 else -1
         color = colors[i] if i < len(colors) and isinstance(colors[i], str) else ""
         # marker-colors may be "#00FFFF", "#00FFFF#FF00FF" or "none"
         color = color if re.match(r"^#[0-9A-Fa-f]{6}", color) else ""
@@ -91,7 +103,7 @@ def markers(pa: dict[str, Any]) -> list[dict[str, Any]]:
             "type": str(types[i])[:40] if i < len(types) else "",
             "color": color[:7],
             "level": level,          # -1/-2 unknown, -3 "some remaining"
-            "low": lows[i] if i < len(lows) and isinstance(lows[i], int) else 10,
+            "low": lows[i] if i < len(lows) and _is_int(lows[i]) and 0 <= lows[i] <= 100 else 10,
         })
     return out
 
@@ -100,7 +112,7 @@ def state_text(pa: dict[str, Any]) -> dict[str, Any]:
     st = pa.get("printer-state")
     reasons = [r for r in ipp.as_list(pa.get("printer-state-reasons")) if isinstance(r, str) and r != "none"]
     return {
-        "state": {3: "idle", 4: "processing", 5: "stopped"}.get(st, "unknown"),
+        "state": {3: "idle", 4: "processing", 5: "stopped"}.get(st, "unknown") if _is_int(st) else "unknown",
         "reasons": reasons[:20],
         "message": str(pa.get("printer-state-message") or "")[:200],
     }
@@ -156,7 +168,7 @@ def split_host_port(text: str) -> tuple[str, int | None]:
     return text, None
 
 
-RAW_PORTS = (9100, 9101, 9102)
+RAW_PORTS = tuple(range(9100, 9110))   # JetDirect and print servers with several ports
 
 
 def _raw_result(host: str, port: int) -> dict[str, Any]:
@@ -171,43 +183,54 @@ def _raw_result(host: str, port: int) -> dict[str, Any]:
 
 
 def probe(host: str, port: int | None = None) -> dict[str, Any]:
-    """Finds out how a printer can be reached and reads its data."""
+    """Finds out how a printer can be reached and reads its data.
+
+    Nothing is ever sent to a raw port: a raw printer prints every byte it gets (an IPP request
+    on such a port comes out as a page of garbage).
+    """
     if port is None:
         host, port = split_host_port(host)
     host = normalize_host(host)
+    try:
+        socket.getaddrinfo(host, None)
+    except (OSError, UnicodeError) as exc:
+        raise DeviceError("probe_name_unknown", host=host) from exc
     errors: list[str] = []
     # An explicit raw port (e.g. a router's print server on 9100) is not IPP
     if port in RAW_PORTS:
         if _port_open(host, port):
             return _raw_result(host, port)
-        errors.append(f"port {port} not reachable")
+        raise DeviceError("probe_port_closed", host=host, port=port)
+    p = port or 631
+    if not _port_open(host, p):
+        if port:
+            raise DeviceError("probe_port_closed", host=host, port=p)
     else:
-        p = port or 631
-        if not _port_open(host, p):
-            errors.append(f"port {p} not reachable")
-        else:
-            for tls in (False, True):
-                timed_out = False
-                for path in IPP_PATHS:
-                    try:
-                        pa = get_attributes(host, p, path, tls, PRINTER_ATTRS, timeout=5)
-                    except ipp.IppError as exc:
-                        msg = str(exc)
-                        errors.append(msg)
-                        if "timed out" in msg:
-                            timed_out = True  # no IPP behind this port, stop waiting
-                            break
-                        if "TLS required" in msg:
-                            break  # go straight to TLS
-                        continue
-                    return _summary(host, p, path, tls, pa)
-                if timed_out:
-                    break
-        # No IPP: is raw printing on port 9100 possible?
-        if not port and _port_open(host, 9100):
-            return _raw_result(host, 9100)
-    detail = "; ".join(dict.fromkeys(errors))[:300]
-    raise DeviceError("probe_failed", detail=f" ({detail})" if detail else "")
+        for tls in (False, True):
+            timed_out = False
+            for path in IPP_PATHS:
+                try:
+                    pa = get_attributes(host, p, path, tls, PRINTER_ATTRS, timeout=5)
+                except ipp.IppError as exc:
+                    msg = str(exc)
+                    errors.append(msg)
+                    if "timed out" in msg:
+                        timed_out = True  # no IPP behind this port, stop waiting
+                        break
+                    if "TLS required" in msg:
+                        break  # go straight to TLS
+                    continue
+                return _summary(host, p, path, tls, pa)
+            if timed_out:
+                break
+        if port:
+            log.info("Probe of %s:%s: no IPP (%s)", host, p, "; ".join(dict.fromkeys(errors))[:300])
+            raise DeviceError("probe_no_ipp", host=host, port=p)
+    # No IPP: is raw printing on port 9100 possible?
+    if _port_open(host, 9100):
+        return _raw_result(host, 9100)
+    log.info("Probe of %s: neither IPP nor port 9100 (%s)", host, "; ".join(dict.fromkeys(errors))[:300])
+    raise DeviceError("probe_failed")
 
 
 def parse_device_uri(uri: str) -> tuple[str, str, int, str] | None:

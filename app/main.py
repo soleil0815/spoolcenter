@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import cluster, config, device, diagnose, hostnames, macscript, tls, winscript
+from . import cluster, config, device, diagnose, hostnames, ipp, macscript, tls, winscript
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, search_drivers
 from .db import Database
@@ -75,7 +75,11 @@ def refresh_markers(names: list[str] | None = None) -> None:
 
     def poll(p: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
         uri = p["device_uri"]
-        return p["name"], device.poll_socket(uri) if uri.startswith("socket://") else device.poll_markers(uri)
+        try:
+            return p["name"], device.poll_socket(uri) if uri.startswith("socket://") else device.poll_markers(uri)
+        except Exception:  # one odd printer must not stop the others
+            log.exception("Polling %s failed", p["name"])
+            return p["name"], None
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(poll, todo))
@@ -95,9 +99,12 @@ def _poller() -> None:
     while not _stop.is_set():
         try:
             refresh_markers()
-            AUTH.cleanup()
         except Exception:  # the background worker must never die
             log.exception("Polling supply levels failed")
+        try:
+            AUTH.cleanup()
+        except Exception:
+            log.exception("Removing expired sessions failed")
         _stop.wait(CFG.poll_interval)
 
 
@@ -175,6 +182,11 @@ async def security_headers(request: Request, call_next):
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    # Everything the interface loads is its own; other sites may neither embed nor read it
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    if response.headers.get("content-type", "").startswith("text/html"):
+        # only pages embed anything; files such as the PDF manual stay viewable in every browser
+        response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -203,8 +215,22 @@ def client_ip(request: Request) -> str:
     if CFG.trust_proxy:
         fwd = request.headers.get("x-forwarded-for", "")
         if fwd:
-            return fwd.split(",")[0].strip()[:64]
+            # The proxy appends the address it sees; everything left of it comes from the client.
+            return fwd.split(",")[-1].strip()[:64]
     return request.client.host if request.client else "?"
+
+
+def _address_group(ip: str) -> str:
+    """For the sign-in limits: an IPv6 client usually owns a whole /64, so it counts as one address."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
 
 
 def is_https(request: Request) -> bool:
@@ -283,7 +309,7 @@ def public_host(request: Request) -> str:
     try:
         return str(ipaddress.ip_address(host))
     except ValueError:
-        return host if device.HOST_RE.match(host or "") else "SERVER"
+        return host if device.HOST_RE.fullmatch(host or "") else "SERVER"
 
 
 # --- pages -------------------------------------------------------------------------
@@ -357,14 +383,11 @@ def setup(body: SetupIn, request: Request) -> JSONResponse:
     require_json(request)
     check_origin(request)
     ip = client_ip(request)
-    wait = AUTH.limiter.retry_after(f"ip:{ip}", "setup")
+    wait = AUTH.limiter.attempt(f"ip:{ip}", "setup")   # counted before the check (parallel requests)
     if wait:
         raise AppError("too_many_attempts", status=429, seconds=wait)
-    try:
-        AUTH.complete_setup(body.code, body.username.strip(), body.password)
-    except AppError:
-        AUTH.limiter.fail(f"ip:{ip}", "setup")
-        raise
+    AUTH.complete_setup(body.code, body.username.strip(), body.password)
+    AUTH.limiter.success(f"ip:{ip}", "setup")
     log.info("Setup completed, admin %s", body.username.strip())
     token, s = AUTH.create_session(body.username.strip(), "local")
     resp = JSONResponse({"ok": True, "csrf": s.csrf, "user": s.username})
@@ -378,16 +401,23 @@ def login(body: LoginIn, request: Request) -> JSONResponse:
     check_origin(request)
     ip = client_ip(request)
     user = body.username.strip()
-    keys = (f"ip:{ip}", f"user:{user.lower()}")
-    wait = AUTH.limiter.retry_after(*keys)
+    where = _address_group(ip)
+    keys = (f"ip:{where}", f"user:{user.lower()}@{where}")
+    brake = (f"user:{user.lower()}",)
+    # both checked before either counts: a refused try must not lock the admin's own address
+    wait = max(AUTH.limiter.retry_after(*keys), AUTH.user_brake.retry_after(*brake))
+    if not wait:
+        wait = AUTH.limiter.attempt(*keys) or AUTH.user_brake.attempt(*brake)
     if wait:
         raise AppError("too_many_attempts", status=429, seconds=wait)
-    source = AUTH.authenticate(user, body.password)
-    if not source:
-        AUTH.limiter.fail(*keys)
-        log.warning("Failed login for %r from %s", user[:64], ip)
+    found = AUTH.authenticate(user, body.password)
+    if not found:
+        # No user name: people type their password into that field by mistake
+        log.warning("Failed login from %s", ip)
         raise AppError("bad_login", status=401)
     AUTH.limiter.success(*keys)
+    AUTH.user_brake.success(*brake)
+    source, user = found
     log.info("Login %s (%s) from %s", user, source, ip)
     token, s = AUTH.create_session(user, source)
     resp = JSONResponse({"ok": True, "csrf": s.csrf, "user": s.username})
@@ -410,15 +440,12 @@ def change_password(body: PasswordIn, request: Request, s: Session = Depends(ses
     if s.source != "local":
         raise AppError("password_ad")
     ip = client_ip(request)
-    wait = AUTH.limiter.retry_after(f"pw:{ip}")
+    wait = AUTH.limiter.attempt(f"pw:{ip}")
     if wait:
         raise AppError("too_many_attempts", status=429, seconds=wait)
-    try:
-        AUTH.change_local_password(body.current, body.new)
-    except AppError:
-        AUTH.limiter.fail(f"pw:{ip}")
-        raise
-    AUTH.destroy_other_sessions(request.cookies.get(COOKIE, ""), s.username)
+    AUTH.change_local_password(body.current, body.new)
+    AUTH.limiter.success(f"pw:{ip}")
+    AUTH.destroy_other_sessions(request.cookies.get(COOKIE, ""))
     log.info("Password changed for %s", s.username)
     return {"ok": True}
 
@@ -426,6 +453,29 @@ def change_password(body: PasswordIn, request: Request, s: Session = Depends(ses
 # --- printers ------------------------------------------------------------------------
 
 GENERIC_MODELS = ("Local Raw Printer", "Generic PostScript Printer")
+
+
+def driver_of(p: dict[str, Any], meta: dict[str, Any] | None = None,
+              installed: list[tuple[str, str]] | None = None) -> tuple[str, str]:
+    """(driver, ppd) of a queue: the stored one, or – for queues without extra data (made by hand, by an
+    older version, or after a failed step) – what CUPS reports as its make and model. ("", "") = unknown.
+    installed: the driver list to look models up in (default: the cached one, so page views never wait
+    for "lpinfo -m")."""
+    meta = DB.queue_meta(p["name"]) if meta is None else meta
+    if meta and meta.get("driver"):
+        return meta["driver"], meta.get("ppd", "") if meta["driver"] == "model" else ""
+    made = str(p.get("cups_model", p.get("model", "")) or "")
+    if made == "Local Raw Printer":
+        return "raw", ""
+    if made == "Generic PostScript Printer":
+        return "postscript", ""
+    if made.endswith("IPP Everywhere") and p.get("device_uri", "").startswith("ipp"):
+        return "everywhere", ""
+    if made:
+        for ppd, desc in installed if installed is not None else CUPS.drivers_cached():
+            if desc == made:
+                return "model", ppd
+    return "", ""
 
 
 # Defaults of each queue (duplex, colour, paper, tray) for the overview. Reading them means fetching
@@ -456,7 +506,7 @@ def _enrich(printers: list[dict[str, Any]], request: Request) -> list[dict[str, 
         cache = dict(_markers)
     for p in printers:
         meta = DB.queue_meta(p["name"]) or {}
-        p["driver"] = meta.get("driver", "")
+        p["driver"] = driver_of(p, meta)[0]
         p["driver_name"] = p["model"]  # what CUPS reports is the driver's name
         dev = cache.get(p["name"]) or {}
         if meta.get("model"):
@@ -546,6 +596,7 @@ def add_printer(body: PrinterIn, s: Session = Depends(writable)) -> dict:
     skipped = CUPS.add(body.name, body.display.strip(), body.location.strip(), uri, body.driver,
                        body.shared, _clean_defaults(body.defaults, body.driver), ppd)
     DB.set_queue_meta(body.name, body.driver, int(time.time()), body.model.strip()[:120], ppd)
+    DB.continue_generation(body.name)
     config_changed()
     log.info("%s: queue %s created (%s, %s %s)", s.username, body.name, uri, body.driver, ppd)
     threading.Thread(target=refresh_markers, args=([body.name],), daemon=True).start()
@@ -565,6 +616,7 @@ class PrinterUpdate(BaseModel):
 @app.put("/api/printers/{name}")
 def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(writable)) -> dict:
     current = _find(name)
+    CUPS.check_defaults(body.defaults)  # before anything changes: a bad value must not leave half a change
     new_name = body.name.strip() or name
     if new_name != name:
         try:
@@ -572,6 +624,7 @@ def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(writable
         finally:
             config_changed()
         DB.rename_queue(name, new_name)
+        DB.continue_generation(new_name)
         log.info("%s: queue %s renamed to %s", s.username, name, new_name)
         name, current = new_name, _find(new_name)
         threading.Thread(target=refresh_markers, args=([name],), daemon=True).start()
@@ -611,8 +664,9 @@ def reread_printer(name: str, s: Session = Depends(writable)) -> dict:
     """
     current = _find(name)
     meta = DB.queue_meta(name) or {}
-    driver = meta.get("driver") or ("everywhere" if current["device_uri"].startswith("ipp") else "raw")
-    ppd = meta.get("ppd", "") if driver == "model" else ""
+    driver, ppd = driver_of(current, meta)
+    if not driver:
+        driver = "everywhere" if current["device_uri"].startswith("ipp") else "raw"
     skipped: list[str] = []
     try:
         if driver != "raw":
@@ -620,9 +674,16 @@ def reread_printer(name: str, s: Session = Depends(writable)) -> dict:
             CUPS.change_driver(name, driver, ppd, current["device_uri"])
             skipped = CUPS.apply_defaults(name, before)
         model = None   # the new device's model, if it tells (otherwise the stored one stays)
+        parsed = device.parse_device_uri(current["device_uri"])
         try:
-            model = str(device.probe(_uri_parts(current["device_uri"])[1]).get("model") or "")[:120] or None
-        except AppError:
+            if parsed:  # an IPP queue: ask exactly its address, port and path
+                scheme, host, port, path = parsed
+                pa = device.get_attributes(host, port, path, scheme == "ipps", ["printer-make-and-model"])
+                model = str(pa.get("printer-make-and-model") or "").strip()[:120] or None
+            elif current["device_uri"].startswith("socket://"):
+                # raw printing: many such printers also tell their model over IPP on port 631
+                model = str(device.probe(_uri_parts(current["device_uri"])[1], 631).get("model") or "")[:120] or None
+        except (AppError, ipp.IppError):
             pass
         DB.set_queue_meta(name, driver, int(time.time()), model, ppd)
         generation = DB.queue_generation(name) + 1
@@ -637,9 +698,8 @@ def reread_printer(name: str, s: Session = Depends(writable)) -> dict:
 @app.get("/api/printers/{name}/options")
 def printer_options(name: str, s: Session = Depends(session)) -> dict:
     p = _find(name)
-    meta = DB.queue_meta(name) or {}
-    return {**CUPS.options(name), "driver": meta.get("driver", ""), "ppd": meta.get("ppd", ""),
-            "driver_name": p["model"]}
+    driver, ppd = driver_of(p)
+    return {**CUPS.options(name), "driver": driver, "ppd": ppd, "driver_name": p["model"]}
 
 
 class SharedIn(BaseModel):
@@ -660,6 +720,7 @@ def delete_printer(name: str, s: Session = Depends(writable)) -> dict:
     _find(name)
     CUPS.delete(name)
     DB.delete_queue(name)
+    DB.remove_from_templates(name)
     config_changed()
     with _markers_lock:
         _markers.pop(name, None)
@@ -679,9 +740,12 @@ STATE_ACTIONS = ("pause", "resume", "reject", "accept")
 def printer_action(name: str, body: ActionIn, s: Session = Depends(session)) -> dict:
     if body.action in STATE_ACTIONS:
         writable(s)
-    _find(name)
+    printer = _find(name)
     result: dict[str, Any] = {"ok": True}
     if body.action == "test":
+        if driver_of(printer)[0] == "raw":
+            # CUPS's test page is a description for its filters: sent raw, it prints as garbage
+            raise AppError("testpage_raw")
         result["job"] = CUPS.test_page(name)
     elif body.action == "refresh":
         refresh_markers([name])
@@ -838,10 +902,16 @@ def make_script(body: ScriptIn, request: Request, s: Session = Depends(session))
     host = public_host(request)
     lg = lang(request)
     chosen = []
-    for name in body.printers:
+    seen: dict[str, str] = {}
+    for name in dict.fromkeys(body.printers):
         p = printers.get(name)
         if not p:
             raise AppError("queue_missing", name=name)
+        # Windows names the printer by its display name and compares names without case: two
+        # queues with the same name would replace each other on every run
+        other = seen.setdefault(p["display"].lower(), name)
+        if other != name:
+            raise AppError("display_duplicate", display=p["display"], first=other, second=name)
         chosen.append({"name": p["display"], "url": winscript.client_url(host, CFG.cups_port, name, body.tls),
                        "location": p["location"], "shared": p["shared"],
                        "generation": DB.queue_generation(name)})
@@ -864,20 +934,26 @@ def make_mac_script(body: ScriptIn, request: Request, s: Session = Depends(sessi
     """Shell script that sets the printers up on Macs (see macscript.py)."""
     printers = {p["name"]: p for p in CUPS.printers()}
     host = public_host(request)
-    chosen = []
+    chosen, raw = [], []
     for name in dict.fromkeys(body.printers):
         p = printers.get(name)
         if not p:
             raise AppError("queue_missing", name=name)
+        if driver_of(p)[0] == "raw":
+            # "lpadmin -m everywhere" on the Mac needs a queue that describes the printer; a raw queue
+            # does not, so the script would fail on every run
+            raw.append(p["display"])
+            continue
         chosen.append({"queue": name, "display": p["display"], "location": p["location"], "shared": p["shared"],
                        "url": macscript.client_url(host, CFG.cups_port, name, body.tls),
                        "generation": DB.queue_generation(name)})
     if not chosen:
-        raise AppError("pick_printer")
+        raise AppError("mac_raw_only" if raw else "pick_printer")
     if body.default and body.default not in body.printers:
         raise AppError("default_not_selected")
-    return {"script": macscript.script(body.title, host, chosen, body.remove_unlisted, body.default, lang(request)),
-            "not_shared": [c["display"] for c in chosen if not c["shared"]]}
+    default = body.default if any(c["queue"] == body.default for c in chosen) else ""
+    return {"script": macscript.script(body.title, host, chosen, body.remove_unlisted, default, lang(request)),
+            "not_shared": [c["display"] for c in chosen if not c["shared"]], "raw_skipped": raw}
 
 
 class TemplateIn(BaseModel):
@@ -948,10 +1024,25 @@ def config_snapshot() -> dict[str, Any]:
         if p["is_class"]:
             continue
         meta = DB.queue_meta(p["name"]) or {}
+        try:
+            installed = CUPS.drivers()
+        except CupsError:
+            installed = []
+        driver, ppd = driver_of(p, meta, installed)
+        if not driver:
+            # Unknown: an IPP device describes itself; a queue without a printer description is raw. One
+            # with a description we cannot name (a PPD added by hand) is NOT turned into raw – restoring or
+            # mirroring it fails visibly ("unknown driver") instead of printing garbage.
+            if p["device_uri"].startswith("ipp"):
+                driver = "everywhere"
+            elif p.get("model") == "Local Raw Printer" or not CUPS.get_ppd(p["name"]):
+                driver = "raw"
+            else:
+                driver = "unknown"
         entries.append({
             "name": p["name"], "display": p["display"], "location": p["location"],
-            "device_uri": p["device_uri"], "driver": meta.get("driver") or "everywhere",
-            "ppd": meta.get("ppd", ""), "model": meta.get("model", ""),
+            "device_uri": p["device_uri"], "driver": driver,
+            "ppd": ppd, "model": meta.get("model", ""),
             "shared": p["shared"], "defaults": _safe_options(p["name"]),
             "enabled": p["state"] != "stopped", "accepting": p["accepting"],
             "generation": DB.queue_generation(p["name"]),
@@ -1046,38 +1137,43 @@ def restore(body: RestoreIn, request: Request, s: Session = Depends(writable)) -
     lg = lang(request)
     existing = {p["name"].lower() for p in CUPS.printers()}
     report = []
-    for p in body.printers:
-        name = str(p.get("name", ""))
-        if name.lower() in existing:
-            report.append({"name": name, "ok": False, "message": tr("restore_exists", lg)})
-            continue
-        try:
-            kind, host, port, path, tls = _uri_parts(str(p.get("device_uri", "")))
-            driver = str(p.get("driver", "everywhere"))
-            ppd = str(p.get("ppd", "")) if driver == "model" else ""
-            defaults = p.get("defaults") if isinstance(p.get("defaults"), dict) else {}
-            CUPS.add(name, str(p.get("display", name)), str(p.get("location", "")),
-                     build_uri(host, kind, port, path, tls), driver, bool(p.get("shared")),
-                     _clean_defaults({str(k): str(v) for k, v in defaults.items()}, driver), ppd)
-            DB.set_queue_meta(name, driver, int(time.time()), str(p.get("model", ""))[:120], ppd)
-            DB.set_queue_generation(name, _generation(p))
-            if p.get("enabled") is False:
-                CUPS.action(name, "pause")
-            if p.get("accepting") is False:
-                CUPS.action(name, "reject")
-            report.append({"name": name, "ok": True, "message": tr("restore_created", lg)})
-        except AppError as exc:
-            report.append({"name": name, "ok": False, "message": exc.text(lg)})
-    _apply_settings(body.settings or {})
-    known = {t["name"] for t in DB.templates()}
-    for t in body.templates:
-        try:
-            tin = TemplateIn(**t)
-        except Exception:
-            continue
-        if tin.name not in known:
-            DB.save_template(None, tin.name, _template_data(tin))
-    config_changed()
+    try:
+        for p in body.printers:
+            name = str(p.get("name", ""))
+            if name.lower() in existing:
+                report.append({"name": name, "ok": False, "message": tr("restore_exists", lg)})
+                continue
+            try:
+                kind, host, port, path, tls = _uri_parts(str(p.get("device_uri", "")))
+                driver = str(p.get("driver", "everywhere"))
+                ppd = str(p.get("ppd", "")) if driver == "model" else ""
+                defaults = p.get("defaults") if isinstance(p.get("defaults"), dict) else {}
+                CUPS.add(name, str(p.get("display", name)), str(p.get("location", "")),
+                         build_uri(host, kind, port, path, tls), driver, bool(p.get("shared")),
+                         _clean_defaults({str(k): str(v) for k, v in defaults.items()}, driver), ppd)
+                DB.set_queue_meta(name, driver, int(time.time()), str(p.get("model", ""))[:120], ppd)
+                DB.set_queue_generation(name, _generation(p))
+                if p.get("enabled") is False:
+                    CUPS.action(name, "pause")
+                if p.get("accepting") is False:
+                    CUPS.action(name, "reject")
+                report.append({"name": name, "ok": True, "message": tr("restore_created", lg)})
+            except AppError as exc:
+                report.append({"name": name, "ok": False, "message": exc.text(lg)})
+        _apply_settings(body.settings or {})
+        known = {t["name"].strip().lower() for t in DB.templates()}
+        for t in body.templates:
+            try:
+                tin = TemplateIn(**t)
+            except Exception:
+                continue
+            tname = tin.name.strip()
+            if tname and tname.lower() not in known:
+                DB.save_template(None, tname, _template_data(tin))
+                known.add(tname.lower())  # a backup naming a template twice keeps the first
+    finally:
+        config_changed()  # the printers created so far count even if something above failed
+    threading.Thread(target=refresh_markers, daemon=True).start()   # status of the new queues
     log.info("%s: backup restored (%d printers)", s.username, len(body.printers))
     return {"report": report}
 
@@ -1201,7 +1297,7 @@ def cluster_new_code(s: Session = Depends(session)) -> dict[str, Any]:
         if not c.configured or c.role != "primary":
             raise AppError("cluster_not_master", status=409)
         informed = _tell_partner(c, "end")
-        cfg = cluster.replace(c, key=secrets.token_bytes(32), peer_ip="", peer_port=CFG.web_port)
+        cfg = cluster.replace(c, key=secrets.token_bytes(32), peer_ip="", peer_port=CFG.web_port, pair_key=b"")
         CLUSTER.save(cfg)
         SYNC.reset()
     log.info("%s: new redundancy pairing code created", s.username)
@@ -1228,15 +1324,21 @@ def cluster_join(body: ClusterJoinBody, s: Session = Depends(session)) -> dict[s
             raise AppError("cluster_join_self")
         if not (cluster.in_vip_net(own, info["vip_cidr"]) and cluster.in_vip_net(ip, info["vip_cidr"])):
             raise AppError("cluster_other_net")
+        nonce = cluster.new_pair_nonce()
         try:
-            cluster.request(info["key"], ip, port, "POST", "/api/cluster/pair",
-                            {"port": CFG.web_port, "version": config.VERSION}, source_ip=own)
+            answer = cluster.request(info["key"], ip, port, "POST", "/api/cluster/pair",
+                                     {"port": CFG.web_port, "version": config.VERSION, "nonce": nonce}, source_ip=own)
         except cluster.ClusterError as exc:
             if exc.key == "cluster_partner_unpaired":
                 key = "cluster_code_wrong" if exc.detail == "cluster_signature_wrong" else "cluster_join_not_master"
                 raise AppError(key, status=400) from exc
             raise _cluster_error(exc, status=502 if exc.key == "cluster_unreachable" else 400) from exc
-        cfg = cluster.ClusterConfig(True, "secondary", ip, port, info["key"], info["vip_cidr"], info["name"],
+        # The key both servers use from now on: derived from the code and both random values (a master
+        # before 0.11 answers without one and keeps the code's key)
+        master_nonce = str(answer.get("nonce", ""))
+        key = (cluster.session_key(info["key"], nonce, master_nonce, own)
+               if cluster.PAIR_NONCE_RE.match(master_nonce) else info["key"])
+        cfg = cluster.ClusterConfig(True, "secondary", ip, port, key, info["vip_cidr"], info["name"],
                                     info["router_id"], CLUSTER.sync_interval)
         # Take the master's whole configuration (a revision of 0 takes it in any case)
         DB.set_internal("config_revision", 0)
@@ -1269,7 +1371,7 @@ def cluster_promote(s: Session = Depends(session)) -> dict[str, Any]:
             raise AppError("cluster_not_standby", status=409)
         informed = _tell_partner(c, "end")
         cfg = cluster.replace(c, role="primary", peer_ip="", peer_port=CFG.web_port, key=secrets.token_bytes(32),
-                              router_id=secrets.randbelow(254) + 1)
+                              router_id=secrets.randbelow(254) + 1, pair_key=b"")
         _first_revision()
         CLUSTER.save(cfg)
         SYNC.reset()
@@ -1290,13 +1392,33 @@ async def _peer_verify(request: Request, path: str, any_address: bool = False) -
         if len(body) > 4096:
             raise PeerRefused("cluster_too_large", status=413)
     ip = request.client.host if request.client else ""
+    headers = dict(request.headers)
     try:
         nonce = cluster.verify_request(c.key, None if any_address else c.peer_ip, NONCES, ip, request.method, path,
-                                       dict(request.headers), body)
+                                       headers, body)
     except cluster.ClusterError as exc:
-        log.warning("Redundancy: request from %s refused: %s", ip, exc)
-        raise PeerRefused(exc.key) from exc
+        # Right after pairing the master still accepts the code's key for one thing: the same standby
+        # asking to pair again because it lost the answer
+        if not (any_address and c.pair_key and exc.key == "cluster_signature_wrong"):
+            log.warning("Redundancy: request from %s refused: %s", ip, exc)
+            raise PeerRefused(exc.key) from exc
+        try:
+            nonce = cluster.verify_request(c.pair_key, None, NONCES, ip, request.method, path, headers, body)
+        except cluster.ClusterError as exc2:
+            log.warning("Redundancy: request from %s refused: %s", ip, exc2)
+            raise PeerRefused(exc2.key) from exc2
+        return cluster.replace(c, key=c.pair_key), nonce, body
+    if c.pair_key and not any_address:
+        await run_in_threadpool(_session_confirmed, c)
     return c, nonce, body
+
+
+def _session_confirmed(c: cluster.ClusterConfig) -> None:
+    """The standby signed with the new key: the code's key is no longer needed anywhere."""
+    with CLUSTER_LOCK:
+        cur = CLUSTER.get()
+        if cur.key == c.key and cur.pair_key:
+            CLUSTER.forget_pair_key()
 
 
 def _signed(key: bytes, nonce: str, data: dict[str, Any]) -> Response:
@@ -1345,20 +1467,29 @@ def _pair(c: cluster.ClusterConfig, nonce: str, body: bytes, ip: str) -> Respons
         raise PeerRefused("cluster_signature_missing")
     if not cluster.in_vip_net(ip, c.vip_cidr) or ip == c.vip:
         raise PeerRefused("cluster_other_net")
+    standby_nonce = str(data.get("nonce", "")) if isinstance(data, dict) else ""
+    answer: dict[str, Any] = {"ok": True}
     with CLUSTER_LOCK:
         cur = CLUSTER.get()
-        if cur.key != c.key:
+        # c.key: the key the request was signed with – the code's key (waiting, or the same standby again)
+        if not ((cur.key == c.key and not cur.pair_key) or cur.pair_key == c.key):
             raise PeerRefused("cluster_signature_wrong")
         if cur.peer_ip and cur.peer_ip != ip:
             raise PeerRefused("cluster_already_paired", status=409)
-        CLUSTER.save(cluster.replace(cur, peer_ip=ip, peer_port=port))
+        if cluster.PAIR_NONCE_RE.match(standby_nonce):
+            master_nonce = cluster.new_pair_nonce()
+            answer["nonce"] = master_nonce
+            CLUSTER.save(cluster.replace(cur, peer_ip=ip, peer_port=port, pair_key=c.key,
+                                         key=cluster.session_key(c.key, standby_nonce, master_nonce, ip)))
+        else:  # a standby before 0.11 (also one that went back to it): uses the code's key itself
+            CLUSTER.save(cluster.replace(cur, peer_ip=ip, peer_port=port, key=c.key, pair_key=b""))
         # The standby just proved the pairing (signed with the key, from its own address): keepalived
         # may start here right away, so that the master takes the address first
         CLUSTER.mark_ready()
         SYNC.reset()
     log.info("Redundancy: %s is now the standby of this server", ip)
     WAKE.set()
-    return _signed(c.key, nonce, {"ok": True, **_peer_brief(c)})
+    return _signed(c.key, nonce, {**answer, **_peer_brief(c)})
 
 
 @app.post("/api/cluster/leave", include_in_schema=False)
@@ -1382,7 +1513,10 @@ def _drop_partner(c: cluster.ClusterConfig, mode: str) -> None:
         if mode == "end" or cur.role != "primary":
             CLUSTER.save(None)
         else:
-            CLUSTER.save(cluster.replace(cur, peer_ip="", peer_port=CFG.web_port))
+            # Waiting again with a new key: the old code (or the old pairing's key) pairs nobody any more;
+            # the admin creates a new code for the next standby
+            CLUSTER.save(cluster.replace(cur, peer_ip="", peer_port=CFG.web_port, key=secrets.token_bytes(32),
+                                         pair_key=b""))
         SYNC.reset()
 
 
@@ -1404,14 +1538,16 @@ def mirror(snap: dict[str, Any]) -> list[dict[str, Any]]:
                 _markers.pop(name, None)
             report.append({"name": name, "action": "deleted"})
         except AppError as exc:
-            report.append({"name": name, "action": "error", "message": exc.text("en")})
+            report.append({"name": name, "action": "error", "message": exc.text("en"),
+                           "message_de": exc.text("de")})
     for name, p in wanted.items():
         try:
             action = _mirror_printer(name, p, local.get(name))
             if action:
                 report.append({"name": name, "action": action})
         except AppError as exc:
-            report.append({"name": name, "action": "error", "message": exc.text("en")})
+            report.append({"name": name, "action": "error", "message": exc.text("en"),
+                           "message_de": exc.text("de")})
     _apply_settings(snap.get("settings") if isinstance(snap.get("settings"), dict) else {})
     _mirror_templates([t for t in snap.get("templates") or [] if isinstance(t, dict)])
     return report
@@ -1441,7 +1577,8 @@ def _mirror_printer(name: str, p: dict[str, Any], cur: dict[str, Any] | None) ->
         if cur["device_uri"] != uri:
             CUPS.set_device(name, uri)
             action = "changed"
-        if driver != (meta.get("driver") or "everywhere") or ppd != meta.get("ppd", ""):
+        have, have_ppd = driver_of(cur, meta)
+        if driver != have or ppd != have_ppd:
             CUPS.change_driver(name, driver, ppd, uri)
             action = "changed"
         elif generation > DB.queue_generation(name) and driver != "raw":
@@ -1560,22 +1697,25 @@ def cluster_sync_once(c: cluster.ClusterConfig) -> bool:
 
 
 def _cluster_worker() -> None:
-    """Runs always; works while this server is paired. Two answers in a row saying "not paired with you"
-    (the partner removed the pairing or got a new code while this server was off) end the pairing here too."""
+    """Runs always; works while this server is paired. If the partner keeps saying "not paired with you"
+    for 10 minutes (it removed the pairing or got a new code while this server was off), the pairing
+    ends here too. Unsigned refusals for a shorter time change nothing (see cluster.UnpairWatch)."""
     _stop.wait(3)
-    strikes = 0
+    watch = cluster.UnpairWatch()
     while not _stop.is_set():
         c = CLUSTER.get()
         wait = c.sync_interval
         if c.enabled:
             try:
                 if cluster_sync_once(c):
-                    strikes = 0
+                    watch.reset()
                 else:
-                    strikes += 1
+                    if not watch.count:
+                        log.warning("Redundancy: the partner %s says it is not paired with this server – "
+                                    "the pairing ends here if that lasts 10 minutes", c.peer_ip)
                     wait = 5
-                    if strikes >= 2:
-                        strikes = 0
+                    if watch.seen(time.monotonic()):
+                        watch.reset()
                         log.warning("Redundancy: the partner %s is no longer paired with this server", c.peer_ip)
                         _drop_partner(c, "left")
             except cluster.ClusterError as exc:
@@ -1584,6 +1724,6 @@ def _cluster_worker() -> None:
             except Exception:  # the background worker must never die
                 log.exception("Redundancy: synchronisation failed")
         else:
-            strikes = 0
+            watch.reset()
         WAKE.wait(wait)
         WAKE.clear()

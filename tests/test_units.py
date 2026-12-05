@@ -181,7 +181,7 @@ def test_validate_accepts_umlauts():
 
 def test_ps_quote_escapes_all_single_quotes():
     assert winscript.ps_quote("a'b") == "'a''b'"
-    assert winscript.ps_quote("a\u2019b") == "'a\u2019\u2019b'"
+    assert winscript.ps_quote("a\u2019b") == "('' + 'a' + [char]0x2019 + 'b')"
     assert winscript.ps_quote("x\ny") == "'xy'"
 
 
@@ -192,7 +192,7 @@ def test_safe_title_blocks_comment_escape():
 def test_machine_script_contains_printers():
     s = winscript.machine_script("Verwaltung", "druck.local", [
         {"name": "Büro", "url": "http://druck.local:631/printers/Buero", "location": "EG"}], True)
-    assert "@{ Name = 'Büro'; Url = 'http://druck.local:631/printers/Buero'; Location = 'EG'; Version = '' }" in s
+    assert "@{ Name = ('' + 'B' + [char]0x00FC + 'ro'); Url = 'http://druck.local:631/printers/Buero'; Location = 'EG'; Version = '' }" in s
     assert "$RemoveUnlisted = $true" in s
     assert "-MethodName AddByAdaptivePort -Arguments $NewPrinter" in s
     de = winscript.machine_script("Verwaltung", "druck.local", [{"name": "x", "url": "u"}], False, "de")
@@ -253,8 +253,8 @@ def test_password_hash_and_session_flow():
         with pytest.raises(AppError) as e:
             auth.complete_setup(code, "admin2", "y" * 12)  # only once
         assert e.value.key == "setup_done"
-        assert auth.authenticate("admin", "x" * 12) == "local"
-        assert auth.authenticate("ADMIN", "x" * 12) == "local"
+        assert auth.authenticate("admin", "x" * 12) == ("local", "admin")
+        assert auth.authenticate("ADMIN", "x" * 12) == ("local", "admin")
         assert auth.authenticate("admin", "y" * 12) is None
         assert auth.authenticate("admin", "") is None
         tok, s = auth.create_session("admin", "local")
@@ -511,9 +511,16 @@ def test_rename_copies_the_queue_moves_jobs_and_keeps_its_state(tmp_path, monkey
     assert create[create.index("-v") + 1] == "socket://192.0.2.50:9100" and "-P" in create
     assert create[create.index("-D") + 1] == "Seminarraum 2" and "printer-is-shared=true" in create
     assert create[create.index("-P") + 1] == c.ppd_file and not (tmp_path / "copy.ppd").exists()  # copy removed
-    assert c.calls[1:] == [["cupsreject", "s-seminar2"], ["lpmove", "seminar", "s-seminar2"],
+    assert c.calls[1:] == [["cupsreject", "s-seminar2"], ["cupsreject", "seminar"], ["lpmove", "seminar", "s-seminar2"],
                            ["cupsdisable", "s-seminar2"], ["lpadmin", "-x", "seminar"]]
     assert [q["name"] for q in c.queues] == ["s-seminar2"]
+
+
+def test_rename_moves_jobs_also_when_none_were_waiting_at_first():
+    # a job sent to the old name while the new queue is being created must not be cancelled with it
+    c = _RenameCups([_queue("flur", queued=0)])
+    c.rename("flur", "flur-eg")
+    assert c.calls[1:] == [["cupsreject", "flur"], ["lpmove", "flur", "flur-eg"], ["lpadmin", "-x", "flur"]]
 
 
 def test_rename_raw_queue_case_only_and_refusals():

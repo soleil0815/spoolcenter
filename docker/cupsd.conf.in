@@ -74,8 +74,9 @@ DirtyCleanInterval 0
     Order deny,allow
   </Limit>
 
-  # Administration: additionally only from this machine (Spool Center itself)
-  <Limit CUPS-Add-Modify-Printer CUPS-Delete-Printer CUPS-Add-Modify-Class CUPS-Delete-Class CUPS-Set-Default CUPS-Get-Devices>
+  # Administration: additionally only from this machine (Spool Center itself).
+  # Set-Printer-Attributes changes description and location – stock CUPS lets anybody do that.
+  <Limit Set-Printer-Attributes CUPS-Add-Modify-Printer CUPS-Delete-Printer CUPS-Add-Modify-Class CUPS-Delete-Class CUPS-Set-Default CUPS-Get-Devices>
     AuthType Default
     Require user @SYSTEM
     Order deny,allow
