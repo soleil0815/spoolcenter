@@ -80,7 +80,11 @@ class RateLimiter:
     LOCK = 5 * 60
     MAX_KEYS = 10000
 
-    def __init__(self) -> None:
+    def __init__(self, max_fails: int | None = None, lock: int | None = None) -> None:
+        if max_fails is not None:
+            self.MAX_FAILS = max_fails
+        if lock is not None:
+            self.LOCK = lock
         self._fails: dict[str, list[float]] = {}
         self._locked: dict[str, float] = {}
         self._lock = threading.Lock()
@@ -152,6 +156,10 @@ class Auth:
         self.db = db
         self.cfg = cfg
         self.limiter = RateLimiter()
+        # Per user name over all addresses: only a brake (many attempts, short lock). A hard lock here
+        # would let anybody keep the admin out with a few wrong passwords; the hard lock is per user
+        # name AND address (in self.limiter).
+        self.user_brake = RateLimiter(max_fails=30, lock=60)
         self._setup_code: str | None = None
 
     # --- first-time setup ---

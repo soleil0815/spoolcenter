@@ -38,7 +38,7 @@ sudo apt remove cups-daemon cups-browsed
 sudo systemctl disable --now cups.socket cups.service
 ```
 
-**Bonjour auf dem Server:** Läuft auf dem Server schon ein `avahi-daemon` (viele Linux-Desktops, Synology mit eingeschaltetem Bonjour), setze `BONJOUR=host` in der `.env` und nimm in der `docker-compose.yml` das `#` vor der Zeile mit `/run/dbus` weg. Sonst konkurrieren zwei Bonjour-Dienste miteinander.
+**Bonjour auf dem Server:** Läuft auf dem Server schon ein `avahi-daemon` (viele Linux-Desktops, Synology mit eingeschaltetem Bonjour), setze `BONJOUR=host` in der `.env` und nimm in der `docker-compose.yml` das `#` vor der Zeile mit `/run/dbus` weg. Sonst konkurrieren zwei Bonjour-Dienste miteinander. Besser, wenn es geht: den avahi des Servers abschalten (`sudo systemctl disable --now avahi-daemon.socket avahi-daemon`) und `BONJOUR=true` lassen – mit der `/run/dbus`-Zeile ist root im Container auch root am System-D-Bus des Servers, eine Sicherheitslücke in CUPS würde so bis zum Server reichen.
 
 **Installieren:** Auf dem Server werden nur `docker-compose.yml` und `.env` gebraucht:
 
@@ -289,7 +289,7 @@ Im Beispiel: Server 1 hat `192.168.0.247`, Server 2 hat `192.168.0.249`, die gem
 
    ![Diesen Server zum Master machen und mit einem Master koppeln](img/cluster-setup-de.jpg)
 
-3. Spool Center zeigt den **Kopplungscode** (beginnt mit `SPC1-`). Mit **Kopieren** in die Zwischenablage übernehmen. Der Code ist nur jetzt sichtbar – geht er verloren, erzeugst du einfach einen neuen. Server 1 hält die gemeinsame Adresse jetzt allein und wartet auf den Standby.
+3. Spool Center zeigt den **Kopplungscode** (beginnt mit `SPC1-`). Mit **Kopieren** in die Zwischenablage übernehmen. Der Code ist nur jetzt sichtbar und gilt für genau eine Kopplung – geht er verloren, erzeugst du einfach einen neuen. Server 1 hält die gemeinsame Adresse jetzt allein und wartet auf den Standby.
 
    ![Der Kopplungscode – nur einmal sichtbar](img/cluster-code-de.jpg)
 
@@ -345,7 +345,7 @@ Weicht die Konfiguration des passiven Servers einmal von der des aktiven ab (z. 
 
 ### Sicherheit der Redundanz
 
-- **Kopplungscode:** Er enthält einen zufälligen Schlüssel (256 Bit). Wer ihn kennt, kann einen Server koppeln – behandle ihn wie ein Passwort. Er wird nur einmal angezeigt; ein neuer Code macht den alten ungültig.
+- **Kopplungscode:** Er enthält einen zufälligen Schlüssel (256 Bit). Wer ihn kennt, kann einen Server koppeln – behandle ihn wie ein Passwort, bis die Kopplung steht. Er wird nur einmal angezeigt und gilt für genau eine Kopplung: Beim Koppeln leiten beide Server daraus mit je einem Zufallswert einen neuen Schlüssel ab und nutzen nur noch diesen. Wer den Code später sieht, kann damit weder einen Server koppeln noch für den Partner sprechen. Verlässt der Standby die Kopplung, wartet der Master mit einem neuen Schlüssel – für den nächsten Standby einen neuen Code erzeugen. Ein neuer Code macht den alten ungültig.
 - **Abgleich:** Jede Anfrage zwischen den Servern und jede Antwort ist mit HMAC-SHA256 und diesem Schlüssel signiert, einschließlich des Inhalts. Ein Server nimmt nur Anfragen an, die höchstens zwei Minuten alt sind, und jede nur einmal. Die Kopplungsanfrage wird von jeder Adresse im selben Netz angenommen, aber nur mit dem Schlüssel; danach antwortet ein Server nur noch der Adresse seines Partners. Keine Seite verwendet Daten, die nicht korrekt signiert sind.
 - **Netz:** Die Konfiguration geht über HTTPS ohne Zertifikatsprüfung übers Netz, mit `WEB_HTTPS=false` unverschlüsselt (sie enthält keine Passwörter); vor Änderungen schützt sie die Signatur mit dem Kopplungsschlüssel. VRRP läuft nur zwischen den beiden Servern, keepalived ignoriert VRRP-Pakete anderer Adressen. Wie jede VRRP-Lösung setzt das ein vertrauenswürdiges lokales Netz voraus.
 - **`NET_ADMIN`** erlaubt, Adressen der Netzwerkkarte des Servers zu ändern. Spool Center gibt dieses Recht nur dem Startskript und keepalived; wer Redundanz nie nutzt, kann die beiden `cap_add`-Zeilen aus der `docker-compose.yml` entfernen.

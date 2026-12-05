@@ -183,11 +183,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push the tested images
-        run: sh .github/scripts/publish.sh "$IMAGE" "${RUNNER_TEMP}/images" "$VERSION" "$VERSION" "$MINOR" latest
-      - name: Changelog, tag and release page
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Tag first, images after: if main moved meanwhile or the tag exists, the push fails and nothing is
+      # published (before, the images were already out under a version that then got no tag).
+      - name: Changelog and tag
         run: |
           set -eu
           notes="${RUNNER_TEMP}/notes.md"
@@ -198,7 +196,15 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -q -am "Release ${VERSION}"
           git tag -a "v${VERSION}" -m "Spool Center ${VERSION}"
-          git push origin "HEAD:refs/heads/main" "refs/tags/v${VERSION}"
+          git push --atomic origin "HEAD:refs/heads/main" "refs/tags/v${VERSION}"
+      - name: Push the tested images
+        run: sh .github/scripts/publish.sh "$IMAGE" "${RUNNER_TEMP}/images" "$VERSION" "$VERSION" "$MINOR" latest
+      - name: Release page
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          notes="${RUNNER_TEMP}/notes.md"
           {
             cat "$notes"
             echo

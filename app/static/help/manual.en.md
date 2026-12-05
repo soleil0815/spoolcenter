@@ -38,7 +38,7 @@ sudo apt remove cups-daemon cups-browsed
 sudo systemctl disable --now cups.socket cups.service
 ```
 
-**Bonjour on the server:** If the server already runs an `avahi-daemon` (many Linux desktops, Synology with Bonjour switched on), set `BONJOUR=host` in `.env` and remove the `#` in front of the line with `/run/dbus` in `docker-compose.yml`. Otherwise two Bonjour services compete.
+**Bonjour on the server:** If the server already runs an `avahi-daemon` (many Linux desktops, Synology with Bonjour switched on), set `BONJOUR=host` in `.env` and remove the `#` in front of the line with `/run/dbus` in `docker-compose.yml`. Otherwise two Bonjour services compete. Better, if you can: switch the server's avahi off (`sudo systemctl disable --now avahi-daemon.socket avahi-daemon`) and keep `BONJOUR=true` – with the `/run/dbus` line, root in the container is also root on the server's system D-Bus, so a security hole in CUPS would reach the server.
 
 **Install:** The server only needs `docker-compose.yml` and `.env`:
 
@@ -289,7 +289,7 @@ In the example: server 1 has `192.168.0.247`, server 2 has `192.168.0.249`, the 
 
    ![Make this server the master, or pair it with a master](img/cluster-setup-en.jpg)
 
-3. Spool Center shows the **pairing code** (starts with `SPC1-`). Copy it with **Copy**. The code is only visible now – if it gets lost, simply create a new one. Server 1 now holds the shared address alone and waits for the standby.
+3. Spool Center shows the **pairing code** (starts with `SPC1-`). Copy it with **Copy**. The code is only visible now and works for exactly one pairing – if it gets lost, simply create a new one. Server 1 now holds the shared address alone and waits for the standby.
 
    ![The pairing code – shown only once](img/cluster-code-en.jpg)
 
@@ -345,7 +345,7 @@ If the passive server's configuration ever differs from the active one's (e.g. a
 
 ### Security of the redundancy
 
-- **Pairing code:** It contains a random key (256 bits). Whoever knows it can pair a server – treat it like a password. It is shown only once; a new code makes the old one invalid.
+- **Pairing code:** It contains a random key (256 bits). Whoever knows it can pair a server – treat it like a password until the pairing is done. It is shown only once and works for exactly one pairing: when pairing, both servers derive a new key from it with one random value each and use only that one. Whoever sees the code later can neither pair a server nor speak for the partner. When the standby leaves the pairing, the master waits with a new key – create a new code for the next standby. A new code makes the old one invalid.
 - **Synchronisation:** Every request between the servers and every answer is signed with HMAC-SHA256 and this key, content included. A server only accepts requests that are at most two minutes old, and each only once. The pairing request is accepted from any address in the same network, but only with the key; after that a server only answers its partner's address. Neither side uses data that is not signed correctly.
 - **Network:** The configuration travels over HTTPS without certificate check, or plain HTTP with `WEB_HTTPS=false` (it contains no passwords); the signature with the pairing key protects it against changes. VRRP runs only between the two servers; keepalived ignores VRRP packets from other addresses. Like every VRRP solution this assumes a trusted local network.
 - **`NET_ADMIN`** allows changing addresses of the server's network card. Spool Center gives this right only to the start script and keepalived; if you never use redundancy, you can remove the two `cap_add` lines from `docker-compose.yml`.

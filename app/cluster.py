@@ -77,6 +77,9 @@ class ClusterConfig:
     name: str = "spoolcenter"
     router_id: int = 51
     sync_interval: int = 30
+    # Master only, right after pairing: the code's key, until the standby uses the session key (lets a
+    # standby that lost the pairing answer try again). The code itself never works for a second pairing.
+    pair_key: bytes = b""
 
     @property
     def enabled(self) -> bool:
@@ -143,14 +146,18 @@ def parse_conf(text: str, sync_interval: int = 30) -> ClusterConfig:
         raise ClusterError("cluster_conf_invalid") from exc
     if not (1 <= port <= 65535 and 1 <= rid <= 255):
         raise ClusterError("cluster_conf_invalid")
+    pair_key = values.get("PAIR_KEY", "")
+    if pair_key and not KEY_RE.match(pair_key):
+        raise ClusterError("cluster_conf_invalid")
     return ClusterConfig(True, role, peer, port, bytes.fromhex(values["KEY"]), check_vip(values.get("VIP", "")),
-                         check_name(values.get("NAME", "")), rid, sync_interval)
+                         check_name(values.get("NAME", "")), rid, sync_interval, bytes.fromhex(pair_key))
 
 
 def render_conf(cfg: ClusterConfig) -> str:
     return ("# Spool Center redundancy – written by the web interface, do not edit\n"
             f"ROLE={cfg.role}\nPEER={cfg.peer_ip}\nPEER_PORT={cfg.peer_port}\nKEY={cfg.key.hex()}\n"
-            f"VIP={cfg.vip_cidr}\nNAME={cfg.name}\nROUTER_ID={cfg.router_id}\n")
+            f"VIP={cfg.vip_cidr}\nNAME={cfg.name}\nROUTER_ID={cfg.router_id}\n"
+            + (f"PAIR_KEY={cfg.pair_key.hex()}\n" if cfg.pair_key else ""))
 
 
 class ConfStore:
@@ -317,6 +324,24 @@ def net_admin_available(path: str | None = None) -> bool:
             return f.read(10).strip() == "1"
     except OSError:
         return False
+
+
+# --- one-time pairing ---------------------------------------------------------------------------
+#
+# The pairing code carries a key K. Pairing derives a new key from K and one random value of each
+# server; both servers then use only that one. So a code works for exactly one pairing: whoever sees it
+# later (a screenshot, a ticket) can neither pair another server nor speak for the partner.
+
+PAIR_NONCE_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def new_pair_nonce() -> str:
+    return secrets.token_hex(32)
+
+
+def session_key(code_key: bytes, standby_nonce: str, master_nonce: str, standby_ip: str) -> bytes:
+    return hmac.new(code_key, "\n".join(("spoolcenter-pairing", standby_nonce, master_nonce, standby_ip)).encode(),
+                    hashlib.sha256).digest()
 
 
 # --- signing ------------------------------------------------------------------------------------

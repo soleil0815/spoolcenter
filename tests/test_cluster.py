@@ -296,9 +296,10 @@ def test_join_pairs_with_the_master_and_takes_its_configuration(app_main, monkey
         main.cluster_join(main.ClusterJoinBody(address="192.0.2.11", code="SPC1-xyz"), ADMIN)
     assert e.value.key == "cluster_code_invalid"
     r = main.cluster_join(main.ClusterJoinBody(address="192.0.2.11:8700", code=code), ADMIN)
+    assert len(sent) == 1 and cluster.PAIR_NONCE_RE.match(sent[0][5].pop("nonce"))
     assert sent == [(KEY, "192.0.2.11", 8700, "POST", "/api/cluster/pair", {"port": main.CFG.web_port,
                      "version": main.config.VERSION}, "192.0.2.12")]
-    c = main.CLUSTER.get()
+    c = main.CLUSTER.get()   # a master before 0.11 answers without a value of its own: the code's key stays
     assert (c.role, c.peer_ip, c.peer_port, c.key, c.router_id) == ("secondary", "192.0.2.11", 8700, KEY, 9)
     assert r["configured"] and main.config_revision() == 0     # takes everything from the master
 
@@ -354,6 +355,61 @@ def test_master_accepts_one_standby_with_the_key(app_main, monkeypatch):
     with pytest.raises(main.PeerRefused) as e:          # a second standby with the same code
         main._pair(c, nonce, b, "192.0.2.13")
     assert e.value.reason == "cluster_already_paired"
+
+
+def test_pairing_code_works_for_one_pairing_only(app_main):
+    main = app_main
+    main.CLUSTER.save(cfg(peer_ip=""))                       # master waiting, code key = KEY
+    sn = cluster.new_pair_nonce()
+    body = json.dumps({"port": 8700, "nonce": sn}).encode()
+
+    def pair(ip="192.0.2.12", key=KEY, data=body):
+        c, nonce, b = _run(main._peer_verify(_peer_request("/api/cluster/pair", data, ip=ip, key=key),
+                                             "/api/cluster/pair", True))
+        return main._pair(c, nonce, b, ip), nonce
+
+    resp, nonce = pair()
+    assert resp.headers["x-cluster-signature"] == cluster.sign_response(KEY, nonce, resp.body)  # signed with the code
+    mn = json.loads(resp.body)["nonce"]
+    session = cluster.session_key(KEY, sn, mn, "192.0.2.12")
+    c = main.CLUSTER.get()
+    assert c.key == session != KEY and c.pair_key == KEY and c.peer_ip == "192.0.2.12"
+    # the standby lost the answer and asks again with the code: accepted, a new key
+    resp2, _ = pair()
+    assert main.CLUSTER.get().key == cluster.session_key(KEY, sn, json.loads(resp2.body)["nonce"], "192.0.2.12")
+    with pytest.raises(main.PeerRefused) as e:               # the code from another server: refused
+        pair(ip="192.0.2.13")
+    assert e.value.reason == "cluster_already_paired"
+    # the standby speaks with the new key: the code's key is gone for good
+    p = "/api/cluster/status"
+    _run(main._peer_verify(_peer_request(p, method="GET", key=main.CLUSTER.get().key), p))
+    assert main.CLUSTER.get().pair_key == b""
+    with pytest.raises(main.PeerRefused) as e:
+        pair()
+    assert e.value.reason == "cluster_signature_wrong"
+    # the standby leaves: the master waits with a new key – neither the code nor the old key pairs anybody
+    main._drop_partner(main.CLUSTER.get(), "left")
+    waiting = main.CLUSTER.get()
+    assert waiting.waiting and waiting.key not in (KEY, session)
+    for key in (KEY, session):
+        with pytest.raises(main.PeerRefused) as e:
+            pair(ip="192.0.2.66", key=key)
+        assert e.value.reason == "cluster_signature_wrong"
+
+
+def test_join_uses_the_key_derived_from_both_servers(app_main, monkeypatch):
+    main = app_main
+    code = cluster.make_code(cfg(peer_ip=""), 8631)
+    monkeypatch.setattr(cluster, "own_ip_towards", lambda ip: "192.0.2.12")
+    mn = cluster.new_pair_nonce()
+    sent = []
+
+    def fake_request(key, host, port, method, path, data=None, source_ip="", timeout=10.0):
+        sent.append(data)
+        return {"ok": True, "nonce": mn}
+    monkeypatch.setattr(cluster, "request", fake_request)
+    main.cluster_join(main.ClusterJoinBody(address="192.0.2.11", code=code), ADMIN)
+    assert main.CLUSTER.get().key == cluster.session_key(KEY, sent[0]["nonce"], mn, "192.0.2.12")
 
 
 def test_peer_requests_are_read_only_up_to_4_kib(app_main):

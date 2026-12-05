@@ -32,7 +32,9 @@ MESSAGES: dict[str, tuple[str, str]] = {
                     "Das Passwort von AD-Konten wird im Active Directory geändert."),
     # --- CUPS / queues ---
     "cups_unreachable": ("CUPS is not reachable: {detail}", "CUPS ist nicht erreichbar: {detail}"),
-    "cups_error": ("CUPS reports error 0x{status:04x} {detail}", "CUPS meldet Fehler 0x{status:04x} {detail}"),
+    "cups_error": ("CUPS refused: {detail}", "CUPS hat abgelehnt: {detail}"),
+    "cups_error_code": ("CUPS refused the request (code {code}).",
+                        "CUPS hat die Anfrage abgelehnt (Code {code})."),
     "tool_timeout": ("{tool} did not answer in time.", "{tool} hat nicht rechtzeitig geantwortet."),
     "tool_missing": ("{tool} is not installed.", "{tool} ist nicht installiert."),
     "tool_failed": ("{tool} failed.", "{tool} ist fehlgeschlagen."),
@@ -78,8 +80,31 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "port_invalid": ("Invalid port.", "Ungültiger Port."),
     "path_invalid": ("Invalid path.", "Ungültiger Pfad."),
     "uri_unsupported": ("Address {uri} is not supported.", "Adresse {uri} wird nicht unterstützt."),
-    "probe_failed": ("The printer answers neither via IPP (port 631) nor raw printing (port 9100).{detail}",
-                     "Der Drucker antwortet weder per IPP (Port 631) noch per Rohdruck (Port 9100).{detail}"),
+    "mac_raw_only": ("The selected printers are raw queues; Macs cannot set them up driverless. Give the "
+                     "queue a driver (Edit printer) or add the printer on the Mac directly.",
+                     "Die ausgewählten Drucker sind Rohdruck-Warteschlangen; Macs können sie nicht treiberlos "
+                     "einrichten. Der Warteschlange einen Treiber geben (Drucker bearbeiten) oder den Drucker "
+                     "am Mac direkt hinzufügen."),
+    "testpage_raw": ("This queue passes print data to the printer unchanged (raw): a test page from the "
+                     "server would come out as garbage. Print a test page from a computer instead.",
+                     "Diese Warteschlange gibt die Druckdaten unverändert an den Drucker weiter (Rohdruck): "
+                     "Eine Testseite vom Server käme als Zeichensalat heraus. Bitte eine Testseite von einem "
+                     "Rechner aus drucken."),
+    "probe_failed": ("The printer answers neither via IPP (port 631) nor raw printing (port 9100). "
+                     "Is it switched on and is the address right?",
+                     "Der Drucker antwortet weder per IPP (Port 631) noch per Rohdruck (Port 9100). "
+                     "Ist er eingeschaltet und stimmt die Adresse?"),
+    "probe_name_unknown": ("The name {host} is unknown (DNS). Check the spelling or enter the IP address.",
+                           "Den Namen {host} kennt das DNS nicht. Bitte die Schreibweise prüfen oder die "
+                           "IP-Adresse eingeben."),
+    "probe_port_closed": ("Nothing answers at {host} on port {port}. Is the printer switched on and are address "
+                          "and port right?",
+                          "Unter {host} antwortet auf Port {port} nichts. Ist der Drucker eingeschaltet und "
+                          "stimmen Adresse und Port?"),
+    "probe_no_ipp": ("Port {port} at {host} is open, but no IPP printer answers there. For raw printing "
+                     "(JetDirect) enter port 9100.",
+                     "Port {port} bei {host} ist offen, aber dort antwortet kein IPP-Drucker. Für Rohdruck "
+                     "(JetDirect) Port 9100 angeben."),
     # --- distribution / templates / backup ---
     "pick_printer": ("Please select at least one printer.", "Bitte mindestens einen Drucker auswählen."),
     "default_not_selected": ("The default printer must be one of the selected printers.",

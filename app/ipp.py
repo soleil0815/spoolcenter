@@ -359,9 +359,10 @@ def local_request(socket_path: str, resource: str, op: int,
                   timeout: float = 10.0) -> IppResponse:
     """IPP request to the local CUPS through its Unix socket.
 
-    With "PeerCred" CUPS verifies the user through the socket itself. As a
-    member of the lpadmin group the web interface therefore also sees user
-    names and job titles without any password stored anywhere.
+    Over the local socket CUPS verifies the user itself (PeerCred, on by default – it must not be
+    set in cups-files.conf: CUPS 2.4.10 refuses to start with it). As a member of the lpadmin group
+    the web interface therefore also sees user names and job titles without any password stored
+    anywhere.
     """
     conn = _UnixHTTPConnection(socket_path, timeout)
     body = encode_request(op, _next_id(), attrs, extra_groups)

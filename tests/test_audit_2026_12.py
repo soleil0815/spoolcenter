@@ -413,3 +413,264 @@ def test_setup_and_password_change_count_attempts_before_checking():
     src = _read("app/main.py")
     assert 'AUTH.limiter.attempt(f"ip:{ip}", "setup")' in src and 'AUTH.limiter.attempt(f"pw:{ip}")' in src
     assert "limiter.retry_after(" not in src and "limiter.fail(" not in src
+
+
+# --- suggestions accepted after the audit report ---------------------------------------------------
+
+def test_every_message_gets_the_values_its_text_needs():
+    # "cups_error" got the IPP code as status= (the HTTP status of the answer): the text then showed
+    # "0x{status:04x}" literally. Every raise must pass all placeholders of both languages.
+    import ast
+    import string
+    from app.i18n import MESSAGES
+    problems = []
+    for fname in sorted(os.listdir(os.path.join(ROOT, "app"))):
+        if not fname.endswith(".py"):
+            continue
+        tree = ast.parse(_read(f"app/{fname}"))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str) and node.args[0].value in MESSAGES):
+                continue
+            func = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if not func.endswith("Error") or any(k.arg in (None, "raw") for k in node.keywords):
+                continue
+            given = {k.arg for k in node.keywords} - {"status", "raw"}
+            if func == "ClusterError" and len(node.args) > 1:
+                given.add("detail")   # ClusterError(key, detail) – turned into AppError(key, detail=…)
+            for text in MESSAGES[node.args[0].value]:
+                need = {f.split(".")[0].split("[")[0] for _, f, _, _ in string.Formatter().parse(text) if f}
+                if need - given:
+                    problems.append(f"{fname}:{node.lineno} {node.args[0].value} lacks {sorted(need - given)}")
+    assert not problems
+
+
+def test_cups_refusal_shows_its_message(monkeypatch):
+    from app import cups as cups_mod
+    c = Cups("/tmp/none.sock")
+    resp = ipp.IppResponse(0x0401, 1)
+    resp.groups.append((ipp.TAG_OPERATION, {"status-message": "Forbidden"}))
+    monkeypatch.setattr(cups_mod.ipp, "local_request", lambda *a, **k: resp)
+    with pytest.raises(CupsError) as e:
+        c.printers()
+    assert e.value.text("en") == "CUPS refused: Forbidden" and e.value.status == 400
+    resp.groups[0] = (ipp.TAG_OPERATION, {})
+    with pytest.raises(CupsError) as e:
+        c.printers()
+    assert "0x0401" in e.value.text("de") and "{" not in e.value.text("de")
+
+
+def test_admin_is_not_locked_out_by_wrong_passwords_from_elsewhere(tmp_path, monkeypatch):
+    from app import main
+    from app.auth import Auth
+    from app.db import Database
+    auth = Auth(Database(str(tmp_path / "t.db")), main.CFG)
+    auth.complete_setup(auth.ensure_setup_code(), "admin", "richtig-langes-passwort")
+    monkeypatch.setattr(main, "AUTH", auth)
+
+    def login(password, ip):
+        req = _request({"Content-Type": "application/json"}, client=ip)
+        return main.login(main.LoginIn(username="admin", password=password), req)
+    for _ in range(5):   # someone else guesses
+        with pytest.raises(AppError):
+            login("falsch-falsch-falsch", "192.0.2.66")
+    with pytest.raises(AppError) as e:
+        login("falsch-falsch-falsch", "192.0.2.66")
+    assert e.value.status == 429                                  # the guesser is locked
+    assert login("richtig-langes-passwort", "192.0.2.10").status_code == 200   # the admin is not
+
+
+def test_many_guesses_for_one_name_are_still_slowed_down():
+    from app.auth import Auth
+    a = Auth.__new__(Auth)
+    a.user_brake = __import__("app.auth", fromlist=["RateLimiter"]).RateLimiter(max_fails=30, lock=60)
+    for _ in range(30):
+        assert a.user_brake.attempt("user:admin") == 0
+    assert 0 < a.user_brake.attempt("user:admin") <= 61
+
+
+def test_two_creates_with_the_same_name_cannot_both_succeed():
+    class Slow(_FakeCups):
+        def _run(self, args, timeout=30):
+            if args[:2] == ["lpadmin", "-p"] and "-v" in args:
+                time.sleep(0.2)   # "everywhere" asks the printer – takes a moment
+            return super()._run(args, timeout)
+    c = Slow()
+    results = []
+
+    def add():
+        try:
+            c.add("buero", "Büro", "", "socket://192.0.2.10:9100", "raw", True, {})
+            results.append("ok")
+        except CupsError as exc:
+            results.append(exc.key)
+    threads = [threading.Thread(target=add) for _ in range(2)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(results) == ["ok", "queue_exists"] and c.queues == ["buero"]
+
+
+def test_driver_of_a_queue_without_extra_data_comes_from_cups(monkeypatch):
+    from app import main
+    monkeypatch.setattr(main, "CUPS", SimpleNamespace(drivers=lambda: [("drv:///hpcups.drv/hp-laserjet_1320.ppd",
+                                                                       "HP LaserJet 1320 Series, hpcups 3.23.12")]))
+    q = {"name": "x", "device_uri": "socket://192.0.2.5:9100"}
+    assert main.driver_of({**q, "model": "Generic PostScript Printer"}, {}) == ("postscript", "")
+    assert main.driver_of({**q, "model": "Local Raw Printer"}, {}) == ("raw", "")
+    assert main.driver_of({**q, "model": "HP LaserJet 1320 Series, hpcups 3.23.12"}, {}) == \
+        ("model", "drv:///hpcups.drv/hp-laserjet_1320.ppd")
+    assert main.driver_of({**q, "device_uri": "ipp://192.0.2.5/ipp/print", "model": "Lab - IPP Everywhere"}, {}) == \
+        ("everywhere", "")
+    assert main.driver_of({**q, "model": "Something else"}, {}) == ("", "")
+    assert main.driver_of({**q, "model": "Local Raw Printer"}, {"driver": "model", "ppd": "p.ppd"}) == ("model", "p.ppd")
+
+
+def test_backup_keeps_the_driver_of_a_queue_without_extra_data(tmp_path, monkeypatch):
+    from app import main
+    from app.db import Database
+    monkeypatch.setattr(main, "DB", Database(str(tmp_path / "t.db")))
+    monkeypatch.setattr(main, "CUPS", SimpleNamespace(printers=lambda: [
+        {"name": "flur", "display": "Flur", "location": "", "device_uri": "socket://192.0.2.5:9100",
+         "model": "Generic PostScript Printer", "shared": True, "state": "idle", "accepting": True,
+         "is_class": False}], drivers=lambda: []))
+    monkeypatch.setattr(main, "_safe_options", lambda name: {})
+    snap = main.config_snapshot()
+    assert snap["printers"][0]["driver"] == "postscript"   # was "everywhere": restore then failed
+
+
+def test_test_page_is_refused_for_raw_queues(monkeypatch):
+    from app import main
+    monkeypatch.setattr(main, "_find", lambda name: {"name": name, "device_uri": "socket://192.0.2.5:9100",
+                                                     "model": "Local Raw Printer"})
+    monkeypatch.setattr(main, "DB", SimpleNamespace(queue_meta=lambda n: {"driver": "raw"}))
+    monkeypatch.setattr(main, "CUPS", SimpleNamespace(test_page=lambda n: pytest.fail("sent to a raw queue")))
+    with pytest.raises(AppError) as e:
+        main.printer_action("flur", main.ActionIn(action="test"), SimpleNamespace(username="admin"))
+    assert e.value.key == "testpage_raw"
+
+
+def test_mac_script_leaves_out_raw_queues(monkeypatch):
+    from app import main
+    monkeypatch.setattr(main, "CUPS", SimpleNamespace(printers=lambda: [
+        {"name": "raw", "display": "Raw", "location": "", "shared": True, "device_uri": "socket://192.0.2.5:9100",
+         "model": "Local Raw Printer"},
+        {"name": "lab", "display": "Lab", "location": "", "shared": True, "device_uri": "ipp://192.0.2.6/ipp/print",
+         "model": "Lab - IPP Everywhere"}]))
+    monkeypatch.setattr(main, "DB", SimpleNamespace(queue_generation=lambda n: 1, queue_meta=lambda n: None))
+    monkeypatch.setattr(main, "public_host", lambda request: "druck.firma.local")
+    res = main.make_mac_script(main.ScriptIn(printers=["raw", "lab"], default="raw"), _request({}),
+                               SimpleNamespace(username="admin"))
+    assert res["raw_skipped"] == ["Raw"] and "printers/raw" not in res["script"] and "printers/lab" in res["script"]
+    with pytest.raises(AppError) as e:
+        main.make_mac_script(main.ScriptIn(printers=["raw"]), _request({}), SimpleNamespace(username="admin"))
+    assert e.value.key == "mac_raw_only"
+
+
+def test_mac_names_that_would_collide_get_a_checksum():
+    from app import macscript
+    names = macscript.mac_names(["Floor.1", "Floor_1", "lab"])
+    assert names["Floor.1"] != names["Floor_1"] and names["lab"] == "SpoolCenter-lab"
+    assert macscript.mac_names(["Floor.1"])["Floor.1"] == "SpoolCenter-Floor_1"   # no collision: unchanged
+
+
+def test_two_sided_default_marks_the_duplex_unit_installed():
+    from app.cups import duplexer_args
+    ppd = ("*UIConstraints: *Duplex *Option1 False\n*OpenUI *Option1/Duplexer: Boolean\n*DefaultOption1: False\n"
+           "*Option1 False/Not Installed: \"\"\n*Option1 True/Installed: \"\"\n")
+    assert duplexer_args(ppd, ["-o", "Duplex=DuplexNoTumble"]) == ["-o", "Option1=True"]
+    assert duplexer_args(ppd, ["-o", "Duplex=None"]) == []
+    assert duplexer_args("*PPD-Adobe: \"4.3\"\n", ["-o", "Duplex=DuplexNoTumble"]) == []
+
+
+def test_deleted_queue_leaves_templates_and_its_version_counts_on(tmp_path):
+    from app.db import Database
+    db = Database(str(tmp_path / "t.db"))
+    db.set_queue_generation("flur", 3)
+    db.save_template(None, "EG", {"printers": ["flur", "lab"], "default": "flur"})
+    db.delete_queue("flur")
+    db.remove_from_templates("flur")
+    t = db.templates()[0]
+    assert t["printers"] == ["lab"] and t["default"] == ""
+    db.set_queue_meta("flur", "raw", 1)
+    db.continue_generation("flur")
+    assert db.queue_generation("flur") == 4   # was 1: clients kept the old printer's setup
+
+
+def test_rename_onto_a_leftover_row_works(tmp_path):
+    from app.db import Database
+    db = Database(str(tmp_path / "t.db"))
+    db.set_queue_meta("alt", "postscript", 1)
+    db.set_queue_meta("neu", "model", 1, "Stale", "old.ppd")   # queue removed outside Spool Center
+    db.rename_queue("alt", "neu")                              # was IntegrityError (500)
+    assert db.queue_meta("neu")["driver"] == "postscript" and db.queue_meta("alt") is None
+
+
+def test_probe_sends_nothing_to_raw_ports_and_names_the_port(monkeypatch):
+    monkeypatch.setattr(device.socket, "getaddrinfo", lambda *a, **k: [("x",)])
+    monkeypatch.setattr(device, "get_attributes", lambda *a, **k: pytest.fail("IPP sent to a raw port"))
+    monkeypatch.setattr(device, "_port_open", lambda host, port, timeout=2.0: True)
+    assert device.probe("192.0.2.5", 9104)["kind"] == "socket"
+    monkeypatch.setattr(device, "_port_open", lambda host, port, timeout=2.0: False)
+    with pytest.raises(AppError) as e:
+        device.probe("192.0.2.5", 8799)
+    assert e.value.key == "probe_port_closed" and "8799" in e.value.text("de")
+
+
+def test_probe_tells_an_unknown_name(monkeypatch):
+    def nx(*a, **k):
+        raise socket.gaierror("Name or service not known")
+    monkeypatch.setattr(device.socket, "getaddrinfo", nx)
+    with pytest.raises(AppError) as e:
+        device.probe("drucker.firma.invalid")
+    assert e.value.key == "probe_name_unknown" and "drucker.firma.invalid" in e.value.text("en")
+
+
+def test_zone_ids_and_trailing_newlines_are_refused():
+    for bad in ("fe80::1%eth0", "[fe80::1%x y]"):
+        with pytest.raises(AppError):
+            device.normalize_host(bad)
+    assert not device.PATH_RE.match("/ipp\n")
+
+
+def test_release_pushes_the_tag_before_the_images():
+    for wf in (".github/workflows/ci.yml", ".github/workflows/security-update.yml"):
+        text = _read(wf)
+        assert "git push --atomic origin" in text
+        assert text.index("git push --atomic origin") < text.index("sh .github/scripts/publish.sh"), wf
+
+
+def test_bonjour_host_warns_about_root_on_the_host_bus():
+    assert "root" in _read(".env.example").split("BONJOUR=true")[0].split("host  =")[1]
+    assert "root on the host's system D-Bus" in _read("README.md")
+    assert "root am" in _read("README.de.md")
+
+
+def test_restart_of_rename_keeps_jobs_and_cups_texts_are_translated():
+    js = _read("app/static/app.js")
+    i18n = _read("app/static/i18n.js")
+    keys = set(re.findall(r'"(cm\.[a-z_]+)"', js))
+    assert keys and all(i18n.count(f'"{k}"') == 2 for k in keys)   # en and de
+    assert 'confirmBox(t("jobs.cancel_t")' in js
+
+
+def test_menu_and_tabs_work_with_the_keyboard():
+    js = _read("app/static/app.js")
+    assert '"aria-expanded": "false"' in js and "ArrowDown" in js and "closeMenus(true)" in js
+    assert '"aria-controls": panelId' in js and '"aria-labelledby": titleId' in js
+    css = _read("app/static/app.css")
+    assert "--control:" in css and "@media (pointer: coarse)" in css
+
+
+def test_host_9100_is_raw_at_once():
+    # reported: querying host:9100 waited almost a minute (IPP was tried on the raw port first)
+    calls = []
+    orig = (device.socket.getaddrinfo, device.get_attributes, device._port_open)
+    try:
+        device.socket.getaddrinfo = lambda *a, **k: [("x",)]
+        device.get_attributes = lambda *a, **k: calls.append("ipp")
+        device._port_open = lambda host, port, timeout=2.0: calls.append(port) or True
+        start = time.monotonic()
+        assert device.probe("192.0.2.5:9100")["kind"] == "socket"
+        assert calls == [9100] and time.monotonic() - start < 1
+    finally:
+        device.socket.getaddrinfo, device.get_attributes, device._port_open = orig

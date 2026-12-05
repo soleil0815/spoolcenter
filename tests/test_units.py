@@ -511,9 +511,16 @@ def test_rename_copies_the_queue_moves_jobs_and_keeps_its_state(tmp_path, monkey
     assert create[create.index("-v") + 1] == "socket://192.0.2.50:9100" and "-P" in create
     assert create[create.index("-D") + 1] == "Seminarraum 2" and "printer-is-shared=true" in create
     assert create[create.index("-P") + 1] == c.ppd_file and not (tmp_path / "copy.ppd").exists()  # copy removed
-    assert c.calls[1:] == [["cupsreject", "s-seminar2"], ["lpmove", "seminar", "s-seminar2"],
+    assert c.calls[1:] == [["cupsreject", "s-seminar2"], ["cupsreject", "seminar"], ["lpmove", "seminar", "s-seminar2"],
                            ["cupsdisable", "s-seminar2"], ["lpadmin", "-x", "seminar"]]
     assert [q["name"] for q in c.queues] == ["s-seminar2"]
+
+
+def test_rename_moves_jobs_also_when_none_were_waiting_at_first():
+    # a job sent to the old name while the new queue is being created must not be cancelled with it
+    c = _RenameCups([_queue("flur", queued=0)])
+    c.rename("flur", "flur-eg")
+    assert c.calls[1:] == [["cupsreject", "flur"], ["lpmove", "flur", "flur-eg"], ["lpadmin", "-x", "flur"]]
 
 
 def test_rename_raw_queue_case_only_and_refusals():

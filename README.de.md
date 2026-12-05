@@ -117,6 +117,12 @@ veröffentlichte Image wird täglich auf bekannte Schwachstellen geprüft. Ände
   mit eingeschaltetem Bonjour), `BONJOUR=host` setzen und in `docker-compose.yml`
   die Zeile mit `/run/dbus` einkommentieren. Sonst konkurrieren zwei
   mDNS-Dienste miteinander.
+  **Hinweis:** Mit dieser Einbindung ist der root-Benutzer des Containers
+  (CUPS läuft als root und antwortet jedem Druck-Client) auch root am
+  System-D-Bus des Hosts – eine Sicherheitslücke in CUPS würde so bis zum Host
+  reichen. Besser den avahi des Hosts abschalten
+  (`sudo systemctl disable --now avahi-daemon.socket avahi-daemon`) und
+  `BONJOUR=true` lassen; `host` nur, wo das nicht geht.
 - Firewall: TCP 631 und 8631, UDP 5353 für Bonjour.
 
 ## Drucker auf den Clients einrichten

@@ -113,6 +113,11 @@ vulnerabilities every day. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - If the server already runs an `avahi-daemon` (many Linux desktops, Synology
   with Bonjour enabled), set `BONJOUR=host` and uncomment the `/run/dbus` line
   in `docker-compose.yml`. Otherwise two mDNS responders compete.
+  **Note:** with this mount, the container's root user (CUPS runs as root and
+  answers every print client) is also root on the host's system D-Bus, so a
+  security hole in CUPS would reach the host. Prefer switching the host's
+  avahi off (`sudo systemctl disable --now avahi-daemon.socket avahi-daemon`)
+  and keeping `BONJOUR=true`; use `host` only where that is not possible.
 - Firewall: TCP 631 and 8631, UDP 5353 for Bonjour.
 
 ## Adding printers on clients

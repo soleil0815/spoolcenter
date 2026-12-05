@@ -41,6 +41,46 @@ Code audit 2026-12:
 - Security update: Python package updates are now recognised (the package list
   was empty since pip is removed from the image).
 
+Suggestions from the audit, accepted:
+
+- Redundancy: a pairing code works for one pairing only. Both servers derive a
+  new key from it with one random value each; whoever sees the code later can
+  neither pair a server nor speak for the partner. When the standby leaves, the
+  master waits with a new key (create a new code for the next standby). Older
+  standby versions still pair with the code's key.
+- Sign-in: wrong passwords lock only the address they come from; for one user
+  name across all addresses they only slow down (30 tries, then 1 minute). So
+  nobody can keep the admin locked out any more.
+- Printers: two-sided as default now also marks the duplex unit as installed
+  (Generic PostScript), so clients really get two-sided. A default once set can
+  no longer be "reset" to a printer default that does not exist any more.
+- Queues without extra data (made by hand or by older versions) keep their
+  driver in backups, redundancy and "Read again" (read from CUPS instead of
+  guessing). Creating, renaming and deleting queues happen one at a time; a
+  rename no longer loses jobs that arrive meanwhile; renaming onto a leftover
+  entry works.
+- Raw printers: the test page is refused with an explanation (it would print as
+  garbage), the Mac script leaves raw queues out with a note, ports 9100–9109
+  are always treated as raw (nothing is sent to them), and the status says
+  "device not checked" instead of "ready" when nothing is known yet.
+- Query: clear messages for an unknown name, a closed port (with the port you
+  entered) and a port without IPP. CUPS refusals show CUPS's reason instead of
+  a garbled "0x{status:04x}".
+- Deleting a printer removes it from templates; a printer created again under
+  the same name counts its version on, so Windows and Mac scripts set it up anew.
+- Interface: frequent CUPS job messages in German and English; cancelling a job
+  asks first ("Cancel job"); validation messages at the field; "Create" waits for
+  a new query after the address changed; replacing a template asks first; the
+  shared address of the redundancy is a visible value, not a hidden guess;
+  keyboard: printer menu with arrow keys and focus return, deployment tabs with
+  arrow keys, auto-refresh keeps the focus; stronger borders of inputs and
+  switches; larger tap targets on touch screens; Mac printer names that would
+  collide get a short checksum.
+- `BONJOUR=host`: README, `.env.example` and manual explain that root in the
+  container is then root on the host's D-Bus, and how to avoid it.
+- Release workflow: changelog commit and tag are pushed (atomically) before the
+  images, so a failed push publishes nothing.
+
 ## 0.10.0 – 2026-12-02
 
 - Deployment for the Mac: a shell script instead of the configuration profile.
