@@ -191,6 +191,16 @@ jobs:
           notes="${RUNNER_TEMP}/notes.md"
           sh .github/scripts/changelog.sh notes > "$notes"
           [ -s "$notes" ] || echo "- Maintenance release." > "$notes"
+          # A re-run after a failed image push: the tag of this very build is already there – go on
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null 2>&1; then
+            git fetch -q origin "refs/tags/v${VERSION}:refs/tags/v${VERSION}"
+            if [ "$(git rev-parse "v${VERSION}^{commit}^")" = "$(git rev-parse HEAD)" ]; then
+              echo "::notice title=Release::tag v${VERSION} was pushed by an earlier attempt – publishing its images"
+              exit 0
+            fi
+            echo "::error title=Release::tag v${VERSION} exists for another commit – nothing is published"
+            exit 1
+          fi
           sh .github/scripts/changelog.sh release "$VERSION" "$(date -u +%F)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -210,6 +220,10 @@ jobs:
             echo
             echo "Image: \`${IMAGE}:${VERSION}\` (also \`${MINOR}\` and \`latest\`) for linux/amd64 and linux/arm64."
           } > "${RUNNER_TEMP}/release.md"
-          gh release create "v${VERSION}" --title "Spool Center ${VERSION}" --notes-file "${RUNNER_TEMP}/release.md" \
-            docker-compose.yml .env.example
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            echo "release page v${VERSION} exists already"
+          else
+            gh release create "v${VERSION}" --title "Spool Center ${VERSION}" --notes-file "${RUNNER_TEMP}/release.md" \
+              docker-compose.yml .env.example
+          fi
           echo "::notice title=Release::${VERSION} published"

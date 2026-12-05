@@ -159,7 +159,7 @@ class Auth:
         # Per user name over all addresses: only a brake (many attempts, short lock). A hard lock here
         # would let anybody keep the admin out with a few wrong passwords; the hard lock is per user
         # name AND address (in self.limiter).
-        self.user_brake = RateLimiter(max_fails=30, lock=60)
+        self.user_brake = RateLimiter(max_fails=30, lock=5 * 60)
         self._setup_code: str | None = None
 
     # --- first-time setup ---

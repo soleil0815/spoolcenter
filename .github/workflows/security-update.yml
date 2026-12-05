@@ -198,6 +198,16 @@ jobs:
             n="$(wc -l < "${RUNNER_TEMP}/updated.txt" | tr -d ' ')"
             [ "$n" -le 40 ] || echo "  - … and $((n - 40)) more"
           } > "$body"
+          # A re-run after a failed image push: the tag of this very update is already there – go on
+          if git ls-remote --exit-code --tags origin "refs/tags/v${NAME}" >/dev/null 2>&1; then
+            git fetch -q origin "refs/tags/v${NAME}:refs/tags/v${NAME}"
+            if [ "$(git rev-parse "v${NAME}^{commit}")" = "$(git rev-parse "v${RELEASE}^{commit}")" ]; then
+              echo "::notice title=Security update::tag v${NAME} was pushed by an earlier attempt – publishing its images"
+              exit 0
+            fi
+            echo "::error title=Security update::tag v${NAME} exists for another commit – nothing is published"
+            exit 1
+          fi
           sh .github/scripts/changelog.sh security "$NAME" "$(date -u +%F)" "$body"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -214,5 +224,9 @@ jobs:
         run: |
           set -eu
           body="${RUNNER_TEMP}/entry.md"
-          gh release create "v${NAME}" --title "Spool Center ${NAME} (security update)" --notes-file "$body"
+          if gh release view "v${NAME}" >/dev/null 2>&1; then
+            echo "release page v${NAME} exists already"
+          else
+            gh release create "v${NAME}" --title "Spool Center ${NAME} (security update)" --notes-file "$body"
+          fi
           echo "::notice title=Security update::${NAME} published"

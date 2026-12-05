@@ -74,24 +74,19 @@ def sh_quote(text: str) -> str:
     return "'" + text.replace("'", "'\\''") + "'"
 
 
-def mac_name(queue: str, unique: bool = False) -> str:
+def mac_name(queue: str) -> str:
     """The printer's internal name on the Mac: letters, digits, - and _ only.
 
-    unique: add a short checksum of the queue name – for names that would otherwise collide
-    ("Floor.1" and "Floor_1" both become "SpoolCenter-Floor_1")."""
-    name = PREFIX + re.sub(r"[^A-Za-z0-9_-]", "_", queue)[:100]
-    if unique:
-        name += "-" + hashlib.sha256(queue.encode()).hexdigest()[:6]
-    return name
+    A queue name that had to be changed for that ("Floor.1") gets a short checksum of the real name,
+    so it can never meet another queue ("Floor_1") – the same name in every script."""
+    clean = re.sub(r"[^A-Za-z0-9_-]", "_", queue)[:100]
+    if clean != queue:
+        clean += "-" + hashlib.sha256(queue.encode()).hexdigest()[:6]
+    return PREFIX + clean
 
 
 def mac_names(queues: list[str]) -> dict[str, str]:
-    """Mac names of the queues; colliding ones are made unique (the others keep their usual name)."""
-    plain: dict[str, list[str]] = {}
-    queues = list(dict.fromkeys(queues))
-    for q in queues:
-        plain.setdefault(mac_name(q).lower(), []).append(q)
-    return {q: mac_name(q, unique=len(plain[mac_name(q).lower()]) > 1) for q in queues}
+    return {q: mac_name(q) for q in queues}
 
 
 def client_url(public_host: str, port: int, queue: str, tls: bool = False) -> str:

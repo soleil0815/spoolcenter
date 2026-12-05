@@ -397,6 +397,37 @@ def test_pairing_code_works_for_one_pairing_only(app_main):
         assert e.value.reason == "cluster_signature_wrong"
 
 
+def test_confirming_the_pairing_keeps_cluster_conf_and_the_ready_mark(app_main):
+    # The entrypoint restarts keepalived when cluster.conf changes and needs cluster.ready: forgetting the
+    # code's key must touch neither (before, the confirmation removed cluster.ready right after pairing)
+    main = app_main
+    main.CLUSTER.save(cfg(peer_ip=""))
+    body = json.dumps({"port": 8700, "nonce": cluster.new_pair_nonce()}).encode()
+    c, nonce, b = _run(main._peer_verify(_peer_request("/api/cluster/pair", body), "/api/cluster/pair", True))
+    main._pair(c, nonce, b, "192.0.2.12")
+    with open(main.CLUSTER.path, "rb") as f:
+        conf = f.read()
+    assert os.path.exists(main.CLUSTER.ready_path) and main.CLUSTER.get().pair_key == KEY
+    assert b"PAIR_KEY" not in conf and KEY.hex().encode() not in conf
+    p = "/api/cluster/status"
+    _run(main._peer_verify(_peer_request(p, method="GET", key=main.CLUSTER.get().key), p))
+    with open(main.CLUSTER.path, "rb") as f:
+        assert f.read() == conf
+    assert os.path.exists(main.CLUSTER.ready_path) and main.CLUSTER.get().pair_key == b""
+
+
+def test_same_standby_retrying_without_a_value_ends_on_the_codes_key(app_main):
+    # paired with a value, then the standby (rolled back to an older version) asks again without one
+    main = app_main
+    main.CLUSTER.save(cfg(peer_ip=""))
+    for data in ({"port": 8700, "nonce": cluster.new_pair_nonce()}, {"port": 8700}):
+        body = json.dumps(data).encode()
+        c, nonce, b = _run(main._peer_verify(_peer_request("/api/cluster/pair", body), "/api/cluster/pair", True))
+        main._pair(c, nonce, b, "192.0.2.12")
+    c = main.CLUSTER.get()
+    assert c.key == KEY and c.pair_key == b""   # the key the older standby uses
+
+
 def test_join_uses_the_key_derived_from_both_servers(app_main, monkeypatch):
     main = app_main
     code = cluster.make_code(cfg(peer_ip=""), 8631)

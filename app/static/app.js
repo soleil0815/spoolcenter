@@ -136,6 +136,18 @@ function sw(checked, onchange, labelText, disabled) {
   return { el: h("label", { class: "switch" }, input, h("span", { class: "track" }), labelText ? h("span", {}, labelText) : null), input };
 }
 
+/* Redraws a list that refreshes itself without losing the keyboard focus: elements carry a
+   data-fk key (e.g. "menu:<queue>"), and the element with the same key gets the focus back. */
+function redrawKeepingFocus(container, children) {
+  const active = document.activeElement;
+  const key = active && container.contains(active) ? active.getAttribute("data-fk") : null;
+  container.replaceChildren(...children);
+  if (key) {
+    const again = [...container.querySelectorAll("[data-fk]")].find(el => el.getAttribute("data-fk") === key);
+    if (again) again.focus();
+  }
+}
+
 function field(labelText, control, hint) {
   return h("label", { class: "field" }, h("span", {}, labelText), control, hint ? (hint instanceof Node ? hint : h("small", {}, hint)) : null);
 }
@@ -466,14 +478,13 @@ async function pagePrinters(main) {
     let data;
     try { data = await loadPrinters(); } catch (e) { list.replaceChildren(h("div", { class: "note bad" }, e.message)); return; }
     if (document.querySelector(".menu .pop")) return; // do not destroy an open menu
-    if (list.contains(document.activeElement)) return;   // keep keyboard focus (next round redraws)
     if (!data.printers.length) {
       list.replaceChildren(h("div", { class: "card empty", style: "grid-column:1/-1" },
         h("h2", {}, t("pr.empty_title")), h("div", {}, t("pr.empty_text")),
         h("button", { class: "btn primary", disabled: readOnly(), onclick: () => addPrinterDialog() }, icon("plus"), t("pr.empty_btn"))));
       return;
     }
-    list.replaceChildren(...data.printers.map(printerCard));
+    redrawKeepingFocus(list, data.printers.map(printerCard));
   };
   await render();
   state.timer = setInterval(render, 15000);
@@ -500,7 +511,9 @@ function printerCard(p) {
       toast(t(on ? "pr.now_shared" : "pr.unshared", { name: p.display }));
     } catch (e) { input.checked = !on; toast(e.message, true); }
   }, t("pr.shared"), readOnly());
-  const menuBtn = h("button", { class: "btn icon", "aria-label": t("pr.more"), "aria-haspopup": "menu", "aria-expanded": "false" }, icon("dots"));
+  const menuBtn = h("button", { class: "btn icon", "aria-label": t("pr.more"), "aria-haspopup": "menu", "aria-expanded": "false",
+    "data-fk": "menu:" + p.name }, icon("dots"));
+  share.input.setAttribute("data-fk", "share:" + p.name);
   const menu = h("div", { class: "menu" }, menuBtn);
   menuBtn.addEventListener("click", ev => { ev.stopPropagation(); openMenu(menu, p); });
   const showDriverName = p.driver === "model" || p.driver === "";
@@ -520,7 +533,7 @@ function printerCard(p) {
     markerList(p.device),
     p.shared ? h("div", { class: "copyline", title: t("pr.client_url") },
       h("code", {}, p.client_url),
-      h("button", { class: "btn icon small", "aria-label": t("pr.copy_url"), onclick: () => copy(p.client_url) }, icon("copy"))) : null,
+      h("button", { class: "btn icon small", "aria-label": t("pr.copy_url"), "data-fk": "copy:" + p.name, onclick: () => copy(p.client_url) }, icon("copy"))) : null,
     h("div", { class: "foot" }, share.el, drvKey ? h("span", { class: "pill plain" }, t(drvKey)) : null));
 }
 
@@ -888,13 +901,14 @@ async function pageJobs(main) {
     let data;
     try { data = await api("GET", "/api/jobs?which=active"); if (!state.printers.length) await loadPrinters(); }
     catch (e) { body.replaceChildren(h("tr", {}, h("td", { colspan: "8" }, e.message))); return; }
-    if (body.contains(document.activeElement)) return;   // keep keyboard focus and open selects
+    // an open "Redirect" list would close under the user's hand: wait for the next round
+    if (document.activeElement && document.activeElement.tagName === "SELECT" && body.contains(document.activeElement)) return;
     titles.classList.toggle("hidden", data.titles_hidden);
     if (!data.jobs.length) {
       body.replaceChildren(h("tr", {}, h("td", { colspan: "8", class: "muted", style: "text-align:center;padding:30px" }, t("jobs.empty"))));
       return;
     }
-    body.replaceChildren(...data.jobs.map(j => jobRow(j, data.titles_hidden)));
+    redrawKeepingFocus(body, data.jobs.map(j => jobRow(j, data.titles_hidden)));
   };
   await render();
   state.timer = setInterval(render, 5000);
@@ -928,10 +942,10 @@ function jobRow(j, hidden) {
     h("td", {}, fmtTime(j.created)),
     h("td", { class: "num" }, j.kbytes ? j.kbytes + " KB" : "–"),
     h("td", { class: "actions" }, h("div", { class: "row", style: "justify-content:flex-end;flex-wrap:nowrap" },
-      j.state === "held" ? h("button", { class: "btn small", onclick: () => act("release") }, t("jobs.resume"))
-        : h("button", { class: "btn small", onclick: () => act("hold") }, t("jobs.hold")),
+      j.state === "held" ? h("button", { class: "btn small", "data-fk": "hold:" + j.id, onclick: () => act("release") }, t("jobs.resume"))
+        : h("button", { class: "btn small", "data-fk": "hold:" + j.id, onclick: () => act("hold") }, t("jobs.hold")),
       others.length ? move : null,
-      h("button", { class: "btn small danger", onclick: async () => {
+      h("button", { class: "btn small danger", "data-fk": "cancel:" + j.id, onclick: async () => {
         if (await confirmBox(t("jobs.cancel_t"), t("jobs.cancel_q", { id: j.id, name: disp }), t("jobs.cancel"), true)) act("cancel");
       } }, t("jobs.cancel")))));
 }

@@ -220,6 +220,19 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "?"
 
 
+def _address_group(ip: str) -> str:
+    """For the sign-in limits: an IPv6 client usually owns a whole /64, so it counts as one address."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
+
+
 def is_https(request: Request) -> bool:
     if CFG.trust_proxy and request.headers.get("x-forwarded-proto", "").lower() == "https":
         return True
@@ -388,9 +401,13 @@ def login(body: LoginIn, request: Request) -> JSONResponse:
     check_origin(request)
     ip = client_ip(request)
     user = body.username.strip()
-    keys = (f"ip:{ip}", f"user:{user.lower()}@{ip}")
+    where = _address_group(ip)
+    keys = (f"ip:{where}", f"user:{user.lower()}@{where}")
     brake = (f"user:{user.lower()}",)
-    wait = AUTH.limiter.attempt(*keys) or AUTH.user_brake.attempt(*brake)
+    # both checked before either counts: a refused try must not lock the admin's own address
+    wait = max(AUTH.limiter.retry_after(*keys), AUTH.user_brake.retry_after(*brake))
+    if not wait:
+        wait = AUTH.limiter.attempt(*keys) or AUTH.user_brake.attempt(*brake)
     if wait:
         raise AppError("too_many_attempts", status=429, seconds=wait)
     found = AUTH.authenticate(user, body.password)
@@ -438,9 +455,12 @@ def change_password(body: PasswordIn, request: Request, s: Session = Depends(ses
 GENERIC_MODELS = ("Local Raw Printer", "Generic PostScript Printer")
 
 
-def driver_of(p: dict[str, Any], meta: dict[str, Any] | None = None) -> tuple[str, str]:
+def driver_of(p: dict[str, Any], meta: dict[str, Any] | None = None,
+              installed: list[tuple[str, str]] | None = None) -> tuple[str, str]:
     """(driver, ppd) of a queue: the stored one, or – for queues without extra data (made by hand, by an
-    older version, or after a failed step) – what CUPS reports as its make and model. ("", "") = unknown."""
+    older version, or after a failed step) – what CUPS reports as its make and model. ("", "") = unknown.
+    installed: the driver list to look models up in (default: the cached one, so page views never wait
+    for "lpinfo -m")."""
     meta = DB.queue_meta(p["name"]) if meta is None else meta
     if meta and meta.get("driver"):
         return meta["driver"], meta.get("ppd", "") if meta["driver"] == "model" else ""
@@ -452,12 +472,9 @@ def driver_of(p: dict[str, Any], meta: dict[str, Any] | None = None) -> tuple[st
     if made.endswith("IPP Everywhere") and p.get("device_uri", "").startswith("ipp"):
         return "everywhere", ""
     if made:
-        try:
-            for ppd, desc in CUPS.drivers():
-                if desc == made:
-                    return "model", ppd
-        except CupsError:
-            pass
+        for ppd, desc in installed if installed is not None else CUPS.drivers_cached():
+            if desc == made:
+                return "model", ppd
     return "", ""
 
 
@@ -607,6 +624,7 @@ def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(writable
         finally:
             config_changed()
         DB.rename_queue(name, new_name)
+        DB.continue_generation(new_name)
         log.info("%s: queue %s renamed to %s", s.username, name, new_name)
         name, current = new_name, _find(new_name)
         threading.Thread(target=refresh_markers, args=([name],), daemon=True).start()
@@ -1006,9 +1024,21 @@ def config_snapshot() -> dict[str, Any]:
         if p["is_class"]:
             continue
         meta = DB.queue_meta(p["name"]) or {}
-        driver, ppd = driver_of(p, meta)
-        if not driver:  # unknown: the IPP device describes itself, anything else is printed as it comes
-            driver = "everywhere" if p["device_uri"].startswith("ipp") else "raw"
+        try:
+            installed = CUPS.drivers()
+        except CupsError:
+            installed = []
+        driver, ppd = driver_of(p, meta, installed)
+        if not driver:
+            # Unknown: an IPP device describes itself; a queue without a printer description is raw. One
+            # with a description we cannot name (a PPD added by hand) is NOT turned into raw – restoring or
+            # mirroring it fails visibly ("unknown driver") instead of printing garbage.
+            if p["device_uri"].startswith("ipp"):
+                driver = "everywhere"
+            elif p.get("model") == "Local Raw Printer" or not CUPS.get_ppd(p["name"]):
+                driver = "raw"
+            else:
+                driver = "unknown"
         entries.append({
             "name": p["name"], "display": p["display"], "location": p["location"],
             "device_uri": p["device_uri"], "driver": driver,
@@ -1388,7 +1418,7 @@ def _session_confirmed(c: cluster.ClusterConfig) -> None:
     with CLUSTER_LOCK:
         cur = CLUSTER.get()
         if cur.key == c.key and cur.pair_key:
-            CLUSTER.save(cluster.replace(cur, pair_key=b""))
+            CLUSTER.forget_pair_key()
 
 
 def _signed(key: bytes, nonce: str, data: dict[str, Any]) -> Response:
@@ -1451,8 +1481,8 @@ def _pair(c: cluster.ClusterConfig, nonce: str, body: bytes, ip: str) -> Respons
             answer["nonce"] = master_nonce
             CLUSTER.save(cluster.replace(cur, peer_ip=ip, peer_port=port, pair_key=c.key,
                                          key=cluster.session_key(c.key, standby_nonce, master_nonce, ip)))
-        else:  # a standby before 0.11: keeps using the code's key
-            CLUSTER.save(cluster.replace(cur, peer_ip=ip, peer_port=port))
+        else:  # a standby before 0.11 (also one that went back to it): uses the code's key itself
+            CLUSTER.save(cluster.replace(cur, peer_ip=ip, peer_port=port, key=c.key, pair_key=b""))
         # The standby just proved the pairing (signed with the key, from its own address): keepalived
         # may start here right away, so that the master takes the address first
         CLUSTER.mark_ready()

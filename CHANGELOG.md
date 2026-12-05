@@ -45,18 +45,21 @@ Suggestions from the audit, accepted:
 
 - Redundancy: a pairing code works for one pairing only. Both servers derive a
   new key from it with one random value each; whoever sees the code later can
-  neither pair a server nor speak for the partner. When the standby leaves, the
+  neither pair a server nor speak for the partner (unless they
+  also recorded the pairing traffic). When the standby leaves, the
   master waits with a new key (create a new code for the next standby). Older
   standby versions still pair with the code's key.
-- Sign-in: wrong passwords lock only the address they come from; for one user
-  name across all addresses they only slow down (30 tries, then 1 minute). So
-  nobody can keep the admin locked out any more.
+- Sign-in: wrong passwords lock only the address they come from (IPv6: its /64);
+  for one user name across all addresses they only slow down (30 tries, then 5
+  minutes), and a try refused by that brake does not count against the admin's
+  own address. One address can no longer keep the admin locked out.
 - Printers: two-sided as default now also marks the duplex unit as installed
   (Generic PostScript), so clients really get two-sided. A default once set can
   no longer be "reset" to a printer default that does not exist any more.
 - Queues without extra data (made by hand or by older versions) keep their
   driver in backups, redundancy and "Read again" (read from CUPS instead of
-  guessing). Creating, renaming and deleting queues happen one at a time; a
+  guessing; a description added by hand that is not installed fails visibly
+  instead of becoming raw). Creating, renaming and deleting queues happen one at a time; a
   rename no longer loses jobs that arrive meanwhile; renaming onto a leftover
   entry works.
 - Raw printers: the test page is refused with an explanation (it would print as
@@ -74,12 +77,16 @@ Suggestions from the audit, accepted:
   shared address of the redundancy is a visible value, not a hidden guess;
   keyboard: printer menu with arrow keys and focus return, deployment tabs with
   arrow keys, auto-refresh keeps the focus; stronger borders of inputs and
-  switches; larger tap targets on touch screens; Mac printer names that would
-  collide get a short checksum.
+  switches; larger tap targets on touch screens.
+- Mac script: a queue name with a dot ("Floor.1") gets a short checksum in its Mac
+  name, so it can never meet another queue ("Floor_1"). Macs that have such a
+  printer from an earlier script set it up once more under the new name; with
+  "remove printers no longer included" the old one goes.
 - `BONJOUR=host`: README, `.env.example` and manual explain that root in the
   container is then root on the host's D-Bus, and how to avoid it.
 - Release workflow: changelog commit and tag are pushed (atomically) before the
-  images, so a failed push publishes nothing.
+  images, so a failed push publishes nothing; a re-run after a failed image push
+  goes on with the images of that tag.
 
 ## 0.10.0 – 2026-12-02
 

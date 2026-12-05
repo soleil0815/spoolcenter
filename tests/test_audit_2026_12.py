@@ -16,6 +16,7 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
 os.environ.setdefault("SPOOLCENTER_DATA", tempfile.mkdtemp(prefix="sc-test-"))
 
 from app import cluster, device, ipp, winscript  # noqa: E402
@@ -412,7 +413,7 @@ def test_diagnostics_hide_names_typed_on_failed_sign_ins_of_older_versions():
 def test_setup_and_password_change_count_attempts_before_checking():
     src = _read("app/main.py")
     assert 'AUTH.limiter.attempt(f"ip:{ip}", "setup")' in src and 'AUTH.limiter.attempt(f"pw:{ip}")' in src
-    assert "limiter.retry_after(" not in src and "limiter.fail(" not in src
+    assert "limiter.fail(" not in src   # counting happens in attempt(); retry_after() only looks
 
 
 # --- suggestions accepted after the audit report ---------------------------------------------------
@@ -480,13 +481,34 @@ def test_admin_is_not_locked_out_by_wrong_passwords_from_elsewhere(tmp_path, mon
     assert login("richtig-langes-passwort", "192.0.2.10").status_code == 200   # the admin is not
 
 
-def test_many_guesses_for_one_name_are_still_slowed_down():
-    from app.auth import Auth
-    a = Auth.__new__(Auth)
-    a.user_brake = __import__("app.auth", fromlist=["RateLimiter"]).RateLimiter(max_fails=30, lock=60)
+def test_many_guesses_for_one_name_are_still_slowed_down(tmp_path):
+    a = _auth(tmp_path)
     for _ in range(30):
         assert a.user_brake.attempt("user:admin") == 0
-    assert 0 < a.user_brake.attempt("user:admin") <= 61
+    assert 0 < a.user_brake.attempt("user:admin") <= 301
+
+
+def test_refused_tries_do_not_lock_the_admins_own_address(tmp_path, monkeypatch):
+    from app import main
+    from app.auth import Auth
+    from app.db import Database
+    auth = Auth(Database(str(tmp_path / "t.db")), main.CFG)
+    auth.complete_setup(auth.ensure_setup_code(), "admin", "richtig-langes-passwort")
+    monkeypatch.setattr(main, "AUTH", auth)
+    for _ in range(30):                       # guesses from elsewhere switch the brake on
+        auth.user_brake.attempt("user:admin")
+    for _ in range(6):                        # the admin tries while it is on: refused, not counted
+        with pytest.raises(AppError) as e:
+            main.login(main.LoginIn(username="admin", password="richtig-langes-passwort"),
+                       _request({"Content-Type": "application/json"}, client="192.0.2.10"))
+        assert e.value.status == 429
+    assert auth.limiter.retry_after("ip:192.0.2.10") == 0
+
+
+def test_ipv6_clients_count_per_64():
+    from app import main
+    assert main._address_group("2001:db8:1:2::a") == main._address_group("2001:db8:1:2:ffff::1") == "2001:db8:1:2::/64"
+    assert main._address_group("::ffff:192.0.2.7") == "192.0.2.7" and main._address_group("192.0.2.7") == "192.0.2.7"
 
 
 def test_two_creates_with_the_same_name_cannot_both_succeed():
@@ -512,8 +534,8 @@ def test_two_creates_with_the_same_name_cannot_both_succeed():
 
 def test_driver_of_a_queue_without_extra_data_comes_from_cups(monkeypatch):
     from app import main
-    monkeypatch.setattr(main, "CUPS", SimpleNamespace(drivers=lambda: [("drv:///hpcups.drv/hp-laserjet_1320.ppd",
-                                                                       "HP LaserJet 1320 Series, hpcups 3.23.12")]))
+    monkeypatch.setattr(main, "CUPS", SimpleNamespace(drivers_cached=lambda: [("drv:///hpcups.drv/hp-laserjet_1320.ppd",
+                                                                              "HP LaserJet 1320 Series, hpcups 3.23.12")]))
     q = {"name": "x", "device_uri": "socket://192.0.2.5:9100"}
     assert main.driver_of({**q, "model": "Generic PostScript Printer"}, {}) == ("postscript", "")
     assert main.driver_of({**q, "model": "Local Raw Printer"}, {}) == ("raw", "")
@@ -536,6 +558,22 @@ def test_backup_keeps_the_driver_of_a_queue_without_extra_data(tmp_path, monkeyp
     monkeypatch.setattr(main, "_safe_options", lambda name: {})
     snap = main.config_snapshot()
     assert snap["printers"][0]["driver"] == "postscript"   # was "everywhere": restore then failed
+
+
+def test_backup_does_not_turn_an_unknown_driver_into_raw(tmp_path, monkeypatch):
+    from app import main
+    from app.db import Database
+    monkeypatch.setattr(main, "DB", Database(str(tmp_path / "t.db")))
+    queue = {"name": "hand", "display": "Hand", "location": "", "device_uri": "socket://192.0.2.5:9100",
+             "model": "Vendor Laser 9000", "shared": True, "state": "idle", "accepting": True, "is_class": False}
+    monkeypatch.setattr(main, "_safe_options", lambda name: {})
+    for ppd, expected in (("*PPD-Adobe: \"4.3\"\n", "unknown"), (None, "raw")):
+        monkeypatch.setattr(main, "CUPS", SimpleNamespace(printers=lambda: [queue], drivers=lambda: [],
+                                                          get_ppd=lambda name, ppd=ppd: ppd))
+        assert main.config_snapshot()["printers"][0]["driver"] == expected
+    with pytest.raises(AppError) as e:   # mirrored or restored: a visible error, not a raw queue
+        main._mirror_printer("hand", {"device_uri": "socket://192.0.2.5:9100", "driver": "unknown"}, None)
+    assert e.value.key == "driver_unknown"
 
 
 def test_test_page_is_refused_for_raw_queues(monkeypatch):
@@ -570,7 +608,9 @@ def test_mac_names_that_would_collide_get_a_checksum():
     from app import macscript
     names = macscript.mac_names(["Floor.1", "Floor_1", "lab"])
     assert names["Floor.1"] != names["Floor_1"] and names["lab"] == "SpoolCenter-lab"
-    assert macscript.mac_names(["Floor.1"])["Floor.1"] == "SpoolCenter-Floor_1"   # no collision: unchanged
+    assert names["Floor_1"] == "SpoolCenter-Floor_1"
+    # the same in every script, whatever else it contains
+    assert macscript.mac_names(["Floor.1"])["Floor.1"] == names["Floor.1"]
 
 
 def test_two_sided_default_marks_the_duplex_unit_installed():
@@ -674,3 +714,42 @@ def test_host_9100_is_raw_at_once():
         assert calls == [9100] and time.monotonic() - start < 1
     finally:
         device.socket.getaddrinfo, device.get_attributes, device._port_open = orig
+
+
+def test_failed_move_during_rename_leaves_the_old_queue_accepting():
+    import test_units as tu
+    c = tu._RenameCups([tu._queue("flur", queued=1)])
+    real = c._run
+
+    def run(args, timeout=30):
+        if args[0] == "lpmove":
+            raise CupsError("tool_failed", tool="lpmove")
+        return real(args, timeout)
+    c._run = run
+    with pytest.raises(CupsError):
+        c.rename("flur", "flur-eg")
+    assert ["cupsaccept", "flur"] in c.calls
+
+
+def test_renamed_queue_counts_on_from_a_deleted_one(tmp_path):
+    from app.db import Database
+    db = Database(str(tmp_path / "t.db"))
+    db.set_queue_generation("alt", 5)
+    db.delete_queue("alt")
+    db.set_queue_meta("neu", "raw", 1)
+    db.rename_queue("neu", "alt")
+    db.continue_generation("alt")
+    assert db.queue_generation("alt") == 6
+
+
+def test_auto_refresh_redraws_and_gives_the_focus_back():
+    js = _read("app/static/app.js")
+    assert "redrawKeepingFocus(list, data.printers.map(printerCard))" in js
+    assert "redrawKeepingFocus(body, data.jobs.map(" in js
+    assert '"data-fk": "menu:" + p.name' in js
+
+
+def test_release_steps_can_be_run_again():
+    for wf in (".github/workflows/ci.yml", ".github/workflows/security-update.yml"):
+        text = _read(wf)
+        assert "was pushed by an earlier attempt" in text and "gh release view" in text, wf

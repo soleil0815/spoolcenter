@@ -174,10 +174,10 @@ class Database:
         self.execute("DELETE FROM queues WHERE name = ?", (name,))
 
     def continue_generation(self, name: str) -> None:
-        """A new queue under the name of a deleted one: its version counts on."""
+        """A queue (new or renamed) under the name of a deleted one: its version counts on from there."""
         gone = self.get_internal(f"gone_generation:{name.lower()}")
         if isinstance(gone, int) and gone >= 1:
-            self.set_queue_generation(name, gone + 1)
+            self.set_queue_generation(name, max(self.queue_generation(name), gone + 1))
 
     def remove_from_templates(self, name: str) -> None:
         """A deleted queue leaves the templates (a later queue with the same name must not join them)."""

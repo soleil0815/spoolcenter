@@ -444,6 +444,10 @@ class Cups:
             self._drivers_at = time.monotonic()
             return self._drivers
 
+    def drivers_cached(self) -> list[tuple[str, str]]:
+        """The drivers from the last "lpinfo -m" (possibly empty) – never runs it (for page views)."""
+        return self._drivers
+
     def driver_name(self, ppd: str) -> str | None:
         for name, desc in self.drivers():
             if name == ppd:
@@ -580,7 +584,15 @@ class Cups:
         # The old queue takes no new jobs from now on; then all its jobs move – also those that came
         # in while the new queue was being created – so deleting it loses none
         self._run(["cupsreject", old])
-        self._run(["lpmove", old, new])
+        try:
+            self._run(["lpmove", old, new])
+        except CupsError:
+            if cur["accepting"]:   # the old queue keeps working as before
+                try:
+                    self._run(["cupsaccept", old])
+                except CupsError:
+                    pass
+            raise
         if cur["state"] == "stopped":
             self._run(["cupsdisable", new])
         self._run(["lpadmin", "-x", old])
