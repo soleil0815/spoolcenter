@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.11.0 – 2026-12-05
+
 Code audit 2026-12:
 
 - CUPS: changing a queue's description or location over the network
