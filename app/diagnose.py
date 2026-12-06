@@ -44,6 +44,8 @@ from typing import Any, Callable
 FORMAT = 1                 # structure of diagnose.json – raise on incompatible changes
 _LOG_USER = re.compile(r" spoolcenter: (?:Login (\S+) \(|Password changed for (\S+)$|Setup completed, admin (\S+)$)")
 _OLD_FAILED = re.compile(r"Failed login for .* from")
+# Start log: the names CUPS uses for the own certificate (host names, also short ones like "ps")
+_CERT_NAMES = re.compile(r"(own certificate used for )(.+)$")
 LOG_LINES = 3000           # newest lines of the program log in log.txt
 LOG_DIR = "log"            # below the app data folder (applog.py)
 START_LOG = os.environ.get("SPOOLCENTER_START_LOG", "/run/spoolcenter/start.log")
@@ -147,7 +149,7 @@ def text(code: str, lang: str, **params: Any) -> str:
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _URL = re.compile(r"\b([a-z][a-z0-9+.-]{1,15}://)([^/\s@]+@)?(\[[0-9A-Fa-f:.]+\]|[^/\s:?#\"'<>\[\]]+)")
-_DN_PART = re.compile(r"\b(CN|OU|DC|O)=([^,;\"\n]+)", re.I)
+_DN_PART = re.compile(r"\b(CN|OU|DC|O|L|ST|STREET|postalCode)=([^,;\"\n]+)", re.I)   # C= (country) stays
 _DOMAIN_USER = re.compile(r"(?<![\w\\])([A-Za-z][\w-]{1,30})\\([\w.$-]{1,64})(?![\w\\])")
 _IPV4 = re.compile(r"(?<![\w.])((?:\d{1,3}\.){3}\d{1,3})(/\d{1,2})?(?![\w.])")
 _IPV6 = re.compile(r"(?<![\w:.])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(/\d{1,3})?(?![\w:])")
@@ -637,7 +639,7 @@ def _runtime(m: Any, anon: Anonymizer) -> dict[str, Any]:
     return {"spoolcenter": config.VERSION, "python": sys.version.split()[0], "packages": _versions(),
             "cups": _safe(lambda: _cups_server_header(m.CFG.cups_socket), anon),
             "system_packages": _debian_versions(), "os": _os_name(),
-            "kernel": platform.release(), "machine": platform.machine(), "hostname": anon.scrub(host),
+            "kernel": platform.release(), "machine": platform.machine(), "hostname": anon.host(host),
             "container_up_seconds": int(time.time() - start1) if start1 else None,
             "process_up_seconds": int(time.time() - me) if me else None,
             "time_zone": time.strftime("%Z %z"), "time_utc": _iso(time.time()), "uid": os.getuid(),
@@ -883,6 +885,8 @@ def collect(m: Any, web: bool = True, with_log: bool = True) -> tuple[dict[str, 
     log: list[str] = []
     if with_log:
         log = ["=== program log (newest last) ==="] + [anon.scrub(ln)[:2000] for ln in program]
+        start = [_CERT_NAMES.sub(lambda h: h.group(1) + " ".join(anon.host(n) for n in h.group(2).split()), ln)
+                 for ln in start]
         log += ["", "=== container start (this run) ==="] + [anon.scrub(ln)[:2000] for ln in start]
     report["findings"] = [{**f, "params": {k: anon.scrub(v) if isinstance(v, str) else v
                                            for k, v in f["params"].items()}} for f in report["findings"]]

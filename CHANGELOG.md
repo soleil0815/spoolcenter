@@ -6,6 +6,14 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Container log: the CUPS messages "CreateDevice failed: … org.freedesktop.ColorManager"
+  are gone. CUPS tries to register every printer with colord (colour profiles),
+  which a print server does not need and the image does not contain; the lines
+  appeared at each start and each printer change. Printing was never affected.
+- Diagnostic package: the place in the certificate subject (L=, ST=, street,
+  postal code) and short host names (in "own certificate used for …" and the
+  host name field) are now replaced by pseudonyms.
+
 ## 0.11.0 – 2026-12-05
 
 Code audit 2026-12:
