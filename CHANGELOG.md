@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.11.1 – 2026-12-06
+
 - Container log: the CUPS messages "CreateDevice failed: … org.freedesktop.ColorManager"
   are gone. CUPS tries to register every printer with colord (colour profiles),
   which a print server does not need and the image does not contain; the lines
