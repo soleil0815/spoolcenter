@@ -507,8 +507,16 @@ if ! CHECK=$(cupsd -t -c "$SERVERROOT/cupsd.conf" -s "$SERVERROOT/cups-files.con
 fi
 
 rm -f "$CUPS_SOCKET"
+# CUPS registers every printer with colord (colour profiles) via D-Bus. colord is not in the image and not
+# needed for a print server, so each start and each printer change logged "CreateDevice failed: …
+# org.freedesktop.ColorManager …". Those lines are dropped; everything else from cupsd is passed on.
+CUPS_LOG_PIPE="$RUNDIR/cupsd-log.fifo"
+rm -f "$CUPS_LOG_PIPE"
+mkfifo -m 600 "$CUPS_LOG_PIPE" || die "cannot create $CUPS_LOG_PIPE"
+# Not in PIDS: stop_all must not end it before cupsd has written its last lines; it ends with cupsd.
+grep -v --line-buffered -F 'org.freedesktop.ColorManager' <"$CUPS_LOG_PIPE" >&2 &
 # shellcheck disable=SC2086
-$DROP cupsd -f -c "$SERVERROOT/cupsd.conf" -s "$SERVERROOT/cups-files.conf" &
+$DROP cupsd -f -c "$SERVERROOT/cupsd.conf" -s "$SERVERROOT/cups-files.conf" 2>"$CUPS_LOG_PIPE" &
 CUPSD=$!
 PIDS="$PIDS $CUPSD"
 NAMES="$NAMES $CUPSD=cupsd"

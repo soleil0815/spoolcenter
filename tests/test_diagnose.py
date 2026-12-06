@@ -319,3 +319,20 @@ def test_device_id_check():
 def test_disk_space_levels(free, level):
     found = [f for f in diagnose.findings({"storage": {"free": free, "percent_free": 50}}) if f["code"] == "disk_low"]
     assert [f["level"] for f in found] == ([level] if level else [])
+
+
+def test_certificate_place_and_short_host_names_are_hidden(tmp_path, monkeypatch):
+    a = diagnose.Anonymizer()
+    subject = a.scrub("emailAddress=it@firma.local,CN=PS,O=Institut,L=Dresden,ST=Sachsen,C=DE")
+    assert "Dresden" not in subject and "Sachsen" not in subject and "Institut" not in subject
+    assert "L=dn-" in subject and "ST=dn-" in subject and subject.endswith("C=DE")
+    m = _fake_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(diagnose.socket, "gethostname", lambda: "ps")
+    monkeypatch.setattr(diagnose, "log_lines", lambda d: (
+        [], ["2026-12-05 09:42:58 spoolcenter: Printing (ipps): own certificate used for PS ps.firma.local ps "]))
+    z = zipfile.ZipFile(io.BytesIO(diagnose.build_zip(m, "en")[0]))
+    report = json.loads(z.read("diagnose.json"))
+    log = z.read("log.txt").decode("utf-8")
+    assert report["runtime"]["hostname"] == "host-1"
+    assert re.search(r"own certificate used for host-1 host-\d+ host-1$", log, re.M), log
+    assert not re.search(r"\bps\b", log, re.I)
