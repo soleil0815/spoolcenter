@@ -85,7 +85,7 @@ const I18N = {
     "tls.fingerprint": "SHA-256 fingerprint",
     "tls.self_text": "Spool Center made this certificate itself and renews it in time. Browsers warn about it once; to avoid the warning, store a certificate from your own certificate authority or another one.",
     "tls.upload_h": "Store an own certificate",
-    "tls.upload_text": "It takes effect at once, without a restart – for the web interface and for encrypted printing (ipps) on port 631. For redundancy: one certificate with the names of both servers and of the shared address, stored on each server – see the manual, "One certificate for both servers".",
+    "tls.upload_text": "It takes effect at once, without a restart – for the web interface and for encrypted printing (ipps) on port 631. For redundancy: one certificate with the names of both servers and of the shared address, stored on each server – see the manual, “One certificate for both servers”.",
     "tls.cert": "Certificate", "tls.cert_hint": "PEM or DER (.pem, .crt, .cer), intermediate certificates may follow in the same file – or a .pfx/.p12 file with key.",
     "tls.key": "Private key", "tls.key_hint": "PEM or DER (.key, .pem). Not needed for .pfx/.p12.",
     "tls.password": "Password", "tls.password_hint": "Only if the key or the .pfx/.p12 file is protected by one. It is not stored.",
