@@ -6,6 +6,13 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Manual: new section "One certificate for both servers" – DNS name for the
+  shared address, one certificate with all names as alternative names on both
+  servers, pointing the clients to the name, and changing the certificate
+  without pairing again. The hint on the certificate card points to it.
+- Manual: the server address for clients and the redundancy chapter now name
+  the Mac script next to the Windows script.
+
 ## 0.11.1 – 2026-12-06
 
 - Container log: the CUPS messages "CreateDevice failed: … org.freedesktop.ColorManager"
