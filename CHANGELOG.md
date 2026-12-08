@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.11.2 – 2026-12-08
+
 - Manual: new section "One certificate for both servers" – DNS name for the
   shared address, one certificate with all names as alternative names on both
   servers, pointing the clients to the name, and changing the certificate
