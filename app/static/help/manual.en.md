@@ -171,7 +171,7 @@ Under **Deployment → Mac** everything works as for Windows: load a template or
 
 ## Settings
 
-**Server address for clients:** host name or IP under which Windows computers and Macs reach this server. It is used in the printer addresses and in the Windows scripts. Empty means: the address from the browser – or, with redundancy, the shared address.
+**Server address for clients:** host name or IP under which Windows computers and Macs reach this server. It is used in the printer addresses and in the Windows and Mac scripts. Empty means: the address from the browser – or, with redundancy, the shared address.
 
 **Hide document names in jobs and log:** hides document names in jobs and log (default: on).
 
@@ -211,7 +211,18 @@ The certificate should contain all names and addresses the interface is opened w
 
 **For printing too:** An own certificate also serves encrypted printing (`ipps`, `https://`) on the printing port 631 – no second certificate is needed. The start script hands it to CUPS within a few seconds, under every name CUPS looks for (host name, the names in the certificate, the names of the own addresses); the container log says "Printing (ipps): own certificate used for …". Without an own certificate CUPS uses its own self-signed one. Clients only print encrypted when that is switched on under **Deployment**.
 
-**Redundancy:** Each server has its own certificate; it is not copied. Best store one certificate for both server names and the shared address on both servers. The two servers talk to each other over HTTPS, but without checking the partner's certificate (plain HTTP if the partner runs with `WEB_HTTPS=false`); what protects the configuration is the signature with the pairing key, not TLS.
+### One certificate for both servers (redundancy)
+
+Each server has its own certificate; it is **not copied**. The simplest way is **one** certificate that you store on both servers:
+
+1. **Names in DNS:** Each server has its name, and the shared address gets one of its own – in the example `print1.example.local` → `192.168.0.247`, `print2.example.local` → `192.168.0.249` and `print.example.local` → `192.168.0.250`, the shared address.
+2. **Issue the certificate:** In your certificate authority, issue a certificate with all three names as **alternative names** (SAN, *Subject Alternative Name*), best also with the three IP addresses. A certificate may contain any number of names; the browser only checks whether the name from the address bar is among them.
+3. **Store it on both servers:** the same certificate with its key under **Settings → HTTPS certificate** – on the passive server just like on the active one, it is not mirrored.
+4. **Point the clients to the name:** Enter the shared name (`print.example.local`) under **Settings → General → Server address for clients** and create the scripts under **Deployment** again. Otherwise they would contain the IP of the shared address – that works too, but for encrypted printing the IP must then be in the certificate.
+
+**Where you end up is decided by the address, not by the certificate:** `print1` and `print2` always lead to exactly that server, `print.example.local` to the one that is active right now – after a switch-over automatically to the other one. As both have the same certificate, it fits in every case and the browser does not warn.
+
+**Changing the certificate while running:** The pairing stays. The two servers talk to each other over HTTPS, but without checking the partner's certificate (plain HTTP if the partner runs with `WEB_HTTPS=false`); what protects the configuration is the signature with the pairing key, not TLS. So you can switch one server after the other from self-signed to your own certificate without pairing again.
 
 **Behind a reverse proxy** that does TLS itself: set `WEB_HTTPS=false` and `TRUST_PROXY=true` in `.env` and open port 8631 in the firewall for the proxy only.
 
@@ -265,7 +276,7 @@ Two Spool Center servers can share one **shared address** that clients print to.
 - **Shared address:** keepalived (VRRP) in the container puts it on the active server's network card. The two servers talk directly to each other, not to the whole network.
 - **Configuration:** You change printers, templates and settings on the active server. The passive server fetches them every 30 seconds and mirrors them; its web interface is read-only.
 - **Bonjour/AirPrint:** Only the active server announces the printers, under the same name on both servers. Macs and iPhones find the printers again after a switch.
-- **Windows:** The scripts under **Deployment** point to the shared address automatically.
+- **Windows and Mac:** The scripts under **Deployment** point to the shared address automatically (or to the name under *Server address for clients*, see *One certificate for both servers*).
 - **No taking back:** When the failed server returns, it stays passive. There is no second switch – and so no second short interruption.
 
 **Is it worth it?** For three printers in an office, one server is usually enough: if it fails, you restart it. Redundancy pays off when many people depend on printing, when the server runs on hardware that can fail, or when updates and maintenance must not interrupt printing.
@@ -296,7 +307,7 @@ In the example: server 1 has `192.168.0.247`, server 2 has `192.168.0.249`, the 
 4. Install **server 2** and create its admin account with its own setup code. You need no printers there – it takes everything over from the master.
 5. On server 2, **Settings → Redundancy → Pair with a master**: enter server 1's own address as **Address of the master** (`192.168.0.247`, not the shared address), paste the code and click **Pair**. Confirm the question: server 2's printers, templates and settings are replaced by the master's.
 6. After a few seconds both servers show their state at the top left: server 1 **Active**, server 2 **Passive**. While pairing, keepalived takes the address over; it is unreachable once for about five seconds.
-7. **Clients:** Create the Windows scripts under **Deployment** again – they now contain the shared address – and replace them in Group Policy or Intune. Macs and iPhones that added a printer via Bonjour before add it again once (it is now called "Printer @ spoolcenter").
+7. **Clients:** Create the Windows and Mac scripts under **Deployment** again – they now contain the shared address – and replace them in Group Policy, Intune or your MDM solution. Macs and iPhones that added a printer via Bonjour before add it again once (it is now called "Printer @ spoolcenter").
 8. **Web interface:** from now on open it via the shared address (`https://192.168.0.250:8631`); it always leads to the active server.
 
 ![Settings → Redundancy: master with paired standby](img/cluster-en.jpg)

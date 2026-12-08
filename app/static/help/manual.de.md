@@ -171,7 +171,7 @@ Unter **Verteilung → Mac** funktioniert alles wie bei Windows: Vorlage laden o
 
 ## Einstellungen
 
-**Adresse des Servers für Clients:** Hostname oder IP, unter der Windows-Rechner und Macs diesen Server erreichen. Sie steht in den Druckeradressen und in den Windows-Skripten. Leer bedeutet: die Adresse aus dem Browser – bzw. mit Redundanz die gemeinsame Adresse.
+**Adresse des Servers für Clients:** Hostname oder IP, unter der Windows-Rechner und Macs diesen Server erreichen. Sie steht in den Druckeradressen und in den Skripten für Windows und Mac. Leer bedeutet: die Adresse aus dem Browser – bzw. mit Redundanz die gemeinsame Adresse.
 
 **Dokumentnamen in Aufträgen und Protokoll ausblenden:** blendet Dokumentnamen in Aufträgen und Protokoll aus (Standard: an).
 
@@ -211,7 +211,18 @@ Das Zertifikat sollte alle Namen und Adressen enthalten, unter denen die Oberfl�
 
 **Auch fürs Drucken:** Ein eigenes Zertifikat gilt zugleich für verschlüsseltes Drucken (`ipps`, `https://`) auf dem Druckport 631 – ein zweites Zertifikat ist nicht nötig. Das Startskript gibt es CUPS innerhalb weniger Sekunden weiter, unter allen Namen, nach denen CUPS sucht (Rechnername, die Namen im Zertifikat, die Namen der eigenen Adressen); das Containerprotokoll meldet „Printing (ipps): own certificate used for …“. Ohne eigenes Zertifikat nimmt CUPS sein eigenes, selbst signiertes. Verschlüsselt drucken die Clients nur, wenn das in der **Verteilung** eingeschaltet ist.
 
-**Redundanz:** Jeder Server hat sein eigenes Zertifikat; es wird nicht übertragen. Am besten ein Zertifikat für beide Servernamen und die gemeinsame Adresse auf beiden Servern hinterlegen. Die beiden Server sprechen untereinander über HTTPS, prüfen dabei aber das Zertifikat des Partners nicht (reines HTTP, wenn der Partner mit `WEB_HTTPS=false` läuft); die Konfiguration schützt die Signatur mit dem Kopplungsschlüssel, nicht TLS.
+### Ein Zertifikat für beide Server (Redundanz)
+
+Jeder Server hat sein eigenes Zertifikat; es wird **nicht übertragen**. Am einfachsten ist **ein** Zertifikat, das du auf beiden Servern hinterlegst:
+
+1. **Namen im DNS:** Jeder Server hat seinen Namen, und die gemeinsame Adresse bekommt einen eigenen – im Beispiel `druck1.firma.local` → `192.168.0.247`, `druck2.firma.local` → `192.168.0.249` und `druck.firma.local` → `192.168.0.250`, die gemeinsame Adresse.
+2. **Zertifikat ausstellen:** In deiner Zertifizierungsstelle ein Zertifikat mit allen drei Namen als **alternative Namen** (SAN, *Subject Alternative Name*) ausstellen, am besten auch mit den drei IP-Adressen. Ein Zertifikat darf beliebig viele Namen enthalten; der Browser prüft nur, ob der Name aus der Adresszeile darunter ist.
+3. **Auf beiden Servern hinterlegen:** dasselbe Zertifikat samt Schlüssel unter **Einstellungen → HTTPS-Zertifikat** – am passiven Server genauso wie am aktiven, das wird nicht gespiegelt.
+4. **Clients auf den Namen umstellen:** Unter **Einstellungen → Allgemein → Adresse des Servers für Clients** den gemeinsamen Namen (`druck.firma.local`) eintragen und die Skripte unter **Verteilung** neu erzeugen. Sonst stünde die IP der gemeinsamen Adresse darin – das geht auch, beim verschlüsselten Drucken muss die IP dann aber im Zertifikat stehen.
+
+**Wohin man kommt, entscheidet die Adresse, nicht das Zertifikat:** `druck1` und `druck2` führen immer zu genau diesem Server, `druck.firma.local` zu dem, der gerade aktiv ist – nach einem Wechsel also automatisch zum anderen. Weil auf beiden dasselbe Zertifikat liegt, passt es in jedem Fall, und der Browser warnt nicht.
+
+**Wechsel des Zertifikats im laufenden Betrieb:** Die Kopplung bleibt bestehen. Die beiden Server sprechen untereinander über HTTPS, prüfen dabei aber das Zertifikat des Partners nicht (reines HTTP, wenn der Partner mit `WEB_HTTPS=false` läuft); die Konfiguration schützt die Signatur mit dem Kopplungsschlüssel, nicht TLS. Du kannst also auf einem Server nach dem anderen von selbst signiert auf das eigene Zertifikat wechseln, ohne neu zu koppeln.
 
 **Hinter einem Reverse Proxy**, der TLS selbst übernimmt: in der `.env` `WEB_HTTPS=false` und `TRUST_PROXY=true` setzen und Port 8631 in der Firewall nur für den Proxy öffnen.
 
@@ -265,7 +276,7 @@ Zwei Spool-Center-Server können sich eine **gemeinsame Adresse** teilen, auf di
 - **Gemeinsame Adresse:** keepalived (VRRP) im Container trägt sie auf der Netzwerkkarte des aktiven Servers ein. Die beiden Server sprechen direkt miteinander, nicht mit dem ganzen Netz.
 - **Konfiguration:** Drucker, Vorlagen und Einstellungen änderst du am aktiven Server. Der passive Server holt sie sich alle 30 Sekunden und spiegelt sie; seine Weboberfläche ist schreibgeschützt.
 - **Bonjour/AirPrint:** Nur der aktive Server kündigt die Drucker an, auf beiden Servern unter demselben Namen. Macs und iPhones finden die Drucker nach einem Wechsel wieder.
-- **Windows:** Die Skripte unter **Verteilung** zeigen automatisch auf die gemeinsame Adresse.
+- **Windows und Mac:** Die Skripte unter **Verteilung** zeigen automatisch auf die gemeinsame Adresse (oder auf den Namen unter *Adresse des Servers für Clients*, siehe *Ein Zertifikat für beide Server*).
 - **Kein Zurückholen:** Kommt der ausgefallene Server wieder, bleibt er passiv. Ein zweiter Wechsel – und damit eine zweite kurze Unterbrechung – findet nicht statt.
 
 **Lohnt sich das?** Für drei Drucker im Büro reicht meist ein Server: Fällt er aus, startet man ihn neu. Redundanz lohnt sich, wenn viele Leute aufs Drucken angewiesen sind, wenn der Server auf Hardware läuft, die ausfallen kann, oder wenn Updates und Wartung das Drucken nicht unterbrechen sollen.
@@ -296,7 +307,7 @@ Im Beispiel: Server 1 hat `192.168.0.247`, Server 2 hat `192.168.0.249`, die gem
 4. **Server 2** installieren und das Admin-Konto mit seinem eigenen Einrichtungscode anlegen. Drucker brauchst du dort nicht – er übernimmt alles vom Master.
 5. Auf Server 2 **Einstellungen → Redundanz → Mit einem Master koppeln**: als **Adresse des Masters** die eigene Adresse von Server 1 eintragen (`192.168.0.247`, nicht die gemeinsame Adresse), den Code einfügen und **Koppeln** klicken. Die Rückfrage bestätigen: Drucker, Vorlagen und Einstellungen von Server 2 werden durch die des Masters ersetzt.
 6. Nach wenigen Sekunden zeigen beide Server ihren Zustand links oben: Server 1 **Aktiv**, Server 2 **Passiv**. Beim Koppeln übernimmt keepalived die Adresse; dabei ist sie einmalig etwa fünf Sekunden nicht erreichbar.
-7. **Clients:** Die Windows-Skripte unter **Verteilung** neu erzeugen – sie enthalten jetzt die gemeinsame Adresse – und in der Gruppenrichtlinie bzw. in Intune austauschen. Macs und iPhones, die einen Drucker vorher über Bonjour hinzugefügt haben, fügen ihn einmal neu hinzu (er heißt jetzt „Drucker @ spoolcenter“).
+7. **Clients:** Die Skripte für Windows und Mac unter **Verteilung** neu erzeugen – sie enthalten jetzt die gemeinsame Adresse – und in der Gruppenrichtlinie, in Intune bzw. in der MDM-Lösung austauschen. Macs und iPhones, die einen Drucker vorher über Bonjour hinzugefügt haben, fügen ihn einmal neu hinzu (er heißt jetzt „Drucker @ spoolcenter“).
 8. **Weboberfläche:** ab jetzt über die gemeinsame Adresse öffnen (`https://192.168.0.250:8631`); sie führt immer zum aktiven Server.
 
 ![Einstellungen → Redundanz: Master mit gekoppeltem Standby](img/cluster-de.jpg)
