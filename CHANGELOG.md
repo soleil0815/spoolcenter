@@ -6,6 +6,18 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.11.2-s1 – 2026-12-09
+
+- Security update of 0.11.2: same program, newer packages:
+  - deb dbus 1.16.6-0+deb13u1
+  - deb dbus-bin 1.16.6-0+deb13u1
+  - deb dbus-daemon 1.16.6-0+deb13u1
+  - deb dbus-session-bus-common 1.16.6-0+deb13u1
+  - deb dbus-system-bus-common 1.16.6-0+deb13u1
+  - deb libc-bin 2.41-12+deb13u6
+  - deb libc6 2.41-12+deb13u6
+  - deb libdbus-1-3 1.16.6-0+deb13u1
+
 ## 0.11.2 – 2026-12-08
 
 - Manual: new section "One certificate for both servers" – DNS name for the
