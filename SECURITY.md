@@ -23,7 +23,7 @@ private until servers can update, and the CHANGELOG then credits you if you like
 
 Only the newest version receives fixes – the image tag `latest` (and the newest `<major>.<minor>`, e.g. `0.2`).
 Security updates of the packages inside the image appear automatically once a month on patch day (the second
-Tuesday) as `<version>-s<n>`; servers that follow `latest` get them by themselves. An urgent fix can be published
+Tuesday) and as soon as the daily scan finds a HIGH/CRITICAL vulnerability with a fix, as `<version>-s<n>`; servers that follow `latest` get them by themselves. An urgent fix can be published
 in between by hand.
 
 ## Out of scope

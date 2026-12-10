@@ -6,6 +6,8 @@
 # add a CHANGELOG.md section on main, tag v<version>-s<n> and a GitHub release. Nothing new → nothing happens.
 # Starts every Tuesday (a cron line cannot say "second Tuesday"); .github/scripts/patchday.sh lets only patch
 # day through. By hand at any time: Actions → Security update → Run workflow (e.g. for an urgent fix).
+# Also started by the daily image scan (image-scan.yml, job start-security-update) as soon as the published latest
+# has a HIGH/CRITICAL vulnerability with a fix – owner's decision 2026-12-10: a fix is published when it is there.
 name: Security update
 
 on:
