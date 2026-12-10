@@ -6,6 +6,10 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Security updates without waiting: when the daily scan finds a HIGH/CRITICAL vulnerability with a fix in the
+  published image, the security update starts right away instead of on the next patch day. If the fix is not
+  available yet, nothing is published and the next daily scan tries again.
+
 ## 0.11.2-s1 – 2026-12-09
 
 - Security update of 0.11.2: same program, newer packages:

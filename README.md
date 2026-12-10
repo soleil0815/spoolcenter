@@ -96,7 +96,8 @@ Images are built for `linux/amd64` and `linux/arm64`.
 New versions are published by hand (release workflow). Once a month, on **patch day** (the second Tuesday),
 the image of the newest release is rebuilt with the latest Debian and Python packages, tested and published as
 `<version>-s<n>` – only if something actually changed. The published image is scanned for known
-vulnerabilities every day. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+vulnerabilities every day; a HIGH/CRITICAL vulnerability with a fix starts this security update right away instead
+of waiting for patch day (if the fix is not available yet, nothing is published and the next day tries again). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ### Requirements
 

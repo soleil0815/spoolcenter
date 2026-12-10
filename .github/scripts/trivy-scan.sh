@@ -4,6 +4,8 @@
 # Shows the findings in the run summary and as annotations; exit code 1 if there are any.
 #   trivy-scan.sh <image.tar | image reference> <heading> [platform]
 # Env: CONSEQUENCE (text for the error line, default "nothing is published")
+#      FIXABLE_FILE (optional): gets "true" if the report has vulnerabilities (all HIGH/CRITICAL with a fix and not
+#      excepted – a security update can fix them), else "false"; a failed scan or secrets alone give "false"
 set -eu
 target="${1:?usage: trivy-scan.sh <image.tar|image> <heading> [platform]}"
 heading="${2:-Trivy}"
@@ -17,11 +19,16 @@ set -- --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --format
 [ ! -f "$root/.trivyignore" ] || set -- "$@" --ignorefile "$root/.trivyignore"
 [ -z "$platform" ] || set -- "$@" --platform "$platform"
 if [ -f "$target" ]; then set -- "$@" --input "$target"; else set -- "$@" "$target"; fi
+[ -z "${FIXABLE_FILE:-}" ] || echo false > "$FIXABLE_FILE"
 rc=0
 trivy image "$@" || rc=$?
 if [ "$rc" != 0 ] || [ ! -s "$out" ]; then
   echo "::error title=Trivy::the scan itself failed (exit code ${rc}) – often a temporary download problem of the vulnerability database: run the workflow again"
   exit 1
+fi
+
+if [ -n "${FIXABLE_FILE:-}" ] && [ "$(jq '[.Results[]?.Vulnerabilities[]?] | length' "$out")" -gt 0 ]; then
+  echo true > "$FIXABLE_FILE"
 fi
 
 rows="$(jq -r '

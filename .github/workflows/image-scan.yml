@@ -1,6 +1,8 @@
 # Daily scan of the published image (latest, amd64 and arm64) for vulnerabilities that became known after
-# publishing. Only reports: a red run sends GitHub's e-mail; the fix comes with the security update on patch
-# day (or by hand: Actions → Security update → Run workflow).
+# publishing. A red run sends GitHub's e-mail. A HIGH/CRITICAL vulnerability with a fix starts the security update
+# right away (job start-security-update; owner's decision 2026-12-10: the fix is published as soon as it is there,
+# not on the next patch day). If the fix is not available yet, nothing is published and the next daily scan
+# starts it again. The scan jobs only read; only the small start job may start a workflow.
 name: Image scan
 
 on:
@@ -32,6 +34,41 @@ jobs:
       - name: Trivy scan
         env:
           ARCH: ${{ matrix.arch }}
-          CONSEQUENCE: fixed by the security update on patch day
+          CONSEQUENCE: the security update starts right away and publishes the fix as soon as it is available
           IMAGE: ghcr.io/${{ github.repository }}:latest
+          FIXABLE_FILE: ${{ runner.temp }}/fixable-${{ matrix.arch }}.txt
         run: sh .github/scripts/trivy-scan.sh "$IMAGE" "Trivy – published latest ${ARCH}" "linux/${ARCH}"
+      - name: Hand over whether a security update can fix it
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixable-${{ matrix.arch }}
+          path: ${{ runner.temp }}/fixable-${{ matrix.arch }}.txt
+          retention-days: 1
+          if-no-files-found: ignore
+
+  # A fixable finding in the published image: start the security update now (owner's decision 2026-12-10). Own job
+  # with only actions: write – no checkout, no scanner; only the scheduled scan on main does it (by hand: report only).
+  start-security-update:
+    needs: scan
+    if: always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fixable-*
+          path: ${{ runner.temp }}/fixable
+          merge-multiple: true
+      - name: Start Actions → Security update if a fix is available
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if grep -qx true "$RUNNER_TEMP"/fixable/fixable-*.txt 2>/dev/null; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/security-update.yml/dispatches" -f ref=main
+            echo "::notice title=Security update::latest has a vulnerability with a fix – the security update was started (Actions → Security update)."
+          else
+            echo "Nothing a security update could fix."
+          fi
