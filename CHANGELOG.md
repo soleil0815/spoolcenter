@@ -10,6 +10,13 @@ added by the patch-day workflow.
   published image, the security update starts right away instead of on the next patch day. If the fix is not
   available yet, nothing is published and the next daily scan tries again.
 
+## 0.11.2-s2 – 2026-12-16
+
+- Security update of 0.11.2: same program, newer packages:
+  - deb login.defs 1:4.17.5-0+deb13u1
+  - deb passwd 1:4.17.5-0+deb13u1
+  - pip idna==3.22
+
 ## 0.11.2-s1 – 2026-12-09
 
 - Security update of 0.11.2: same program, newer packages:
