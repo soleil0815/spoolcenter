@@ -563,7 +563,7 @@ ADML = {
 Server address: host name or IP address clients print to – with redundancy, the shared name or address.
 Print port: usually 631.
 Encrypted (IPPS): print over https:// – needs a certificate on the server that the computers trust.
-All shared printers: every printer shared in Spool Center, with the AD groups set there. Without it: only the printers in the setting "Printers".
+All shared printers: in addition to the setting "Printers", every printer shared in Spool Center, with the AD groups set there – a printer without AD groups there goes to every computer. Without it: only the printers in the setting "Printers".
 Interval: how often the agent checks (minutes, 5–1440, default 30).
 Address of the printer list: only if Spool Center is not reachable at http://SERVER:8631/deploy/printers.json (e.g. behind a reverse proxy).""",
         "Printers": "Printers",
@@ -600,7 +600,7 @@ Users can still choose another default printer; at the next sign-in this one is 
 Serveradresse: Name oder IP-Adresse, auf die die Rechner drucken – bei Redundanz der gemeinsame Name bzw. die gemeinsame Adresse.
 Druckport: meist 631.
 Verschlüsselt (IPPS): über https:// drucken – dafür braucht der Server ein Zertifikat, dem die Rechner vertrauen.
-Alle freigegebenen Drucker: jeder in Spool Center freigegebene Drucker, mit den dort eingetragenen AD-Gruppen. Ohne: nur die Drucker aus der Einstellung „Drucker“.
+Alle freigegebenen Drucker: zusätzlich zur Einstellung „Drucker“ jeder in Spool Center freigegebene Drucker, mit den dort eingetragenen AD-Gruppen – ein Drucker ohne AD-Gruppen dort kommt auf jeden Rechner. Ohne: nur die Drucker aus der Einstellung „Drucker“.
 Intervall: wie oft der Agent prüft (Minuten, 5–1440, Standard 30).
 Adresse der Druckerliste: nur, wenn Spool Center nicht unter http://SERVER:8631/deploy/printers.json erreichbar ist (z. B. hinter einem Reverse Proxy).""",
         "Printers": "Drucker",
@@ -670,10 +670,23 @@ README = {
 
 PolicyDefinitions/          copy its content into the central store of the domain:
                             \\\\DOMAIN\\SYSVOL\\DOMAIN\\Policies\\PolicyDefinitions
-spoolcenter-agent.ps1       computer startup script (GPO: Computer Configuration > Policies >
-                            Windows Settings > Scripts > Startup, tab "PowerShell Scripts")
+spoolcenter-agent.ps1       put it on a share all computers can read, e.g.
+                            \\\\DOMAIN\\NETLOGON\\SpoolCenter\\spoolcenter-agent.ps1
+                            and have a GPO start it, always as SYSTEM, never as a logon script:
+                            - computers on site: startup script (Computer Configuration >
+                              Policies > Windows Settings > Scripts > Startup,
+                              tab "PowerShell Scripts")
+                            - laptops with VPN: immediate task (Computer Configuration >
+                              Preferences > Control Panel Settings > Scheduled Tasks),
+                              user account NT AUTHORITY\\SYSTEM, "Run with highest
+                              privileges", program powershell.exe, arguments
+                              -NoProfile -ExecutionPolicy Bypass -File "<path to the agent>",
+                              condition "only on AC power" switched off,
+                              "Apply once and do not reapply" not ticked
 
 Then: Computer Configuration > Policies > Administrative Templates > Spool Center.
+"All shared printers" adds every shared printer to the list; those without AD groups go to every computer.
+Test without changes (PowerShell as administrator): spoolcenter-agent.ps1 -Check
 Both files only change with a new agent version – not when printers change.
 Details: manual of Spool Center, chapter "Deployment by Group Policy".
 """,
@@ -681,10 +694,23 @@ Details: manual of Spool Center, chapter "Deployment by Group Policy".
 
 PolicyDefinitions/          Inhalt in den zentralen Speicher der Domaene kopieren:
                             \\\\DOMAENE\\SYSVOL\\DOMAENE\\Policies\\PolicyDefinitions
-spoolcenter-agent.ps1       Computer-Startskript (GPO: Computerkonfiguration > Richtlinien >
-                            Windows-Einstellungen > Skripts > Starten, Reiter "PowerShell-Skripts")
+spoolcenter-agent.ps1       in eine Freigabe legen, die alle Rechner lesen duerfen, z. B.
+                            \\\\DOMAENE\\NETLOGON\\SpoolCenter\\spoolcenter-agent.ps1
+                            und per GPO starten, immer als SYSTEM, nie als Anmeldeskript:
+                            - Rechner im Haus: Startskript (Computerkonfiguration >
+                              Richtlinien > Windows-Einstellungen > Skripts > Starten,
+                              Reiter "PowerShell-Skripts")
+                            - Laptops mit VPN: sofortige Aufgabe (Computerkonfiguration >
+                              Einstellungen > Systemsteuerungseinstellungen > Geplante
+                              Aufgaben), Benutzerkonto NT-AUTORITAET\\SYSTEM, "Mit hoechsten
+                              Privilegien ausfuehren", Programm powershell.exe, Argumente
+                              -NoProfile -ExecutionPolicy Bypass -File "<Pfad zum Agenten>",
+                              Bedingung "nur im Netzbetrieb" aus,
+                              "Einmalig anwenden und nicht erneut anwenden" nicht anhaken
 
 Danach: Computerkonfiguration > Richtlinien > Administrative Vorlagen > Spool Center.
+"Alle freigegebenen Drucker" nimmt jeden freigegebenen Drucker dazu; die ohne AD-Gruppen auf jeden Rechner.
+Testen ohne Aenderungen (PowerShell als Administrator): spoolcenter-agent.ps1 -Check
 Beide Dateien aendern sich nur mit einer neuen Agent-Version – nicht, wenn sich Drucker aendern.
 Mehr dazu: Handbuch von Spool Center, Kapitel "Verteilung per Gruppenrichtlinie".
 """,
