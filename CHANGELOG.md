@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.14.0 – 2026-12-21
+
 - Group Policy: the assignment of printers to AD groups is now kept in **one** place, either – or. Without
   the switch (recommended) only the list "Printers" in the GPO counts; an empty right side means every
   computer of the GPO, and the AD groups set at the printers in Spool Center are no longer used as a
