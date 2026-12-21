@@ -570,9 +570,46 @@ class SyncStatus:
 HEAL_PAUSE = 600   # seconds before the same partner state is applied again to repair differences
 
 
+def seal(key: bytes, text: str) -> str:
+    """Encrypts a secret for the partner (the AD service account's password): HMAC-SHA256 in counter mode
+    as key stream, plus an HMAC over nonce and cipher text. The answer is signed as a whole anyway; this
+    keeps the secret itself off the wire."""
+    k_enc = hmac.new(key, b"spoolcenter seal enc v1", hashlib.sha256).digest()
+    k_mac = hmac.new(key, b"spoolcenter seal mac v1", hashlib.sha256).digest()
+    data = text.encode("utf-8")
+    nonce = os.urandom(16)
+    stream = b"".join(hmac.new(k_enc, nonce + i.to_bytes(4, "big"), hashlib.sha256).digest()
+                      for i in range((len(data) + 31) // 32))
+    ct = bytes(a ^ b for a, b in zip(data, stream))
+    tag = hmac.new(k_mac, nonce + ct, hashlib.sha256).digest()
+    return base64.b64encode(nonce + tag + ct).decode("ascii")
+
+
+def unseal(key: bytes, blob: str) -> str | None:
+    try:
+        raw = base64.b64decode(blob.encode("ascii"), validate=True)
+    except (binascii.Error, ValueError, AttributeError):
+        return None
+    if len(raw) < 48:
+        return None
+    nonce, tag, ct = raw[:16], raw[16:48], raw[48:]
+    k_enc = hmac.new(key, b"spoolcenter seal enc v1", hashlib.sha256).digest()
+    k_mac = hmac.new(key, b"spoolcenter seal mac v1", hashlib.sha256).digest()
+    if not hmac.compare_digest(tag, hmac.new(k_mac, nonce + ct, hashlib.sha256).digest()):
+        return None
+    stream = b"".join(hmac.new(k_enc, nonce + i.to_bytes(4, "big"), hashlib.sha256).digest()
+                      for i in range((len(ct) + 31) // 32))
+    try:
+        return bytes(a ^ b for a, b in zip(ct, stream)).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
 def fingerprint(snapshot: dict[str, Any]) -> str:
     """Identifies a configuration (without the time stamp of the snapshot)."""
     core = {k: snapshot.get(k) for k in ("settings", "printers", "templates")}
+    if snapshot.get("ad"):   # only when set up: a partner of an older version has no such part
+        core["ad"] = {k: v for k, v in snapshot["ad"].items() if k != "bind_password_sealed"}
     return hashlib.sha256(json.dumps(core, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 

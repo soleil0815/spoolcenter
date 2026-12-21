@@ -50,6 +50,12 @@ Die Weboberfläche gibt es auf **Deutsch und Englisch**.
   laufen, bemerkt geänderte Adressen und kann alte Drucker entfernen. Ein
   zweites kleines Skript setzt auf Wunsch den Standarddrucker. Zusammenstellungen
   lassen sich als Vorlagen speichern („Verwaltung“, „Labor“ …).
+- **Verteilung per Gruppenrichtlinie:** ADMX-Vorlage und ein fester Agent, einmal
+  importiert – danach Drucker und AD-Gruppen nur noch in der Gruppenrichtlinie
+  zuweisen, wie früher mit den Gruppenrichtlinien-Einstellungen, ohne neue Skripte.
+- **Active Directory in der Weboberfläche:** Anmeldung der Admins, AD-Gruppen aus dem
+  Verzeichnis auswählen; LDAPS, StartTLS oder Kerberos (ohne Zertifikat auf den
+  Domänencontrollern, signiert und versiegelt).
 - **Drucker nach AD-Gruppen:** Ein Skript für alle Rechner – jeder Windows-Rechner
   und Mac in der Domäne bekommt nur die Drucker seiner AD-Gruppen (auch
   verschachtelt), wie die Zielgruppenadressierung, die es für IPP-Drucker nicht gibt.

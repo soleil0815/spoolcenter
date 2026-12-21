@@ -50,8 +50,9 @@ def test_every_environment_variable_is_classified():
 
 
 def test_every_setting_is_classified():
-    assert set(DEFAULT_SETTINGS) == diagnose.SETTINGS_SHOW | diagnose.SETTINGS_ANON
+    assert set(DEFAULT_SETTINGS) == diagnose.SETTINGS_SHOW | diagnose.SETTINGS_ANON | diagnose.SETTINGS_COUNT
     assert not diagnose.SETTINGS_SHOW & diagnose.SETTINGS_ANON
+    assert not (diagnose.SETTINGS_SHOW | diagnose.SETTINGS_ANON) & diagnose.SETTINGS_COUNT
 
 
 def test_every_finding_has_both_texts_with_the_same_placeholders():

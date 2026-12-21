@@ -57,16 +57,17 @@ SLOW_MS = 2000             # a health answer slower than this risks "unhealthy" 
 
 ENV_SHOW = {
     "WEB_PORT", "CUPS_PORT", "WEB_HTTPS", "BONJOUR", "JOB_HISTORY", "CUPS_LOGLEVEL", "POLL_INTERVAL",
-    "TRUST_PROXY", "SESSION_IDLE_HOURS", "PAPER_SIZE", "LDAP_TLS_VERIFY", "LDAP_STARTTLS",
+    "TRUST_PROXY", "SESSION_IDLE_HOURS", "PAPER_SIZE", "LDAP_TLS_VERIFY", "LDAP_STARTTLS", "LDAP_KERBEROS",
     "SPOOLCENTER_VERSION", "TZ", "CLUSTER_SYNC_INTERVAL", "APP_USER", "SPOOLCENTER_DATA",
     "SPOOLCENTER_DATA_ROOT", "CUPS_SOCKET", "SPOOLCENTER_RUN", "CLUSTER_STATE_FILE", "CLUSTER_CAPS_FILE",
     "APP_DIR", "TEMPLATES", "AVAHI_CONF", "SPOOLCENTER_START_LOG", "LANG",
 }
 ENV_ANON = {"ALLOW_FROM", "LDAP_URL", "LDAP_DOMAIN", "LDAP_BASE_DN", "LDAP_ADMIN_GROUP", "LDAP_CA_FILE",
-            "SOURCE_URL"}
-ENV_MASK = {"CLUSTER_PEER", "CLUSTER_KEY", "CLUSTER_VIP"}   # only whether they are set
+            "SOURCE_URL", "LDAP_BIND_USER"}
+ENV_MASK = {"CLUSTER_PEER", "CLUSTER_KEY", "CLUSTER_VIP", "LDAP_BIND_PASSWORD"}   # only whether they are set
 SETTINGS_SHOW = {"hide_job_names"}
 SETTINGS_ANON = {"public_host"}
+SETTINGS_COUNT = {"group_ous"}   # only how many
 
 LEVELS = ("error", "warn", "info")
 
@@ -613,16 +614,21 @@ def _environment(anon: Anonymizer) -> dict[str, Any]:
 
 def _settings(m: Any, anon: Anonymizer) -> dict[str, Any]:
     st = m.DB.get_settings()
-    return {k: (anon.scrub(v) if k in SETTINGS_ANON else v) for k, v in st.items()
-            if k in SETTINGS_SHOW | SETTINGS_ANON}
+    out = {k: (anon.scrub(v) if k in SETTINGS_ANON else v) for k, v in st.items()
+           if k in SETTINGS_SHOW | SETTINGS_ANON}
+    out.update({k: len(v) if isinstance(v, list) else 0 for k, v in st.items() if k in SETTINGS_COUNT})
+    return out
 
 
 def _auth(m: Any) -> dict[str, Any]:
     admin = m.DB.one("SELECT updated FROM admin WHERE id = 1")
     now = int(time.time())
     sessions = m.DB.one("SELECT COUNT(*) AS n FROM sessions WHERE last_seen > ?", (now - 86400,))
-    return {"local_admin": bool(admin), "active_directory": m.CFG.ldap_enabled,
-            "ldap_starttls": m.CFG.ldap_starttls, "ldap_tls_verify": m.CFG.ldap_tls_verify,
+    from . import addir
+    conf = addir.current(m.CFG, m.DB)
+    return {"local_admin": bool(admin), "active_directory": conf.login_enabled, "ad_source": conf.source,
+            "ad_mode": conf.mode if conf.source else "", "ad_service_account": conf.directory_enabled,
+            "ad_tls_verify": conf.verify, "ad_ca": bool(conf.ca_file), "ad_dcs": len(conf.hosts),
             "sessions_24h": int(sessions["n"]) if sessions else 0}
 
 
@@ -837,6 +843,15 @@ def collect(m: Any, web: bool = True, with_log: bool = True) -> tuple[dict[str, 
     # known identifying values first, so they are replaced everywhere (also in the log)
     for value in (m.CFG.ldap_url, m.CFG.ldap_domain, m.CFG.ldap_base_dn, m.CFG.ldap_admin_group):
         anon.add("dn" if "=" in (value or "") else "host", value)
+    try:   # AD settings of the web interface
+        from . import addir
+        conf = addir.current(m.CFG, m.DB)
+        for value in conf.hosts + [conf.domain, conf.base_dn, conf.admin_group] + \
+                (m.DB.get_settings().get("group_ous") or []):
+            anon.add("dn" if "=" in (value or "") else "host", value)
+        anon.add("user", conf.bind_user)
+    except Exception:
+        pass
     anon.add("host", m.DB.get_settings().get("public_host", ""))
     try:
         row = m.DB.one("SELECT username FROM admin WHERE id = 1")
@@ -870,7 +885,7 @@ def collect(m: Any, web: bool = True, with_log: bool = True) -> tuple[dict[str, 
     report["cluster"] = _safe(lambda: _cluster(m, anon, web), anon)
     report["auth"] = _safe(lambda: _auth(m), anon)
     report["setup_open"] = isinstance(report["auth"], dict) and report["auth"].get("local_admin") is False \
-        and not m.CFG.ldap_enabled
+        and not report["auth"].get("active_directory")
     report["database"] = _safe(lambda: _database(m), anon)
     report["templates"] = _safe(lambda: _templates(m, {p["name"] for p in printers_raw}), anon)
     report["storage"] = _safe(lambda: _storage(m), anon)

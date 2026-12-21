@@ -41,6 +41,9 @@ class Config:
     ldap_ca_file: str
     ldap_tls_verify: bool
     ldap_starttls: bool
+    ldap_kerberos: bool       # ldap:// with Kerberos, signed and sealed (no certificate needed)
+    ldap_bind_user: str       # service account: reads OUs and groups for the printer dialog
+    ldap_bind_password: str
     paper: str
     source_url: str
 
@@ -71,6 +74,9 @@ def load() -> Config:
         ldap_ca_file=os.environ.get("LDAP_CA_FILE", "").strip(),
         ldap_tls_verify=_bool("LDAP_TLS_VERIFY", True),
         ldap_starttls=_bool("LDAP_STARTTLS", False),
+        ldap_kerberos=_bool("LDAP_KERBEROS", False),
+        ldap_bind_user=os.environ.get("LDAP_BIND_USER", "").strip(),
+        ldap_bind_password=os.environ.get("LDAP_BIND_PASSWORD", ""),
         paper=os.environ.get("PAPER_SIZE", "a4").strip().lower(),
         source_url=_source_url(os.environ.get("SOURCE_URL", "")),
     )

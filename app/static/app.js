@@ -465,6 +465,8 @@ function pageHead(title, sub, ...actions) {
 
 async function loadPrinters() {
   const data = await api("GET", "/api/printers");
+  state.adDirectory = !!data.ad_directory;
+  state.publicHost = data.public_host || "";
   state.printers = data.printers;
   return data;
 }
@@ -624,7 +626,59 @@ function parseGroups(text) { return text.split(/[,;\n]/).map(x => x.trim()).filt
 function groupsField(initial) {
   const input = h("input", { type: "text", value: (initial || []).join(", "), maxlength: "2500", spellcheck: "false",
     autocomplete: "off", placeholder: t("add.groups_ph") });
-  return { el: field(t("add.groups"), input, t("add.groups_hint")), input, values: () => parseGroups(input.value) };
+  const plain = { el: field(t("add.groups"), input, t("add.groups_hint")), input, values: () => parseGroups(input.value) };
+  if (!state.adDirectory) return plain;
+  return groupPicker(initial || []);
+}
+
+/* AD groups from the directory: chips for the chosen ones, a search field with suggestions (no typing
+   errors). A name that is not found can still be added with Enter – it is marked. */
+function groupPicker(initial) {
+  const chosen = [...initial];
+  const unknown = new Set();
+  const chips = h("div", { class: "gp-chips" });
+  const q = h("input", { type: "search", class: "search", placeholder: t("gp.search_ph"), autocomplete: "off", spellcheck: "false",
+    role: "combobox", "aria-expanded": "false", "aria-label": t("gp.search_ph") });
+  const list = h("div", { class: "gp-list", role: "listbox" });
+  const add = name => {
+    if (!name || chosen.some(x => x.toLowerCase() === name.toLowerCase())) return;
+    chosen.push(name); draw(); q.value = ""; list.replaceChildren(); q.setAttribute("aria-expanded", "false"); q.focus();
+  };
+  function draw() {
+    chips.replaceChildren(...[...chosen.map(g => h("span", { class: "pill " + (unknown.has(g.toLowerCase()) ? "warn" : "info"),
+      title: unknown.has(g.toLowerCase()) ? t("gp.not_found") : g }, g,
+      h("button", { class: "gp-x", type: "button", "aria-label": t("gp.remove", { name: g }), onclick: () => { chosen.splice(chosen.indexOf(g), 1); draw(); } }, "×"))),
+      chosen.length ? null : h("small", { class: "muted" }, t("gp.all"))].filter(Boolean));
+  }
+  let timer = null, seq = 0;
+  const search = async () => {
+    const mine = ++seq;
+    try {
+      const r = await api("GET", "/api/ad/groups?q=" + encodeURIComponent(q.value.trim()));
+      if (mine !== seq) return;
+      const rows = r.groups.filter(g => !chosen.some(x => x.toLowerCase() === g.name.toLowerCase()));
+      list.replaceChildren(...(rows.length ? rows.map(g => h("button", { type: "button", class: "gp-opt", role: "option", onclick: () => add(g.name) },
+        h("strong", {}, g.name), g.description ? h("span", {}, " – " + g.description) : null, h("small", {}, g.where))) :
+        [h("small", { class: "muted gp-empty" }, t("gp.none", { q: q.value.trim() }))]));
+      q.setAttribute("aria-expanded", "true");
+    } catch (e) { list.replaceChildren(h("small", { class: "bad gp-empty" }, e.message)); }
+  };
+  q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 250); });
+  q.addEventListener("focus", () => { if (!list.childElementCount) search(); });
+  q.addEventListener("keydown", ev => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      const first = list.querySelector(".gp-opt");
+      const typed = q.value.trim();
+      if (first && typed && first.querySelector("strong").textContent.toLowerCase() === typed.toLowerCase()) first.click();
+      else if (typed) { unknown.add(typed.toLowerCase()); add(typed); }
+    } else if (ev.key === "Escape") { list.replaceChildren(); q.setAttribute("aria-expanded", "false"); }
+  });
+  draw();
+  // a div, not a label: a click on the label would go to the first button inside (the × of a chip)
+  const el = h("div", { class: "field", role: "group", "aria-label": t("add.groups") },
+    h("span", {}, t("add.groups")), chips, q, list, h("small", {}, t("gp.hint")));
+  return { el, input: q, values: () => [...chosen] };
 }
 
 function groupChips(groups) {
@@ -1092,7 +1146,42 @@ async function pageDeploy(main) {
   try { await loadPrinters(); templates = (await api("GET", "/api/templates")).templates; }
   catch (e) { main.replaceChildren(h("div", { class: "note bad" }, e.message)); return; }
   main.replaceChildren(pageHead(t("dep.title"), t("dep.sub")),
-    deploySection("windows", state.printers, templates), deploySection("mac", state.printers, templates));
+    deploySection("windows", state.printers, templates), gpoSection(state.printers),
+    deploySection("mac", state.printers, templates));
+}
+
+/* Deployment by Group Policy: ADMX template and agent (download once), and what to enter in the GPO */
+function gpoSection(printers) {
+  const shared = printers.filter(p => p.shared && !p.is_class);
+  const dl = h("button", { class: "btn primary" }, icon("download"), t("gpo.download"));
+  dl.addEventListener("click", () => busy(dl, async () => {
+    try {
+      const r = await fetch("/api/gpo/package", { credentials: "same-origin", headers: { "X-Lang": state.lang } });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+      const name = (r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/);
+      const url = URL.createObjectURL(await r.blob());
+      const a = h("a", { href: url, download: name ? name[1] : "spoolcenter-gpo.zip" });
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (e) { toast(e.message, true); }
+  }));
+  const host = state.publicHost || location.hostname;
+  const rows = shared.map(p => h("tr", {}, h("td", {}, h("code", {}, p.name)), h("td", {}, p.display),
+    h("td", { class: "small" }, (p.groups || []).join(", ") || h("span", { class: "muted" }, t("gpo.all_computers")))));
+  const steps = h("ol", { class: "small gpo-steps" },
+    h("li", {}, t("gpo.step1")), h("li", {}, t("gpo.step2")),
+    h("li", {}, t("gpo.step3", { host })), h("li", {}, t("gpo.step4")));
+  const table = shared.length ? h("table", { class: "tbl" },
+    h("thead", {}, h("tr", {}, h("th", {}, t("gpo.col_queue")), h("th", {}, t("gpo.col_display")), h("th", {}, t("gpo.col_groups")))),
+    h("tbody", {}, rows)) : h("p", { class: "muted small" }, t("gpo.none_shared"));
+  return h("section", { class: "deploy-section" },
+    h("h2", { class: "section-title" }, t("gpo.title")),
+    h("p", { class: "muted small section-sub" }, t("gpo.text"), " ",
+      h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("gpo"); } }, t("gpo.manual"))),
+    h("div", { class: "split" },
+      h("div", { class: "card pad" }, steps, h("div", { class: "row" }, dl),
+        h("p", { class: "small muted", style: "margin-bottom:0" }, t("gpo.once"))),
+      h("div", { class: "card pad" }, h("h3", { style: "margin:0 0 8px;font-size:15px" }, t("gpo.queues")),
+        h("p", { class: "small muted", style: "margin-top:0" }, t("gpo.queues_text")), table)));
 }
 
 /* One deployment section: Windows (PowerShell) or Mac (shell script). Same controls on both, the
@@ -1344,8 +1433,123 @@ async function pageSettings(main) {
       row(t("set.ad"), s.ldap.enabled ? t("set.ad_on", { url: s.ldap.url, group: s.ldap.group }) : t("set.ad_off"))));
 
   main.replaceChildren(pageHead(t("set.title"), null),
-    h("div", { class: "stack", style: "max-width:760px" }, await clusterCard(row), general, await tlsCard(row), pwCard,
-      backup, diagCard(), info));
+    h("div", { class: "stack", style: "max-width:760px" }, await clusterCard(row), general, await adCard(), await tlsCard(row),
+      pwCard, backup, diagCard(), info));
+}
+
+/* Active Directory: connection (web interface or .env), service account, OUs with printer groups */
+async function adCard() {
+  let ad;
+  try { ad = await api("GET", "/api/ad"); } catch (e) { return h("div", { class: "card pad note bad" }, e.message); }
+  const card = h("div", { class: "card pad" });
+  const fromEnv = ad.source === "env";
+  const ro = readOnly() || fromEnv;
+  const hosts = h("input", { type: "text", value: (ad.hosts || []).join(", "), placeholder: "dc1.firma.local, dc2.firma.local", disabled: ro, spellcheck: "false" });
+  const mode = select([["ldaps", t("ad.mode_ldaps")], ["starttls", t("ad.mode_starttls")], ["kerberos", t("ad.mode_kerberos")]], ad.mode || "ldaps");
+  mode.disabled = ro;
+  const domain = h("input", { type: "text", value: ad.domain || "", placeholder: "firma.local", disabled: ro, spellcheck: "false" });
+  const base = h("input", { type: "text", value: ad.base_dn || "", placeholder: "DC=firma,DC=local", disabled: ro, spellcheck: "false" });
+  domain.addEventListener("input", () => { base.placeholder = domain.value.trim() ? domain.value.trim().split(".").filter(Boolean).map(p => "DC=" + p).join(",") : "DC=firma,DC=local"; });
+  const verify = sw(ad.verify !== false, null, t("ad.verify"), ro);
+  const user = h("input", { type: "text", value: ad.bind_user || "", placeholder: "svc-spoolcenter", disabled: ro, autocomplete: "off", spellcheck: "false" });
+  const pw = h("input", { type: "password", placeholder: ad.bind_password_set ? t("ad.pw_stored") : "", disabled: ro, autocomplete: "new-password" });
+  const group = h("input", { type: "text", value: ad.admin_group || "", placeholder: "Druck-Admins", disabled: ro, spellcheck: "false" });
+  const caFile = h("input", { type: "file", accept: ".pem,.crt,.cer", class: "hidden" });
+  const caBtn = h("button", { class: "btn small", disabled: ro, onclick: () => caFile.click() }, t(ad.ca ? "ad.ca_replace" : "ad.ca_upload"));
+  const caNote = h("small", { class: "muted" }, ad.ca ? t("ad.ca_stored") : t("ad.ca_none"));
+  caFile.addEventListener("change", async () => {
+    const f = caFile.files[0]; caFile.value = "";
+    if (!f) return;
+    try { await api("POST", "/api/ad/ca", { pem: await f.text() }); toast(t("ad.ca_saved")); go("settings"); } catch (e) { toast(e.message, true); }
+  });
+  const showTls = () => { const k = mode.value === "kerberos"; verify.el.style.display = k ? "none" : ""; caRow.style.display = k ? "none" : ""; };
+  const caRow = h("div", { class: "row", style: "gap:10px;align-items:center;margin:6px 0 14px" }, caBtn, caNote, caFile);
+  mode.addEventListener("change", showTls);
+  const result = h("div", {});
+  const save = h("button", { class: "btn primary", disabled: ro }, t("common.save"));
+  const testBtn = h("button", { class: "btn", disabled: !ad.usable }, t("ad.test"));
+  const del = h("button", { class: "btn danger", disabled: ro || !ad.source }, t("ad.remove"));
+  save.addEventListener("click", () => busy(save, async () => {
+    const body = { hosts: hosts.value, mode: mode.value, domain: domain.value.trim(), base_dn: base.value.trim(), verify: verify.input.checked,
+      admin_group: group.value.trim(), bind_user: user.value.trim(), bind_password: pw.value ? pw.value : null };
+    try { await api("PUT", "/api/ad", body); toast(t("ad.saved")); go("settings"); } catch (e) { toast(e.message, true); }
+  }));
+  testBtn.addEventListener("click", () => busy(testBtn, async () => {
+    try {
+      const r = await api("POST", "/api/ad/test");
+      result.replaceChildren(h("div", { class: "note " + (r.ok ? "ok" : "warn") },
+        r.ok ? t("ad.test_ok") : (!r.base ? t("ad.test_no_base") : t("ad.test_no_group"))));
+    } catch (e) { result.replaceChildren(h("div", { class: "note bad" }, e.message)); }
+  }));
+  del.addEventListener("click", async () => {
+    if (!await confirmBox(t("ad.remove"), t("ad.remove_q"), t("ad.remove"), true)) return;
+    try { await api("DELETE", "/api/ad"); toast(t("msg.deleted")); go("settings"); } catch (e) { toast(e.message, true); }
+  });
+
+  // OUs with the printer groups: none chosen = the whole domain
+  const ous = [...(ad.group_ous || [])];
+  const ouList = h("div", { class: "chips", style: "display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px" });
+  const drawOus = () => ouList.replaceChildren(...(ous.length ? ous.map(dn => h("span", { class: "pill info", title: dn }, dn.split(",")[0].replace(/^(OU|CN)=/i, ""))) :
+    [h("small", { class: "muted" }, t("ad.ous_none"))]));
+  drawOus();
+  const ouBtn = h("button", { class: "btn", disabled: readOnly() || !ad.directory, onclick: () => ouDialog(ous, ad.base_dn) }, t("ad.ous_pick"));
+
+  card.append(...[h("h2", { style: "margin-bottom:6px" }, t("ad.title")),
+    h("p", { class: "muted small", style: "margin-top:0" }, t("ad.text"), " ",
+      h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("ad"); } }, t("ad.manual"))),
+    fromEnv ? h("div", { class: "note info" }, t("ad.from_env")) : null,
+    field(t("ad.hosts"), hosts, t("ad.hosts_hint")),
+    h("div", { class: "grid2" }, field(t("ad.mode"), mode, t("ad.mode_hint")), field(t("ad.domain"), domain)),
+    field(t("ad.base"), base, t("ad.base_hint")),
+    verify.el, caRow,
+    h("div", { class: "grid2" }, field(t("ad.user"), user, t("ad.user_hint")), field(t("ad.pw"), pw)),
+    field(t("ad.group"), group, t("ad.group_hint")),
+    h("div", { class: "row" }, save, testBtn, del), result,
+    h("h3", { style: "margin:22px 0 4px;font-size:15px" }, t("ad.ous")),
+    h("p", { class: "muted small", style: "margin:0" }, t("ad.ous_text")), ouList, ouBtn].filter(Boolean));
+  showTls();
+  return card;
+}
+
+/* Choosing OUs: a tree that loads each level when it is opened; ticked OUs are searched (with all below). */
+function ouDialog(current, baseDn) {
+  const chosen = new Set(current.map(x => x.toLowerCase()));
+  const original = new Map(current.map(x => [x.toLowerCase(), x]));
+  const node = (dn, name, desc) => {
+    const box = h("input", { type: "checkbox", value: dn });
+    box.checked = chosen.has(dn.toLowerCase());
+    box.addEventListener("change", () => { box.checked ? (chosen.add(dn.toLowerCase()), original.set(dn.toLowerCase(), dn)) : chosen.delete(dn.toLowerCase()); });
+    const kids = h("div", { class: "ou-kids" });
+    let loaded = false;
+    const toggle = h("button", { class: "btn icon small ou-toggle", "aria-expanded": "false", "aria-label": t("ad.ous_open") }, "▸");
+    toggle.addEventListener("click", async () => {
+      const open = toggle.getAttribute("aria-expanded") !== "true";
+      toggle.setAttribute("aria-expanded", String(open)); toggle.textContent = open ? "▾" : "▸";
+      kids.style.display = open ? "" : "none";
+      if (open && !loaded) {
+        loaded = true;
+        kids.replaceChildren(h("small", { class: "muted" }, t("common.loading")));
+        try {
+          const r = await api("GET", "/api/ad/ous?parent=" + encodeURIComponent(dn));
+          kids.replaceChildren(...(r.ous.length ? r.ous.map(o => node(o.dn, o.name, o.description)) : [h("small", { class: "muted" }, t("ad.ous_empty"))]));
+        } catch (e) { kids.replaceChildren(h("small", { class: "bad" }, e.message)); loaded = false; }
+      }
+    });
+    kids.style.display = "none";
+    return h("div", { class: "ou-node" }, h("div", { class: "ou-line" }, toggle,
+      h("label", {}, box, h("span", {}, name), desc ? h("small", { class: "muted" }, " – " + desc) : null)), kids);
+  };
+  const tree = h("div", { class: "ou-tree" }, node(baseDn, baseDn, ""));
+  const save = h("button", { class: "btn primary" }, t("common.save"));
+  const d = dialog(t("ad.ous_pick"), [h("p", { class: "muted small", style: "margin-top:0" }, t("ad.ous_dialog")), tree],
+    [h("button", { class: "btn", onclick: () => d.close() }, t("common.cancel")), save]);
+  tree.querySelector(".ou-toggle").click();
+  save.addEventListener("click", () => busy(save, async () => {
+    try {
+      await api("PUT", "/api/ad/ous", { ous: [...chosen].map(k => original.get(k) || k) });
+      toast(t("ad.ous_saved")); d.close(); go("settings");
+    } catch (e) { toast(e.message, true); }
+  }));
 }
 
 /* Diagnostics: findings at a glance and the anonymized diagnostic package. The check runs after the
@@ -1582,7 +1786,9 @@ function showCode(code, self) {
 /* The manual (app/static/help/manual.<lang>.md), the same text as the PDF */
 const HELP_TOPICS = { redundancy: { de: "redundanz-zwei-server", en: "redundancy-two-servers" },
   diagnose: { de: "diagnose", en: "diagnostics" },
-  groups: { de: "drucker-nach-ad-gruppen-verteilen", en: "deploying-printers-by-ad-group" } };
+  groups: { de: "drucker-nach-ad-gruppen-verteilen", en: "deploying-printers-by-ad-group" },
+  ad: { de: "active-directory", en: "active-directory" },
+  gpo: { de: "verteilung-per-gruppenrichtlinie", en: "deployment-by-group-policy" } };
 const HELP_PDF = { de: "SpoolCenter-Handbuch.pdf", en: "SpoolCenter-Manual.pdf" };
 
 function assetVersion() {

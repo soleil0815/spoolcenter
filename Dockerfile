@@ -18,6 +18,8 @@ RUN apt-get update \
         avahi-daemon dbus libnss-mdns \
         keepalived iproute2 iputils-arping \
         python3 python3-venv \
+        # Active Directory with Kerberos (signed and sealed, no certificate needed): kinit, ldapsearch
+        krb5-user ldap-utils libsasl2-modules-gssapi-mit \
         ca-certificates openssl tzdata \
  && rm -rf /var/lib/apt/lists/* \
  # The ssl-cert package ships the same "snakeoil" key pair in every image; nothing here uses it

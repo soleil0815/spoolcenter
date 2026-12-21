@@ -638,3 +638,24 @@ def test_mirror_takes_the_ad_groups_and_the_outside_choice(app_main, monkeypatch
         p.pop("groups")
     assert {r["name"]: r["action"] for r in main.mirror(snap)} == {"lab": "changed", "new": "changed"}
     assert main.DB.queue_groups("lab") == [] and main.DB.queue_groups("new") == []
+
+
+def test_mirror_takes_the_ad_settings_with_the_sealed_password(app_main, monkeypatch):
+    main = app_main
+    monkeypatch.setattr(main, "CUPS", FakeCups([]))
+    key = b"p" * 32
+    ad = {"hosts": ["dc1.firma.local"], "mode": "kerberos", "domain": "firma.local", "base_dn": "DC=firma,DC=local",
+          "verify": True, "admin_group": "Druck-Admins", "bind_user": "svc", "rev": 3, "bind_password_set": True,
+          "ca_pem": "", "bind_password_sealed": cluster.seal(key, "Svc-Passw0rt!")}
+    snap = {"format": "spoolcenter-backup", "version": 1, "settings": {}, "printers": [], "templates": [], "ad": ad}
+    main.mirror(snap, key)
+    got = main.DB.get_internal("ad")
+    assert got["bind_password"] == "Svc-Passw0rt!" and got["mode"] == "kerberos" and got["rev"] == 3
+    own = main.config_snapshot()["ad"]
+    assert "bind_password" not in own and "Svc-Passw0rt" not in str(own) and own["bind_password_set"] is True
+    # a master without AD settings (removed there): removed here too; an older master sends no "ad": kept
+    main.mirror({**snap, "ad": None}, key)
+    assert not main.DB.get_internal("ad").get("hosts")
+    main.mirror({**snap, "ad": ad}, key)
+    main.mirror({k: v for k, v in snap.items() if k != "ad"}, key)
+    assert main.DB.get_internal("ad").get("hosts") == ["dc1.firma.local"]

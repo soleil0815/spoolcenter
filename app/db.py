@@ -63,6 +63,7 @@ _MIGRATIONS = [
 DEFAULT_SETTINGS: dict[str, Any] = {
     "public_host": "",        # address clients use to reach this server
     "hide_job_names": True,   # hide document names in jobs and log
+    "group_ous": [],          # OUs (DNs) with the AD groups for printers; [] = the whole domain
 }
 
 
