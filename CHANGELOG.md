@@ -6,6 +6,27 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Deployment by Group Policy: an ADMX template (German and English) and a fixed agent script, downloaded
+  once under Deployment (and attached to each release). In a GPO: the Spool Center server and a list
+  queue → AD groups that adds up over several GPOs, or "all shared printers" with the AD groups from Spool
+  Center; a default printer in the user part. The agent runs as SYSTEM at start-up and every 30 minutes
+  (scheduled task), sets up what is assigned and removes what it set up itself and is no longer assigned;
+  without a domain controller or without the server it removes nothing for that reason. It takes over
+  printers of the generated script, keeps its copy and logs where only administrators write, and uses
+  only what Constrained Language Mode allows. Spool Center serves the list of shared printers for it at
+  /deploy/printers.json (read-only, also over plain HTTP – nothing else is answered that way).
+- Active Directory in the web interface (Settings → Active Directory): domain controllers, connection,
+  service account, admin group, own CA; the .env keeps working and wins when LDAP_URL is set. New
+  connection "Kerberos" for domain controllers without a certificate: LDAP signed and sealed like on
+  Windows (kinit, ldapsearch in the image). Settings go to the partner server, the password sealed with
+  the pairing key; the backup file has no password.
+- AD groups from the directory: choose the OUs with printer groups (a tree with ticks, several OUs for
+  setups where every admin or client has their own), then pick groups at the printer with a search
+  field instead of typing them.
+- Fixed: signing in with an Active Directory account never worked – the connection check took the
+  missing return value of ldap3's open() for a failure. Now tested against a real domain (Samba AD) with
+  LDAPS, StartTLS and Kerberos.
+- A plain HTTP connection let through for the health check now reaches nothing else.
 ## 0.12.0 – 2026-12-21
 
 - Printers by AD group: a printer can get AD groups (Edit → AD groups). The Windows and Mac scripts then

@@ -10,7 +10,9 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import socket
+import ssl
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -25,7 +27,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import cluster, config, device, diagnose, hostnames, ipp, macscript, tls, winscript
+from . import addir, cluster, config, device, diagnose, gpo, hostnames, ipp, macscript, tls, winscript
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, search_drivers
 from .db import Database
@@ -190,6 +192,20 @@ async def security_headers(request: Request, call_next):
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+# Without TLS on an HTTPS port only these are answered (app/serve.py lets the connection through):
+# the health check from the container itself and the printer list for the Group Policy agent
+PLAIN_PATHS = {"/healthz", "/deploy/printers.json"}
+
+
+@app.middleware("http")
+async def plain_only_for_public_paths(request: Request, call_next):
+    """A plain connection let through for one of PLAIN_PATHS must not reach anything else (keep-alive:
+    later requests on the same connection)."""
+    if CFG.web_https and request.url.scheme != "https" and request.url.path not in PLAIN_PATHS:
+        return PlainTextResponse("Use https://\n", status_code=403)
+    return await call_next(request)
 
 
 @app.exception_handler(AppError)
@@ -371,7 +387,7 @@ def state(request: Request) -> dict[str, Any]:
         "user": s.username if s else None,
         "source": s.source if s else None,
         "csrf": s.csrf if s else None,
-        "ldap": CFG.ldap_enabled,
+        "ldap": ad_conf().login_enabled,
         "license": "AGPL-3.0-or-later",
         "source_url": CFG.source_url,
         "cluster": _cluster_brief() if s else None,
@@ -534,7 +550,7 @@ def _find(name: str) -> dict[str, Any]:
 def list_printers(request: Request, s: Session = Depends(session)) -> dict:
     printers = CUPS.printers()
     return {"printers": _enrich(printers, request), "public_host": public_host(request),
-            "cups_port": CFG.cups_port}
+            "cups_port": CFG.cups_port, "ad_directory": ad_conf().directory_enabled}
 
 
 class ProbeIn(BaseModel):
@@ -878,8 +894,151 @@ def get_settings(request: Request, s: Session = Depends(session)) -> dict:
     st = DB.get_settings()
     return {**st, "detected_host": public_host(request) if not st["public_host"] else "",
             "cups_port": CFG.cups_port, "web_port": CFG.web_port, "version": config.VERSION,
-            "ldap": {"enabled": CFG.ldap_enabled, "url": CFG.ldap_url, "group": CFG.ldap_admin_group},
+            "ldap": {"enabled": ad_conf().login_enabled, "url": ", ".join(ad_conf().hosts),
+                     "group": ad_conf().admin_group},
             "poll_interval": CFG.poll_interval, "source": s.source}
+
+
+# --- Active Directory: connection (web interface or .env), OUs with printer groups, group search ---
+
+def ad_conf() -> addir.ADConf:
+    return addir.current(CFG, DB)
+
+
+def _ad_view() -> dict[str, Any]:
+    conf = ad_conf()
+    return {**conf.public(), "usable": conf.usable, "login": conf.login_enabled,
+            "directory": conf.directory_enabled, "group_ous": DB.get_settings().get("group_ous") or [],
+            "kerberos_tools": bool(shutil.which("kinit") and shutil.which("ldapsearch"))}
+
+
+@app.get("/api/ad")
+def get_ad(s: Session = Depends(session)) -> dict:
+    return _ad_view()
+
+
+class AdIn(BaseModel):
+    hosts: str = Field(max_length=1000)
+    mode: str = Field(max_length=20)
+    domain: str = Field(default="", max_length=255)
+    base_dn: str = Field(default="", max_length=1000)
+    verify: bool = True
+    admin_group: str = Field(default="", max_length=500)
+    bind_user: str = Field(default="", max_length=256)
+    bind_password: str | None = Field(default=None, max_length=256)   # None = keep the stored one
+
+
+def _store_ad(data: dict[str, Any] | None) -> None:
+    old = DB.get_internal("ad")
+    rev = int(old.get("rev", 0)) if isinstance(old, dict) else 0
+    if data is None:
+        DB.set_internal("ad", {"rev": rev + 1})
+    else:
+        DB.set_internal("ad", {**data, "rev": rev + 1})
+    config_changed()
+
+
+@app.put("/api/ad")
+def put_ad(body: AdIn, s: Session = Depends(writable)) -> dict:
+    if CFG.ldap_url:
+        raise AppError("ad_env", status=409)
+    old = DB.get_internal("ad") if isinstance(DB.get_internal("ad"), dict) else {}
+    data = addir.clean(body.model_dump(), keep_password=str(old.get("bind_password") or ""))
+    _store_ad(data)
+    log.info("%s: Active Directory settings changed (%s, %s)", s.username, data["mode"], ", ".join(data["hosts"]))
+    return _ad_view()
+
+
+@app.delete("/api/ad")
+def delete_ad(s: Session = Depends(writable)) -> dict:
+    if CFG.ldap_url:
+        raise AppError("ad_env", status=409)
+    _store_ad(None)
+    try:
+        os.remove(os.path.join(CFG.data_dir, "ad-ca.pem"))
+    except OSError:
+        pass
+    log.info("%s: Active Directory settings removed", s.username)
+    return _ad_view()
+
+
+class AdCaIn(BaseModel):
+    pem: str = Field(max_length=200_000)
+
+
+@app.post("/api/ad/ca")
+def put_ad_ca(body: AdCaIn, s: Session = Depends(writable)) -> dict:
+    """Certificate of the own certificate authority, to check the domain controllers' certificates."""
+    if CFG.ldap_url:
+        raise AppError("ad_env", status=409)
+    pem = body.pem.strip()
+    blocks = re.findall(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----", pem)
+    if not blocks or len(blocks) > 20:
+        raise AppError("ad_ca_invalid")
+    text = "\n".join(blocks) + "\n"
+    try:
+        ssl.create_default_context(cadata=text)
+    except (ssl.SSLError, ValueError) as exc:
+        raise AppError("ad_ca_invalid") from exc
+    path = os.path.join(CFG.data_dir, "ad-ca.pem")
+    with open(path + ".tmp", "w", encoding="ascii") as f:
+        f.write(text)
+    os.chmod(path + ".tmp", 0o644)
+    os.replace(path + ".tmp", path)
+    _store_ad(DB.get_internal("ad") if isinstance(DB.get_internal("ad"), dict) and DB.get_internal("ad").get("hosts") else None)
+    log.info("%s: certificate authority for the Active Directory stored", s.username)
+    return _ad_view()
+
+
+@app.post("/api/ad/test")
+def test_ad(s: Session = Depends(session)) -> dict:
+    return addir.test(ad_conf())
+
+
+@app.get("/api/ad/ous")
+def ad_ous(parent: str = "", s: Session = Depends(session)) -> dict:
+    conf = ad_conf()
+    return {"parent": parent or conf.base_dn, "ous": addir.child_ous(conf, parent[:1000])}
+
+
+@app.get("/api/ad/groups")
+def ad_groups(q: str = "", s: Session = Depends(session)) -> dict:
+    return {"groups": addir.search_groups(ad_conf(), DB.get_settings().get("group_ous") or [], q[:100])}
+
+
+class GroupOusIn(BaseModel):
+    ous: list[str] = Field(default_factory=list, max_length=100)
+
+
+def _clean_ous(ous: list[Any], strict: bool = True) -> list[str]:
+    """Checked OU list. strict=False (backup, partner server): invalid entries are left out."""
+    conf = ad_conf()
+    out: list[str] = []
+    for dn in ous:
+        try:
+            if not isinstance(dn, str):
+                raise AppError("ad_dn_invalid")
+            dn = addir.check_dn(conf, dn) if conf.base_dn else addir.check_any_dn(dn.strip())
+        except AppError:
+            if strict:
+                raise
+            continue
+        if dn and dn.lower() not in (x.lower() for x in out):
+            out.append(dn)
+    if len(out) > addir.MAX_OUS:
+        if strict:
+            raise AppError("ad_too_many_ous", max=addir.MAX_OUS)
+        out = out[:addir.MAX_OUS]
+    return out
+
+
+@app.put("/api/ad/ous")
+def put_group_ous(body: GroupOusIn, s: Session = Depends(writable)) -> dict:
+    ous = _clean_ous(body.ous)
+    DB.set_setting("group_ous", ous)
+    config_changed()
+    log.info("%s: OUs for printer groups: %d", s.username, len(ous))
+    return {"ok": True, "ous": ous}
 
 
 # --- HTTPS certificate (per server, not copied to a partner: each has its own key) ---
@@ -928,6 +1087,32 @@ def put_settings(body: SettingsIn, s: Session = Depends(writable)) -> dict:
     config_changed()
     log.info("%s: settings changed", s.username)
     return {"ok": True}
+
+
+# --- deployment by Group Policy -------------------------------------------------------------------
+
+@app.get("/deploy/printers.json", include_in_schema=False)
+def deploy_printers() -> JSONResponse:
+    """For the Group Policy agent on the computers: the shared printers (display name, location, version,
+    AD groups). Read-only and without sign-in, also over plain HTTP – the same printers CUPS shows to
+    anyone in the network. The printer address itself comes from the policy, not from this list."""
+    out = []
+    for p in CUPS.printers():
+        if p["is_class"] or not p["shared"]:
+            continue
+        out.append({"queue": p["name"], "display": p["display"], "location": p["location"],
+                    "generation": DB.queue_generation(p["name"]), "groups": DB.queue_groups(p["name"])})
+    body = {"format": "spoolcenter-printers", "version": 1, "agent_version": gpo.AGENT_VERSION,
+            "printers": sorted(out, key=lambda x: x["queue"].lower())}
+    return JSONResponse(body, headers={"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"})
+
+
+@app.get("/api/gpo/package")
+def gpo_package(request: Request, s: Session = Depends(session)) -> Response:
+    """ADMX template (with German and English texts) and the agent, as a ZIP file."""
+    data = gpo.package(lang(request))
+    return Response(data, media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="spoolcenter-gpo-{gpo.AGENT_VERSION}.zip"'})
 
 
 # --- distribution ------------------------------------------------------------------------
@@ -1105,7 +1290,69 @@ def config_snapshot() -> dict[str, Any]:
         "settings": DB.get_settings(),
         "printers": entries,
         "templates": [{k: v for k, v in t.items() if k != "id"} for t in DB.templates()],
+        "ad": _ad_snapshot(),
     }
+
+
+def _ad_snapshot() -> dict[str, Any] | None:
+    """AD settings of the web interface, without the password (backup file); None: not set up here
+    (or in the .env, which stays on each server)."""
+    if CFG.ldap_url:
+        return None
+    raw = DB.get_internal("ad")
+    if not isinstance(raw, dict) or not raw.get("hosts"):
+        return None
+    out = {k: raw.get(k) for k in ("hosts", "mode", "domain", "base_dn", "verify", "admin_group", "bind_user", "rev")}
+    out["bind_password_set"] = bool(raw.get("bind_password"))
+    try:
+        with open(os.path.join(CFG.data_dir, "ad-ca.pem"), encoding="ascii") as f:
+            out["ca_pem"] = f.read()[:200_000]
+    except OSError:
+        out["ca_pem"] = ""
+    return out
+
+
+def _mirror_ad(ad: Any, key: bytes | None) -> None:
+    """Takes the partner's AD settings (the password comes sealed with the pairing key)."""
+    if CFG.ldap_url:
+        return    # the .env of this server wins
+    path = os.path.join(CFG.data_dir, "ad-ca.pem")
+    if not isinstance(ad, dict):
+        if isinstance(DB.get_internal("ad"), dict) and DB.get_internal("ad").get("hosts"):
+            DB.set_internal("ad", {"rev": int(ad.get("rev", 0)) if isinstance(ad, dict) else 0})
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        return
+    cur = DB.get_internal("ad") if isinstance(DB.get_internal("ad"), dict) else {}
+    password = ""
+    if key and isinstance(ad.get("bind_password_sealed"), str):
+        password = cluster.unseal(key, ad["bind_password_sealed"]) or ""
+    try:
+        data = addir.clean({**ad, "bind_password": password})
+    except AppError:
+        return
+    data["rev"] = ad.get("rev", 0)
+    if {k: cur.get(k) for k in data} != data:
+        DB.set_internal("ad", data)
+    pem = str(ad.get("ca_pem") or "")
+    have = ""
+    try:
+        with open(path, encoding="ascii") as f:
+            have = f.read()
+    except OSError:
+        pass
+    if pem != have:
+        if pem.startswith("-----BEGIN CERTIFICATE-----"):
+            with open(path + ".tmp", "w", encoding="ascii") as f:
+                f.write(pem)
+            os.replace(path + ".tmp", path)
+        elif not pem:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
 
 @app.get("/api/backup")
@@ -1174,6 +1421,10 @@ def _uri_parts(uri: str) -> tuple[str, str, int, str, bool]:
 def _apply_settings(st: dict[str, Any]) -> None:
     if isinstance(st.get("hide_job_names"), bool):
         DB.set_setting("hide_job_names", st["hide_job_names"])
+    if isinstance(st.get("group_ous"), list):
+        ous = _clean_ous(st["group_ous"], strict=False)
+        if ous != DB.get_settings().get("group_ous"):
+            DB.set_setting("group_ous", ous)
     if isinstance(st.get("public_host"), str):
         try:
             DB.set_setting("public_host", device.normalize_host(st["public_host"]) if st["public_host"] else "")
@@ -1496,6 +1747,10 @@ async def cluster_peer_snapshot(request: Request) -> Response:
     with MIRROR_LOCK:
         brief = _peer_brief(c)
         snap = config_snapshot()
+    if snap.get("ad"):
+        raw = DB.get_internal("ad")
+        if isinstance(raw, dict) and raw.get("bind_password"):
+            snap["ad"]["bind_password_sealed"] = cluster.seal(c.key, str(raw["bind_password"]))
     return _signed(c.key, nonce, {**brief, "snapshot": snap})
 
 
@@ -1572,7 +1827,7 @@ def _drop_partner(c: cluster.ClusterConfig, mode: str) -> None:
         SYNC.reset()
 
 
-def mirror(snap: dict[str, Any]) -> list[dict[str, Any]]:
+def mirror(snap: dict[str, Any], key: bytes | None = None) -> list[dict[str, Any]]:
     """Makes the local configuration equal to the partner's (printers, settings, templates)."""
     if snap.get("format") != "spoolcenter-backup" or snap.get("version") != 1:
         raise AppError("not_a_backup")
@@ -1602,6 +1857,8 @@ def mirror(snap: dict[str, Any]) -> list[dict[str, Any]]:
                            "message_de": exc.text("de")})
     _apply_settings(snap.get("settings") if isinstance(snap.get("settings"), dict) else {})
     _mirror_templates([t for t in snap.get("templates") or [] if isinstance(t, dict)])
+    if "ad" in snap:   # a partner of an older version sends no AD part: keep what is here
+        _mirror_ad(snap.get("ad"), key)
     return report
 
 
@@ -1740,7 +1997,7 @@ def cluster_sync_once(c: cluster.ClusterConfig) -> bool:
     with MIRROR_LOCK:
         if CLUSTER.get().key != c.key:
             return True  # pairing changed meanwhile
-        report = mirror(snapshot)
+        report = mirror(snapshot, c.key)
         errors = [r for r in report if r["action"] == "error"]
         if not errors:  # otherwise the next round tries again
             DB.set_internal("config_revision", rev)

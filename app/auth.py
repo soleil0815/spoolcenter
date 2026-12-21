@@ -9,11 +9,11 @@ import logging
 import os
 import re
 import secrets
-import ssl
 import threading
 import time
 from dataclasses import dataclass
 
+from . import addir
 from .config import Config
 from .db import Database
 from .i18n import AppError
@@ -213,7 +213,8 @@ class Auth:
             # The local admin is never handed to LDAP, even with a wrong password.
             return ("local", row["username"]) if verify_password(password, row["pw_hash"]) else None
         verify_password(password, _DUMMY_HASH)
-        if self.cfg.ldap_enabled and ldap_authenticate(self.cfg, username, password):
+        conf = addir.current(self.cfg, self.db)
+        if conf.login_enabled and addir.login(conf, username, password):
             return "ldap", username
         return None
 
@@ -246,7 +247,7 @@ class Auth:
         if now - row["last_seen"] > idle or now - row["created"] > 24 * 3600:
             self.destroy_session(token)
             return None
-        if row["source"] == "ldap" and not self.cfg.ldap_enabled:
+        if row["source"] == "ldap" and not addir.current(self.cfg, self.db).login_enabled:
             # AD sign-in switched off: its sessions end too
             self.destroy_session(token)
             return None
@@ -274,57 +275,5 @@ class Auth:
 # --- Active Directory ---------------------------------------------------------
 
 def ldap_authenticate(cfg: Config, username: str, password: str) -> bool:
-    """Binds as the user and checks membership in the admin group.
-
-    Nested groups count as well (LDAP_MATCHING_RULE_IN_CHAIN).
-    """
-    if not password:
-        return False  # an empty password means an anonymous bind, which always "succeeds"
-    try:
-        from ldap3 import NONE, SIMPLE, Connection, Server, Tls
-        from ldap3.utils.conv import escape_filter_chars
-    except ImportError:
-        log.error("ldap3 is missing")
-        return False
-
-    url = cfg.ldap_url
-    if not (url.lower().startswith("ldaps://") or cfg.ldap_starttls):
-        log.error("Refusing unencrypted LDAP: use ldaps:// in LDAP_URL or set LDAP_STARTTLS=true")
-        return False
-
-    if "@" in username:
-        upn = username
-    elif cfg.ldap_domain:
-        upn = f"{username}@{cfg.ldap_domain}"
-    else:
-        log.error("LDAP_DOMAIN is missing")
-        return False
-
-    tls = Tls(validate=ssl.CERT_REQUIRED if cfg.ldap_tls_verify else ssl.CERT_NONE,
-              ca_certs_file=cfg.ldap_ca_file or None)
-    server = Server(url, get_info=NONE, tls=tls, connect_timeout=5)
-    conn = Connection(server, user=upn, password=password, authentication=SIMPLE,
-                      receive_timeout=10, read_only=True, raise_exceptions=False)
-    try:
-        if not conn.open():
-            log.warning("LDAP server not reachable")
-            return False
-        if cfg.ldap_starttls and not url.lower().startswith("ldaps://"):
-            if not conn.start_tls():
-                log.warning("StartTLS failed")
-                return False
-        if not conn.bind():
-            return False
-        flt = ("(&(objectClass=user)(userPrincipalName={})"
-               "(memberOf:1.2.840.113556.1.4.1941:={}))").format(
-            escape_filter_chars(upn), escape_filter_chars(cfg.ldap_admin_group))
-        conn.search(cfg.ldap_base_dn, flt, attributes=["sAMAccountName"], size_limit=1)
-        return len(conn.entries) == 1
-    except Exception as exc:  # ldap3 raises many different exception types
-        log.warning("LDAP login failed: %s", type(exc).__name__)
-        return False
-    finally:
-        try:
-            conn.unbind()
-        except Exception:
-            pass
+    """Sign-in with the AD settings of the .env (see addir: also those of the web interface)."""
+    return addir.login(addir.current(cfg, None), username, password)

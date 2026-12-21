@@ -55,6 +55,39 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "queue_exists": ("A queue with this name already exists.", "Eine Warteschlange mit diesem Namen gibt es schon."),
     "queue_not_found": ("Queue not found.", "Warteschlange nicht gefunden."),
     "queue_missing": ("Queue {name} does not exist.", "Warteschlange {name} gibt es nicht."),
+    "ad_not_configured": ("The Active Directory is not set up, or without a service account (Settings → Active "
+                          "Directory).",
+                          "Das Active Directory ist nicht eingerichtet oder ohne Dienstkonto (Einstellungen → "
+                          "Active Directory)."),
+    "ad_unreachable": ("The Active Directory could not be reached.", "Das Active Directory ist nicht erreichbar."),
+    "ad_unencrypted": ("Only encrypted connections to the Active Directory: LDAPS, StartTLS or Kerberos.",
+                       "Nur verschlüsselte Verbindungen zum Active Directory: LDAPS, StartTLS oder Kerberos."),
+    "ad_bind_failed": ("The account could not sign in to the Active Directory (name or password wrong?).",
+                       "Das Konto konnte sich nicht am Active Directory anmelden (Name oder Passwort falsch?)."),
+    "ad_clock_skew": ("Kerberos refuses: the clock of this server differs from the domain controller by more than "
+                      "5 minutes.",
+                      "Kerberos lehnt ab: Die Uhr dieses Servers weicht um mehr als 5 Minuten vom "
+                      "Domänencontroller ab."),
+    "ad_kerberos_missing": ("Kerberos tools are missing in this image (kinit, ldapsearch).",
+                            "In diesem Image fehlen die Kerberos-Werkzeuge (kinit, ldapsearch)."),
+    "ad_kerberos_names": ("Kerberos needs the full names of the domain controllers (e.g. dc1.company.local), "
+                          "not IP addresses, and the domain.",
+                          "Kerberos braucht die vollen Namen der Domänencontroller (z. B. dc1.firma.local), "
+                          "keine IP-Adressen, und die Domäne."),
+    "ad_hosts_invalid": ("Enter one to ten domain controllers (names or addresses, optionally with :port).",
+                         "Bitte einen bis zehn Domänencontroller eintragen (Namen oder Adressen, optional mit :Port)."),
+    "ad_mode_invalid": ("Choose LDAPS, StartTLS or Kerberos.", "Bitte LDAPS, StartTLS oder Kerberos wählen."),
+    "ad_domain_invalid": ("Enter the domain like company.local.", "Bitte die Domäne wie firma.local eintragen."),
+    "ad_env": ("The Active Directory is set up in the .env (LDAP_URL …); change it there.",
+               "Das Active Directory ist in der .env eingerichtet (LDAP_URL …); bitte dort ändern."),
+    "ad_ca_invalid": ("Not a certificate in PEM format (-----BEGIN CERTIFICATE-----).",
+                      "Kein Zertifikat im PEM-Format (-----BEGIN CERTIFICATE-----)."),
+    "ad_tls_untrusted": ("The certificate of the domain controller is not trusted: store the certificate of your "
+                         "certificate authority, or switch off the check.",
+                         "Dem Zertifikat des Domänencontrollers wird nicht vertraut: das Zertifikat eurer "
+                         "Zertifizierungsstelle hinterlegen oder die Prüfung abschalten."),
+    "ad_dn_invalid": ("Not an OU of this domain.", "Keine OU dieser Domäne."),
+    "ad_too_many_ous": ("At most {max} OUs.", "Höchstens {max} OUs."),
     "group_invalid": ("“{group}” is not a valid AD group name. Enter the group name only (pre-Windows 2000 "
                       "name, without domain), separated by commas; not allowed: \\ / \" [ ] : ; | = + * ? < > @",
                       "„{group}“ ist kein gültiger Name einer AD-Gruppe. Bitte nur den Gruppennamen eintragen "

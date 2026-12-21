@@ -77,7 +77,7 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Supply levels:** Toner, drum etc. appear as bars when the printer reports them via IPP. Spool Center queries them every five minutes (`POLL_INTERVAL` in `.env`).
 
-**AD groups:** When adding a printer and under **Edit …**, a printer can get AD groups. Empty means: the printer is for all computers. Otherwise the scripts under **Deployment** only set it up on computers that are in one of these groups – see *Deploying printers by AD group*.
+**AD groups:** When adding a printer and under **Edit …**, a printer can get AD groups. Empty means: the printer is for all computers. Otherwise the scripts under **Deployment** and the Group Policy agent only set it up on computers that are in one of these groups – see *Deploying printers by AD group*. With a service account set up (*Active Directory*), you pick the groups from the directory instead of typing them.
 
 **Many printers:** From nine printers on, a search field appears above the overview. It searches name, queue, model, driver, location, address and AD groups; with several words, all must match. Next to it you switch between **Cards** and the compact **List** (one line per printer, with the sharing switch and the menu); the browser remembers the choice. Beyond 48 cards or 100 lines, the overview has pages.
 
@@ -202,6 +202,37 @@ sh spoolcenter-NAME.sh --check                      # Mac
 
 **Notes:** On Windows, the script looks for the groups in the computer's domain; groups from other domains of a forest do not count. The **default printer** should be one that all recipients of the script get – otherwise the user script reports it missing on computers without it. The log on the client says for every printer whether it is assigned ("NOT ASSIGNED: … (AD groups: …)").
 
+## Deployment by Group Policy
+
+Like the printer deployment of Group Policy Preferences used to be, just for IPP printers: you download an administrative template (ADMX) and a fixed **agent** **once**. After that you only maintain printers in Spool Center and assignments in Group Policy – no script has to be created or distributed again when printers are added or removed.
+
+**Set up once:**
+
+1. Under **Deployment → Windows: Group Policy**, download **Template and agent (ZIP)** (or from the release page on GitHub).
+2. Copy the folder `PolicyDefinitions` from the ZIP into the central store of the domain: `\\company.local\SYSVOL\company.local\Policies\PolicyDefinitions`.
+3. In a GPO that applies to the computers: **Computer Configuration → Policies → Windows Settings → Scripts → Startup**, tab **PowerShell Scripts**: `spoolcenter-agent.ps1`.
+4. **Computer Configuration → Policies → Administrative Templates → Spool Center → Spool Center server**: enable it and enter the address the computers print to – with redundancy, the shared name.
+
+**Assigning printers** – **Spool Center → Printers**: on the left the **queue name** (listed in the table under Deployment), on the right **AD groups**, separated by commas. A computer gets the printer if its computer account is in one of the groups, nested groups included. Right side empty: the AD groups set at the printer in Spool Center count; if there are none either, every computer this GPO applies to gets the printer. The lists of several GPOs **add up** – one GPO per department, client or admin is fine. If the same queue is in two GPOs, the one applied last wins.
+
+**Even simpler:** tick **All shared printers** in **Spool Center server**. Then every shared printer counts, with the AD groups from Spool Center, and you maintain the assignment only in Spool Center or through group membership.
+
+**Default printer:** **User Configuration → … → Spool Center → Default printer**: the queue name. It is set at every sign-in – handy e.g. at a doctor's desk with a laser, a dot-matrix and a label printer. The printer must be assigned to the computer.
+
+**What the agent does:**
+
+- At computer start-up it copies itself to `%ProgramFiles%\Spool Center` (only administrators may write there) and creates two scheduled tasks under **Task Scheduler → Spool Center**: **Printers** runs as SYSTEM at start-up and then every 30 minutes (adjustable under **Interval**), **Default printer** at every sign-in in the user's context. A new agent version in the GPO is taken over at the next start by itself.
+- On every run it reads the policy, fetches the shared printers from Spool Center (`http://SERVER:8631/deploy/printers.json`: display name, location, version, AD groups) and asks for the AD groups of the computer account. What is assigned, it sets up; what it set up itself and is no longer assigned, it removes. A computer you add to a group or take out of one gets or loses the printer at the latest after the next Group Policy refresh plus the interval – without a restart.
+- **Without a policy nothing happens;** if the GPO is removed, it removes its printers. Without a domain controller (e.g. VPN not up yet) it takes the last known groups and removes nothing because of groups. If Spool Center cannot be reached, it takes the list it fetched last and removes nothing the server would have to confirm.
+- Printers already set up by the script from *Deployment for Windows* are **taken over**; other printers with the same name are never touched.
+- Log: `%SystemRoot%\Logs\SpoolCenter\agent.log`. Test without changes: `powershell -File spoolcenter-agent.ps1 -Check`. Remove everything again (the agent's printers, tasks, files): `-Uninstall` as administrator.
+
+**More settings in Spool Center server:** **Print port** (usually 631), **Encrypted (IPPS)** – needs a certificate the computers trust –, **Address of the printer list** if Spool Center cannot be reached at `http://SERVER:8631` (e.g. behind a reverse proxy).
+
+**The printer list** can be fetched without signing in and also over plain HTTP, so the computers can read it with a self-signed certificate too. It only holds shared printers – the same ones CUPS shows in the network anyway – and their AD groups. The agent builds a printer's address from the policy, so the list cannot redirect it to another server. Over such a plain connection Spool Center answers nothing else.
+
+**Notes:** The agent only uses what is allowed in Constrained Language Mode as well (AppLocker, App Control). With the execution policy `AllSigned`, sign the agent with your own code signing certificate. Do check once in your own domain whether Windows removes values of a list that adds up when a GPO no longer applies (`gpupdate /force`, then `-Check`).
+
 ## Settings
 
 **Server address for clients:** host name or IP under which Windows computers and Macs reach this server. It is used in the printer addresses and in the Windows and Mac scripts. Empty means: the address from the browser – or, with redundancy, the shared address.
@@ -263,16 +294,39 @@ Certificate and key are in `data/app/tls` (readable only by Spool Center).
 
 ## Active Directory
 
-With Active Directory, all members of a group sign in with their Windows account (nested groups included). In `.env`:
+Connecting Active Directory is optional – without it you sign in with the local admin, and everything else works the same. With it
+
+- the members of an **admin group** sign in with their Windows account (nested groups count; the local admin stays as an emergency login),
+- the **AD groups** of a printer can be picked from the directory instead of typed – this needs a **service account**.
+
+Everything is set up under **Settings → Active Directory**:
+
+- **Domain controllers:** names (or addresses), several separated by commas; the first one that answers is used.
+- **Connection** – always encrypted, passwords never cross the network in clear text:
+  - **LDAPS (port 636)** or **StartTLS (port 389):** the domain controllers need a certificate. If it comes from your own certificate authority, store its certificate with **Certificate of your CA …** (PEM). The check can be switched off, but is then no longer protected against a wrong server.
+  - **Kerberos (port 389, no certificate):** for domains whose domain controllers have no certificate. Like on Windows, the connection is signed and sealed with Kerberos (at least 56-bit encryption, usually 256). Requirements: the **full names** of the domain controllers (`dc1.company.local`, no IP addresses), the **domain**, ports 88 (Kerberos) and 389 reachable, and the server's clock may differ by at most 5 minutes.
+- **Domain** and **base DN** (empty: made from the domain, `DC=company,DC=local`).
+- **Service account** and **password:** an ordinary domain account without special rights that only reads, e.g. `svc-spoolcenter`. The password is never shown again; leaving it empty keeps the stored one.
+- **Admin group** (optional): name or DN. Empty: no sign-in with AD accounts.
+
+**Test connection** signs in with the service account and looks for the domain and the admin group.
+
+**OUs with printer groups:** With **Choose OUs …** you tick, in the tree of the domain, the OUs that hold your printer groups – one for all, or several, e.g. when every admin or client has their own OU. The chosen OUs are searched with everything below; with none chosen, the whole domain. At the printer under **Edit …** there is then a search field with suggestions instead of the text field; a group that is not found can still be added with Enter and is marked.
+
+**Redundancy:** the settings go to the passive server as well; the service account's password is encrypted with the pairing key on the way. It is not in the backup file.
+
+**Alternatively in `.env`** (as before version 0.13): if `LDAP_URL` is set there, `.env` counts and the web interface only shows the values.
 
 ```env
-LDAP_URL=ldaps://dc1.example.local
-LDAP_DOMAIN=example.local
-LDAP_BASE_DN=DC=example,DC=local
-LDAP_ADMIN_GROUP=CN=Print-Admins,OU=Groups,DC=example,DC=local
+LDAP_URL=ldaps://dc1.company.local
+LDAP_DOMAIN=company.local
+LDAP_BASE_DN=DC=company,DC=local
+LDAP_ADMIN_GROUP=CN=Print Admins,OU=Groups,DC=company,DC=local
+LDAP_BIND_USER=svc-spoolcenter
+LDAP_BIND_PASSWORD=…
 ```
 
-Passwords only travel encrypted to the domain controller (`ldaps://` or `LDAP_STARTTLS=true`). With your own certificate authority, put the CA file into `data/` and set `LDAP_CA_FILE=/data/company-ca.pem`.
+Without a certificate: `LDAP_URL=ldap://dc1.company.local` and `LDAP_KERBEROS=true`. With StartTLS: `LDAP_STARTTLS=true`. Own certificate authority: put the CA file under `data/` and set `LDAP_CA_FILE=/data/company-ca.pem`. Spool Center refuses plain `ldap://` without StartTLS or Kerberos.
 
 ## Backup
 
@@ -379,7 +433,7 @@ If the partner cannot be reached when you remove the pairing, Spool Center tells
 | Copied to the passive server | Separate on each server |
 |---|---|
 | Printers: address, driver, name, location, AD groups, sharing, defaults (tray, paper, duplex, colour), paused / not accepting jobs | Admin account and password – best use the same password on both servers |
-| Settings (address for clients, hide document names) | Active Directory and all values of `.env` |
+| Settings (address for clients, hide document names, OUs with printer groups) and Active Directory from the web interface (service account password encrypted) | All values of `.env`, also an Active Directory set there |
 | Templates for the deployment scripts (Windows and Mac) | Sign-ins: after a switch you sign in again |
 | | Print jobs, log, supply levels (each server queries the printers itself) |
 

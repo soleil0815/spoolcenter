@@ -1,0 +1,305 @@
+"""The Group Policy agent, run in PowerShell (pwsh) against stand-ins for the registry, the printer
+classes, reg.exe/schtasks, the server's printer list and the AD lookup.
+
+Skipped when pwsh is missing (it is on the GitHub runners); CI sets REQUIRE_PWSH=1.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+
+import pytest
+
+from app import gpo
+
+PWSH = shutil.which("pwsh")
+pytestmark = pytest.mark.skipif(not PWSH and os.environ.get("REQUIRE_PWSH") != "1", reason="pwsh not installed")
+
+HARNESS = r"""
+param([string]$Script, [string]$StateFile, [switch]$Check, [switch]$UserDefault, [switch]$Uninstall)
+$ErrorActionPreference = 'Stop'
+$S = Microsoft.PowerShell.Management\Get-Content -Raw -Path $StateFile | ConvertFrom-Json -AsHashtable
+$global:Printers = [System.Collections.ArrayList]@($S.printers)
+$global:Reg = $S.reg
+$global:Files = $S.files
+$global:Calls = [System.Collections.ArrayList]::new()
+
+function Join-Path { "$($args[0])\$($args[1])" }
+function Add-Content { }
+function Get-CimInstance {
+    param([string]$ClassName)
+    foreach ($n in @($global:Printers)) { [pscustomobject]@{ Name = $n } }
+}
+function Invoke-CimMethod {
+    param($Namespace, $ClassName, $MethodName, $Arguments)
+    if ($MethodName -eq 'SetDefaultPrinter') { foreach ($o in $input) { $null = $global:Calls.Add("default $($o.Name)") }; return }
+    $null = $global:Printers.Add($Arguments.Name)
+    $null = $global:Calls.Add("add $($Arguments.Name) $($Arguments.IppURL)")
+}
+function Remove-CimInstance {
+    foreach ($o in $input) { $global:Printers.Remove($o.Name); $null = $global:Calls.Add("remove $($o.Name)") }
+}
+function Test-Path { param([string]$Path, [string]$LiteralPath) $P = if ($LiteralPath) { $LiteralPath } else { $Path }; $global:Reg.ContainsKey($P) -or $global:Files.ContainsKey($P) }
+function New-Item {
+    param([string]$Path, [string]$Name, [string]$ItemType)
+    if ($ItemType) { return }
+    $Full = if ($Name) { "$Path\$Name" } else { $Path }
+    if (-not $global:Reg.ContainsKey($Full)) { $global:Reg[$Full] = @{} }
+    [pscustomobject]@{ PSPath = $Full }
+}
+function New-ItemProperty { param([string]$Path, [string]$LiteralPath, [string]$Name, $Value)
+    $P = if ($LiteralPath) { $LiteralPath } else { $Path }; $global:Reg[$P][$Name] = "$Value" }
+function Set-ItemProperty { param([string]$Path, [string]$Name, $Value) $null = $global:Calls.Add("set $Name") }
+function Get-ItemProperty {
+    param([string]$Path, [string]$LiteralPath, [string]$Name)
+    $P = if ($LiteralPath) { $LiteralPath } else { $Path }
+    if (-not $global:Reg.ContainsKey($P)) { return }
+    if ($Name -and -not $global:Reg[$P].ContainsKey($Name)) { return }
+    [pscustomobject]$global:Reg[$P]
+}
+function Get-ChildItem {
+    param([string]$Path)
+    foreach ($k in @($global:Reg.Keys)) {
+        if ($k.StartsWith("$Path\") -and -not $k.Substring($Path.Length + 1).Contains('\')) {
+            [pscustomobject]@{ PSChildName = $k.Substring($Path.Length + 1); PSPath = $k }
+        }
+    }
+}
+function Remove-Item {
+    param([string]$LiteralPath)
+    foreach ($k in @($global:Reg.Keys)) { if ($k -eq $LiteralPath -or $k.StartsWith("$LiteralPath\")) { $global:Reg.Remove($k) } }
+    foreach ($k in @($global:Files.Keys)) { if ($k -eq $LiteralPath -or $k.StartsWith("$LiteralPath\")) { $global:Files.Remove($k) } }
+}
+function Copy-Item { param([string]$LiteralPath, [string]$Destination) $global:Files[$Destination] = 'agent'; $null = $global:Calls.Add('copy') }
+function Get-FileHash { param([string]$LiteralPath) [pscustomobject]@{ Hash = 'same agent' } }
+function Set-Content { param([string]$Path, $Value) $global:Files[$Path] = "$Value" }
+function Get-Content { param([string]$Path) $global:Files[$Path] }
+function Get-Item { param([string]$LiteralPath) [pscustomobject]@{ LastWriteTime = [datetime]'2026-12-01 08:00' } }
+function Start-Sleep { }
+
+$Out = & $Script -Check:$Check -UserDefault:$UserDefault -Uninstall:$Uninstall
+$Code = $LASTEXITCODE
+@{ printers = @($global:Printers); reg = $global:Reg; files = $global:Files; calls = @($global:Calls); out = @($Out); code = $Code } |
+    ConvertTo-Json -Depth 6 | Microsoft.PowerShell.Utility\Out-File -FilePath $StateFile -Encoding utf8
+"""
+
+STUBS = {
+    "Read-PolicyList": """function Read-PolicyList {
+    $Out = @{}
+    if ($env:T_LIST) { ($env:T_LIST | ConvertFrom-Json -AsHashtable).GetEnumerator() | ForEach-Object { $Out[$_.Key] = "$($_.Value)" } }
+    return $Out
+}
+""",
+    "Get-ComputerGroups": """function Get-ComputerGroups {
+    if ($env:T_DC -eq '0') { throw 'no domain controller' }
+    return @($env:T_GROUPS -split ',' | Where-Object { $_ })
+}
+""",
+    "Get-ServerPrinters": """function Get-ServerPrinters([string]$Url) {
+    $null = $global:Calls.Add("fetch $Url")
+    if ($env:T_SERVER -eq '0') { throw 'Unable to connect' }
+    return ($env:T_INFO | ConvertFrom-Json)
+}
+""",
+    "Register-Tasks": """function Register-Tasks([int]$Minutes) { $null = $global:Calls.Add("tasks $Minutes") }
+""",
+    "Remove-Tasks": """function Remove-Tasks { $null = $global:Calls.Add('tasks removed') }
+""",
+}
+
+POLICY = "HKLM:\\SOFTWARE\\Policies\\SpoolCenter"
+MANAGED = "HKLM:\\SOFTWARE\\SpoolCenter\\Agent\\Printers"
+
+INFO = {"format": "spoolcenter-printers", "version": 1, "agent_version": 1, "printers": [
+    {"queue": "lab", "display": "Labor", "location": "1. OG", "generation": 1, "groups": []},
+    {"queue": "alle", "display": "Alle", "location": "", "generation": 2, "groups": []},
+    {"queue": "chef", "display": "Chef", "location": "", "generation": 1, "groups": ["GG-Chef"]},
+]}
+
+
+class Pc:
+    def __init__(self, tmp_path, lang="en"):
+        text = gpo.agent_script(lang)
+        for name, stub in STUBS.items():
+            text, n = re.subn(r"function %s\b.*?\n}\n" % re.escape(name), stub.replace("\\", "\\\\"), text, flags=re.S)
+            assert n == 1, name
+        self.script = tmp_path / "spoolcenter-agent.ps1"
+        self.script.write_text(text, encoding="utf-8-sig")
+        self.harness = tmp_path / "harness.ps1"
+        self.harness.write_text(HARNESS, encoding="utf-8")
+        self.state_file = tmp_path / "state.json"
+        self.state = {"printers": [], "reg": {}, "files": {}}
+
+    def policy(self, server="druck.firma.local", listed=None, all_shared=False, interval=None):
+        self.listed = listed or {}
+        if server is None:
+            self.state["reg"].pop(POLICY, None)
+            return
+        values = {"Server": server}
+        if all_shared:
+            values["AllShared"] = "1"
+        if interval:
+            values["Interval"] = str(interval)
+        self.state["reg"][POLICY] = values
+
+    def run(self, *args, groups="", dc=True, server=True, info=INFO, user_default=None):
+        reg = dict(self.state["reg"])
+        if user_default:
+            reg["HKCU:\\SOFTWARE\\Policies\\SpoolCenter"] = {"DefaultPrinter": user_default}
+        self.state_file.write_text(json.dumps({"printers": self.state["printers"], "reg": reg,
+                                               "files": self.state["files"]}))
+        env = dict(os.environ, T_LIST=json.dumps(getattr(self, "listed", {})), T_GROUPS=groups,
+                   T_DC="1" if dc else "0", T_SERVER="1" if server else "0", T_INFO=json.dumps(info))
+        cmd = [PWSH or "pwsh", "-NoProfile", "-NonInteractive", "-File", str(self.harness),
+               "-Script", str(self.script), "-StateFile", str(self.state_file)]
+        cmd += list(args)          # -Check, -UserDefault, -Uninstall
+        res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
+        assert res.returncode == 0, res.stdout + res.stderr
+        st = json.loads(self.state_file.read_text(encoding="utf-8-sig"))
+        st["printers"] = sorted(st["printers"] or [])
+        st["calls"] = st["calls"] or []
+        st["out"] = "\n".join(st["out"] or [])
+        st["reg"] = st["reg"] or {}
+        st["files"] = st["files"] or {}
+        st["reg"].pop("HKCU:\\SOFTWARE\\Policies\\SpoolCenter", None)
+        self.state = st
+        return st
+
+
+def test_without_policy_nothing_happens(tmp_path):
+    pc = Pc(tmp_path)
+    st = pc.run()
+    assert st["printers"] == [] and "No Spool Center policy" in st["out"], st["out"]
+    assert not [c for c in st["calls"] if c.startswith("fetch")]
+
+
+def test_list_with_groups_installs_the_agent_and_the_assigned_printers(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": "GG-Labor", "alle": "", "chef": ""})
+    st = pc.run(groups="gg-labor")
+    assert st["printers"] == ["Alle", "Labor"], st["out"]                      # chef: GG-Chef from Spool Center
+    assert "add Labor http://druck.firma.local:631/printers/lab" in st["calls"]
+    assert "fetch http://druck.firma.local:8631/deploy/printers.json" in st["calls"]
+    assert "copy" in st["calls"] and "tasks 30" in st["calls"]
+    assert st["reg"][MANAGED + "\\Labor"] == {"Entry": "http://druck.firma.local:631/printers/lab | 1", "Queue": "lab"}
+    assert "NOT ASSIGNED: chef (AD groups: GG-Chef)" in st["out"]
+    st = pc.run(groups="gg-labor")                                              # second run: nothing to do
+    assert "OK: Labor" in st["out"] and "copy" not in st["calls"] and not [c for c in st["calls"] if c.startswith("tasks")]
+
+
+def test_all_shared_takes_the_groups_from_spool_center_and_group_changes_move_printers(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": "GG-Labor"}, all_shared=True)
+    pc.run(groups="GG-Labor")
+    assert pc.state["printers"] == ["Alle", "Labor"]
+    st = pc.run(groups="GG-Chef")
+    assert st["printers"] == ["Alle", "Chef"], st["out"]
+    assert "REMOVED: Labor (this computer is in none of its AD groups)" in st["out"]
+
+
+def test_without_domain_controller_or_server_nothing_is_removed_for_that_reason(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": "GG-Labor", "alle": ""})
+    pc.run(groups="GG-Labor")
+    st = pc.run(dc=False, groups="")                                           # groups from the last run
+    assert st["printers"] == ["Alle", "Labor"] and "using the AD groups known since" in st["out"], st["out"]
+    pc.state["reg"]["HKLM:\\SOFTWARE\\SpoolCenter\\Agent"]["ComputerGroups"] = "GG-Other"
+    st = pc.run(dc=False)
+    assert st["printers"] == ["Alle", "Labor"], st["out"]                      # kept: groups not reliable
+    pc.state["files"]["\\Spool Center\\printers.json"] = json.dumps(INFO)
+    st = pc.run(server=False, groups="GG-Labor")
+    assert st["printers"] == ["Alle", "Labor"] and "Spool Center not reachable" in st["out"], st["out"]
+    pc.listed = {"alle": ""}                                                    # taken out of the policy
+    st = pc.run(server=False, groups="GG-Labor")
+    assert st["printers"] == ["Alle"] and "REMOVED: Labor (no longer in the policy)" in st["out"], st["out"]
+
+
+def test_no_list_known_and_server_unreachable_sets_up_nothing(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"alle": ""})
+    st = pc.run(server=False)
+    assert st["printers"] == [] and "no list known yet" in st["out"], st["out"]
+
+
+def test_policy_removed_removes_only_own_printers(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"alle": "", "lab": ""})
+    pc.state["printers"] = ["Fremd"]
+    pc.run()
+    assert pc.state["printers"] == ["Alle", "Fremd", "Labor"]
+    pc.policy(server=None)
+    st = pc.run()
+    assert st["printers"] == ["Fremd"], st["out"]
+    assert not [k for k in st["reg"] if k.startswith(MANAGED + "\\")]
+
+
+def test_takes_over_printers_of_the_generated_script_and_skips_foreign_ones(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"alle": "", "lab": ""})
+    pc.state["printers"] = ["Alle", "Labor"]
+    pc.state["reg"]["HKLM:\\SOFTWARE\\SpoolCenter\\Printers\\Alle"] = {"Entry": "Spool Center 192.0.2.5 | http://x:631/printers/alle"}
+    st = pc.run()
+    assert "TAKEN OVER: Alle" in st["out"] and "SKIPPED: Labor exists but does not belong" in st["out"], st["out"]
+    assert "HKLM:\\SOFTWARE\\SpoolCenter\\Printers\\Alle" not in st["reg"] and MANAGED + "\\Alle" in st["reg"]
+
+
+def test_rename_and_reread_on_the_server(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    pc.run()
+    info = json.loads(json.dumps(INFO))
+    info["printers"][0].update(display="Labor 2", generation=2)
+    st = pc.run(info=info)
+    assert st["printers"] == ["Labor 2"] and "REMOVED: Labor (renamed on the server)" in st["out"], st["out"]
+    info["printers"][0].update(generation=3)
+    st = pc.run(info=info)
+    assert "RENEW: Labor 2" in st["out"], st["out"]
+
+
+def test_check_changes_nothing(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": "GG-Labor", "alle": ""})
+    pc.run(groups="GG-Labor")
+    before = json.dumps(pc.state["reg"], sort_keys=True)
+    pc.listed = {"alle": ""}
+    st = pc.run("-Check", groups="GG-Labor")
+    assert st["printers"] == ["Alle", "Labor"] and json.dumps(st["reg"], sort_keys=True) == before
+    assert "CHECK ONLY" in st["out"] and "WOULD BE REMOVED: Labor (no longer in the policy)" in st["out"], st["out"]
+    assert not [c for c in st["calls"] if c.startswith(("add", "remove", "tasks", "copy"))]
+
+
+def test_interval_change_registers_the_tasks_again(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"alle": ""}, interval=60)
+    st = pc.run()
+    assert "tasks 60" in st["calls"]
+    pc.policy(listed={"alle": ""}, interval=60)
+    st = pc.run()
+    assert not [c for c in st["calls"] if c.startswith("tasks")]
+    pc.policy(listed={"alle": ""}, interval=3)                                   # out of range: 30
+    st = pc.run()
+    assert "tasks 30" in st["calls"]
+
+
+def test_default_printer_of_the_user_part(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    pc.run()
+    st = pc.run("-UserDefault", user_default="lab")
+    assert "default Labor" in st["calls"] and "set LegacyDefaultPrinterMode" in st["calls"], st["out"]
+    st = pc.run("-UserDefault", user_default="unknown")
+    assert not [c for c in st["calls"] if c.startswith("default")] and "is not set up" in st["out"]
+
+
+def test_uninstall_removes_printers_tasks_and_files(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"alle": ""})
+    pc.state["printers"] = ["Fremd"]
+    pc.run()
+    st = pc.run("-Uninstall")
+    assert st["printers"] == ["Fremd"] and "tasks removed" in st["calls"], st["out"]
+    assert not [k for k in st["reg"] if k.startswith("HKLM:\\SOFTWARE\\SpoolCenter\\Agent")]

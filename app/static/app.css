@@ -144,9 +144,9 @@ code, .mono { font-family: var(--mono); font-size: 13px; }
 .row.end { justify-content: flex-end; }
 .grow { flex: 1; }
 
-label.field { display: block; margin-bottom: 14px; }
-label.field > span { display: block; font-size: 13px; font-weight: 600; margin-bottom: 5px; }
-label.field > small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+label.field, div.field { display: block; margin-bottom: 14px; }
+label.field > span, div.field > span { display: block; font-size: 13px; font-weight: 600; margin-bottom: 5px; }
+label.field > small, div.field > small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 4px; }
 input[type=text], input[type=password], input[type=search], select, textarea {
   width: 100%; padding: 9px 11px; border-radius: 6px; border: 1px solid var(--control);
   background: var(--panel); color: var(--text); font: inherit;
@@ -358,3 +358,21 @@ textarea.code-box { width: 100%; resize: none; word-break: break-all; }
   .prow { grid-template-columns: 1fr auto; }
   .prow .chips, .prow > .pill, .prow .jobs { grid-column: 1 / -1; }
 }
+
+/* Active Directory: OU tree and group picker */
+.ou-tree { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+.ou-line { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.ou-line label { display: flex; align-items: center; gap: 8px; cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
+.ou-kids { margin-left: 26px; }
+.ou-toggle { width: 26px; min-width: 26px; height: 26px; padding: 0; }
+.gp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.gp-chips .pill { display: inline-flex; align-items: center; gap: 4px; }
+.gp-x { border: 0; background: none; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 2px; color: inherit; }
+.gp-list { display: grid; gap: 2px; max-height: 220px; overflow: auto; margin-top: 4px; }
+.gp-list:empty { display: none; }
+.gp-opt { text-align: left; border: 0; background: none; padding: 6px 8px; border-radius: 6px; cursor: pointer; color: var(--text); font: inherit; }
+.gp-opt:hover, .gp-opt:focus { background: var(--panel-2); outline: none; }
+.gp-opt small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.gp-empty { padding: 4px 8px; }
+.gpo-steps { padding-left: 20px; margin: 0 0 14px; display: grid; gap: 6px; }
+.deploy-section .tbl td code { white-space: nowrap; }

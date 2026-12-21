@@ -249,4 +249,29 @@ if not report["health"]["ok"] or report["processes"]["cupsd"] != 1 or report["pr
 if "Setup completed" not in z.read("log.txt").decode("utf-8"):
     sys.exit("FAIL: program log missing in the package")
 
+step("Group Policy: printer list for the agent (also over plain HTTP, nothing else), template package")
+import http.client
+plain = http.client.HTTPConnection(*host.split(":"), timeout=10)
+plain.request("GET", "/deploy/printers.json")
+r = plain.getresponse()
+listed = json.loads(r.read()) if r.status == 200 else {}
+if listed.get("format") != "spoolcenter-printers" or not any(p["queue"] == "ci-hp" for p in listed.get("printers", [])):
+    sys.exit(f"FAIL: plain printer list: {r.status} {listed}")
+plain.request("GET", "/api/state")          # the same plain connection must not reach anything else
+r = plain.getresponse()
+if r.status != 403:
+    sys.exit(f"FAIL: plain /api/state after the printer list: {r.status}")
+plain.close()
+req = urllib.request.Request(BASE + "/api/gpo/package", headers={"X-Lang": "de"})
+with opener.open(req, timeout=60) as resp:
+    z = zipfile.ZipFile(io.BytesIO(resp.read()))
+if "PolicyDefinitions/SpoolCenter.admx" not in z.namelist() or "LIESMICH.txt" not in z.namelist():
+    sys.exit(f"FAIL: Group Policy package: {z.namelist()}")
+
+step("Active Directory: Kerberos tools in the image, settings answer without a domain")
+ad = call("GET", "/api/ad")
+if not ad["kerberos_tools"] or ad["usable"]:
+    sys.exit(f"FAIL: /api/ad: {ad}")
+call("GET", "/api/ad/groups?q=x", expect=409)
+
 print("OK – smoke test passed")

@@ -223,10 +223,15 @@ jobs:
             echo
             echo "Image: \`${IMAGE}:${VERSION}\` (also \`${MINOR}\` and \`latest\`) for linux/amd64 and linux/arm64."
           } > "${RUNNER_TEMP}/release.md"
+          # Group Policy: ADMX template and agent (also downloadable in the web interface under Deployment)
+          for lang in en de; do
+            python3 -c "import sys; from app import gpo; sys.stdout.buffer.write(gpo.package('$lang'))" \
+              > "${RUNNER_TEMP}/spoolcenter-gpo-${lang}.zip"
+          done
           if gh release view "v${VERSION}" >/dev/null 2>&1; then
             echo "release page v${VERSION} exists already"
           else
             gh release create "v${VERSION}" --title "Spool Center ${VERSION}" --notes-file "${RUNNER_TEMP}/release.md" \
-              docker-compose.yml .env.example
+              docker-compose.yml .env.example "${RUNNER_TEMP}/spoolcenter-gpo-en.zip" "${RUNNER_TEMP}/spoolcenter-gpo-de.zip"
           fi
           echo "::notice title=Release::${VERSION} published"

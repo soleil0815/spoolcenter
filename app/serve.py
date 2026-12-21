@@ -39,6 +39,10 @@ MAX_PENDING = 256          # connections still waiting for their first byte
 # Such a request from this machine itself is therefore answered over plain HTTP; everything else
 # without TLS is still redirected.
 _PLAIN_HEALTH = re.compile(rb"(?:GET|HEAD) /healthz(?:[ ?])")
+# The printer list for the Group Policy agent (read-only, no sign-in, see app/main.py) – from anywhere:
+# the computers often cannot check the server's certificate (self-signed). The application answers
+# nothing else on such a plain connection.
+_PLAIN_PUBLIC = re.compile(rb"(?:GET|HEAD) /deploy/printers\.json(?:[ ?])")
 
 
 class _Listener:
@@ -96,14 +100,18 @@ class _Redirect(asyncio.Protocol):
 
 
 def _plain_health_check(conn: socket.socket) -> bool:
-    """A plain HTTP request for /healthz from this machine itself (see _PLAIN_HEALTH)."""
+    """A plain HTTP request for /healthz from this machine itself (see _PLAIN_HEALTH), or for the
+    printer list of the Group Policy agent from anywhere (_PLAIN_PUBLIC)."""
     try:
+        head = conn.recv(40, socket.MSG_PEEK)
+        if _PLAIN_PUBLIC.match(head):
+            return True
         peer = ipaddress.ip_address(conn.getpeername()[0])
         if isinstance(peer, ipaddress.IPv6Address) and peer.ipv4_mapped:
             peer = peer.ipv4_mapped
         if not peer.is_loopback:
             return False
-        return _PLAIN_HEALTH.match(conn.recv(16, socket.MSG_PEEK)) is not None
+        return _PLAIN_HEALTH.match(head) is not None
     except (OSError, ValueError):
         return False
 
