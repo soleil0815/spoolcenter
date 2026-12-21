@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.12.0 – 2026-12-21
+
 - Printers by AD group: a printer can get AD groups (Edit → AD groups). The Windows and Mac scripts then
   set it up only on computers whose computer account is in one of them, nested groups included – one
   script and one Group Policy for all computers instead of one per department. Groups are asked anew on
