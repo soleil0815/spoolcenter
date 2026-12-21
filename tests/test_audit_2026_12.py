@@ -323,7 +323,7 @@ def test_script_refuses_two_queues_with_the_same_display_name(monkeypatch):
     monkeypatch.setattr(main, "CUPS", SimpleNamespace(printers=lambda: [
         {"name": "kopierer-a", "display": "Kopierer", "location": "Haus A", "shared": True},
         {"name": "kopierer-b", "display": "kopierer", "location": "Haus B", "shared": True}]))
-    monkeypatch.setattr(main, "DB", SimpleNamespace(queue_generation=lambda n: 1, get_settings=lambda: {}))
+    monkeypatch.setattr(main, "DB", SimpleNamespace(queue_generation=lambda n: 1, queue_groups=lambda n: [], get_settings=lambda: {}))
     monkeypatch.setattr(main, "public_host", lambda request: "druck.firma.local")
     req = _request({})
     with pytest.raises(AppError) as e:
@@ -594,7 +594,7 @@ def test_mac_script_leaves_out_raw_queues(monkeypatch):
          "model": "Local Raw Printer"},
         {"name": "lab", "display": "Lab", "location": "", "shared": True, "device_uri": "ipp://192.0.2.6/ipp/print",
          "model": "Lab - IPP Everywhere"}]))
-    monkeypatch.setattr(main, "DB", SimpleNamespace(queue_generation=lambda n: 1, queue_meta=lambda n: None))
+    monkeypatch.setattr(main, "DB", SimpleNamespace(queue_generation=lambda n: 1, queue_groups=lambda n: [], queue_meta=lambda n: None))
     monkeypatch.setattr(main, "public_host", lambda request: "druck.firma.local")
     res = main.make_mac_script(main.ScriptIn(printers=["raw", "lab"], default="raw"), _request({}),
                                SimpleNamespace(username="admin"))
@@ -744,7 +744,7 @@ def test_renamed_queue_counts_on_from_a_deleted_one(tmp_path):
 
 def test_auto_refresh_redraws_and_gives_the_focus_back():
     js = _read("app/static/app.js")
-    assert "redrawKeepingFocus(list, data.printers.map(printerCard))" in js
+    assert "redrawKeepingFocus(list, part.map(printerView.list ? printerRow : printerCard))" in js
     assert "redrawKeepingFocus(body, data.jobs.map(" in js
     assert '"data-fk": "menu:" + p.name' in js
 

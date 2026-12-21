@@ -77,7 +77,11 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Supply levels:** Toner, drum etc. appear as bars when the printer reports them via IPP. Spool Center queries them every five minutes (`POLL_INTERVAL` in `.env`).
 
-**More actions** per printer: **Edit …** (display name, queue name, location, defaults, driver), **Print test page**, **Pause** and **Resume**, **Stop accepting jobs**, **Query supply levels now**, **Read printer again …**, move or cancel all jobs, **Delete …**. If a printer's name changes, the Windows script sets it up under the new name on its next run.
+**AD groups:** When adding a printer and under **Edit …**, a printer can get AD groups. Empty means: the printer is for all computers. Otherwise the scripts under **Deployment** only set it up on computers that are in one of these groups – see *Deploying printers by AD group*.
+
+**Many printers:** From nine printers on, a search field appears above the overview. It searches name, queue, model, driver, location, address and AD groups; with several words, all must match. Next to it you switch between **Cards** and the compact **List** (one line per printer, with the sharing switch and the menu); the browser remembers the choice. Beyond 48 cards or 100 lines, the overview has pages.
+
+**More actions** per printer: **Edit …** (display name, queue name, location, AD groups, defaults, driver), **Print test page**, **Pause** and **Resume**, **Stop accepting jobs**, **Query supply levels now**, **Read printer again …**, move or cancel all jobs, **Delete …**. If a printer's name changes, the Windows script sets it up under the new name on its next run.
 
 **Printer swapped:** If a new device gets the old one's address (other model, more trays …), choose **More actions → Read printer again …**. Driverless queues ask the device again, the others get a fresh description from their driver; defaults that still exist are kept. Then create the Windows scripts anew and deploy them: on their next run they set exactly this printer up once more on the computers, so that Windows knows the new trays and options – settings users made for this printer are reset. The same happens when you change a printer's driver.
 
@@ -155,7 +159,7 @@ Group Policy printer deployment does not know IPP printers. Spool Center therefo
 
 **Log on the client:** `%ProgramData%\SpoolCenter\deployment.log` (`verteilung.log` for scripts created in German).
 
-**Hardened PowerShell:** The scripts use no printer cmdlets, no COM objects and no .NET calls. They read, create and remove printers through the CIM classes `Win32_Printer` and `MSFT_Printer` and so leave no warnings (event 4104) in the PowerShell log. With the execution policy `AllSigned`, sign the scripts with your own code signing certificate. Scripts are created in the language of the web interface and saved as UTF-8 with BOM, so that Windows PowerShell 5.1 reads non-ASCII characters correctly.
+**Hardened PowerShell:** The scripts use no printer cmdlets, no COM objects and no .NET calls – except `[adsisearcher]` for the AD groups, which is allowed in *Constrained Language Mode* too (e.g. under AppLocker or App Control). They read, create and remove printers through the CIM classes `Win32_Printer` and `MSFT_Printer` and so leave no warnings (event 4104) in the PowerShell log. With the execution policy `AllSigned`, sign the scripts with your own code signing certificate. Scripts are created in the language of the web interface and saved as UTF-8 with BOM, so that Windows PowerShell 5.1 reads non-ASCII characters correctly.
 
 ## Deployment for the Mac
 
@@ -168,6 +172,35 @@ Under **Deployment → Mac** everything works as for Windows: load a template or
 - **Default printer:** is set for the whole Mac; each user can still choose another one.
 - **Log:** `/Library/Logs/SpoolCenter/deployment.log` (`verteilung.log` for scripts generated in German).
 - **iPhone and iPad** need none of this: they find shared printers via AirPrint by themselves.
+
+## Deploying printers by AD group
+
+With many printers, nobody wants to maintain a script and a Group Policy for every department. So **one** script can contain all printers, and every computer only takes the ones meant for it – like the item-level targeting of Group Policy Preferences, which does not exist for IPP printers.
+
+1. **Create groups:** security groups for computers in Active Directory, e.g. one per department (`GG-Print-Lab`) or one per printer following your naming scheme (`G93DD001`). The computers – not the users – become members; nested groups count.
+2. **Enter them at the printer:** under **Edit …** in the field **AD groups**, several separated by commas. Meant is the group name without domain (*pre-Windows 2000 name*). Left empty, the printer is for all computers.
+3. **One script for all:** under **Deployment**, tick all printers (with many printers, the filter field with **Tick all shown** helps), generate the script and use it in **one** Group Policy, e.g. linked to the domain or the computer OU – without security filtering. From then on, group membership alone decides who gets which printers.
+
+**What the script does on every run:**
+
+- It asks the domain controller which groups the **computer account** is in, nested ones included. As it asks anew each time, a change of membership needs no restart first – the next run is enough.
+- Printers without AD groups go to every computer. Printers with AD groups only to a computer that is in at least one of them (case does not matter).
+- If the computer is in none of the groups any more, the script removes the printer – but only a printer it set up itself.
+- **No domain controller reachable** (e.g. a laptop whose VPN is not up yet): the script takes the groups of the last successful run (stored under `HKLM\SOFTWARE\SpoolCenter`, value `ComputerGroups`, or on the Mac in `/Library/Application Support/SpoolCenter/computer-groups`) and **removes nothing** because of groups. If there was no successful run yet, it only sets up the printers without AD groups for now.
+- The primary group of the computer account (*Domain Computers*) does not count. For "all computers", just leave the field empty.
+
+**Computers outside the domain** (Entra ID / Intune only, Macs with MDM only) have no AD groups. So they only get the printers without AD groups – no device ever gets all printers by accident. If you deploy there with your own groups in Intune or your MDM solution, switch on **Computers outside the domain get all printers** under Deployment and assign the script there only to the right devices, e.g. one script per printer or department. The setting is saved with the template.
+
+**Macs in the domain:** A Mac bound to Active Directory reads the groups of its computer account with `dscl` (via `memberOf`, nested groups included) and otherwise behaves exactly like Windows.
+
+**Test first:** Both scripts have a check mode that changes nothing and needs no administrator rights. It shows the computer's groups and what the script would do:
+
+```sh
+powershell -File spoolcenter-NAME.ps1 -Check        # Windows (a downloaded file may first need Unblock-File)
+sh spoolcenter-NAME.sh --check                      # Mac
+```
+
+**Notes:** On Windows, the script looks for the groups in the computer's domain; groups from other domains of a forest do not count. The **default printer** should be one that all recipients of the script get – otherwise the user script reports it missing on computers without it. The log on the client says for every printer whether it is assigned ("NOT ASSIGNED: … (AD groups: …)").
 
 ## Settings
 
@@ -243,7 +276,7 @@ Passwords only travel encrypted to the domain controller (`ldaps://` or `LDAP_ST
 
 ## Backup
 
-Under **Settings → Backup**, **Download backup** saves printers, defaults, settings and templates as a JSON file – without passwords.
+Under **Settings → Backup**, **Download backup** saves printers (with their AD groups), defaults, settings and templates as a JSON file – without passwords.
 
 **Restore backup …** creates missing printers and templates; existing ones stay unchanged. Driverless printers must be reachable, because Spool Center queries them when creating them. The result shows what happened to each printer.
 
@@ -256,7 +289,7 @@ Under **Settings → Diagnostics** Spool Center checks itself and shows what is 
 **Download diagnostic package** creates a ZIP file to pass on when you need help:
 
 - `summary.txt` – findings and the most important facts, `diagnose.json` – all details (versions, services, health check, printers, jobs, certificate, redundancy, database, settings, `.env`), `log.txt` – the newest lines of the program log and of the container start.
-- **Anonymized:** IP addresses, host and domain names, e-mail addresses, AD paths and user names are replaced by placeholders such as `ip-2 (private)` or `host-1` – the same value always gets the same placeholder in the package, so connections stay visible. **Kept on purpose** are queue and display names of the printers, models, drivers and printer UUIDs. **Never included** are passwords, keys, pairing and setup code, document names, user names of print jobs and printer locations. Nothing is sent anywhere by itself.
+- **Anonymized:** IP addresses, host and domain names, e-mail addresses, AD paths and user names are replaced by placeholders such as `ip-2 (private)` or `host-1` – the same value always gets the same placeholder in the package, so connections stay visible. **Kept on purpose** are queue and display names of the printers, models, drivers and printer UUIDs. **Never included** are passwords, keys, pairing and setup code, document names, user names of print jobs, printer locations and their AD groups (only their number). Nothing is sent anywhere by itself.
 
 **Without the web interface** (e.g. when Docker reports the container as "unhealthy"):
 
@@ -345,9 +378,9 @@ If the partner cannot be reached when you remove the pairing, Spool Center tells
 
 | Copied to the passive server | Separate on each server |
 |---|---|
-| Printers: address, driver, name, location, sharing, defaults (tray, paper, duplex, colour), paused / not accepting jobs | Admin account and password – best use the same password on both servers |
+| Printers: address, driver, name, location, AD groups, sharing, defaults (tray, paper, duplex, colour), paused / not accepting jobs | Admin account and password – best use the same password on both servers |
 | Settings (address for clients, hide document names) | Active Directory and all values of `.env` |
-| Templates for the Windows scripts | Sign-ins: after a switch you sign in again |
+| Templates for the deployment scripts (Windows and Mac) | Sign-ins: after a switch you sign in again |
 | | Print jobs, log, supply levels (each server queries the printers itself) |
 
 If the passive server's configuration ever differs from the active one's (e.g. after a crash), it notices by itself and repairs it.

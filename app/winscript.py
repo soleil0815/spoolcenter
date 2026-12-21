@@ -6,6 +6,12 @@ printers. These scripts close that gap:
 * Main script: installs printers machine-wide. Meant as a computer startup
   script via GPO or as an Intune platform script (system context). It may run
   any number of times: existing printers stay, changed ones are renewed.
+* AD groups: a printer with AD groups only goes to computers that are a member of one of them
+  (nested groups count). The computer's groups are looked up live; without a domain controller
+  (VPN not up yet) the last known ones are used and nothing is removed because of groups. Computers
+  outside a domain (Entra ID / Intune only) get only the printers without groups - or, if chosen
+  (outside_all), every printer of the script: then the deployment tool decides who gets which script.
+* "-Check" shows the computer's groups and what the script would do, without changing anything.
 * Default printer script: sets the default printer. On Windows this is a
   per-user setting, so use it as a user logon script.
 """
@@ -29,7 +35,9 @@ TEXT = {
       the logged on credentials" = No, "Run script in 64 bit PowerShell" = Yes
 
   The script needs administrator rights and may run any number of times.
-  Log: %ProgramData%\\SpoolCenter\\deployment.log""",
+  Log: %ProgramData%\\SpoolCenter\\deployment.log
+  Test without changes (also as a normal user): powershell -File FILE -Check
+  (a downloaded file may first need: Unblock-File FILE)""",
         "usage_default": """  Use as a user logon script (GPO: User Configuration > Policies >
   Windows Settings > Scripts > Logon) or as an Intune script in user
   context. The main script must have installed the printer first.""",
@@ -52,6 +60,18 @@ TEXT = {
         "comment_cim": "# Printers are read, added and removed through their CIM classes: the printer cmdlets load a\n# generated module that PowerShell writes to its log as warnings.",
         "not_created": "Windows did not create the printer",
         "default_fail": "Could not set the default printer: $($_.Exception.Message)",
+        "check": "CHECK ONLY - nothing is changed",
+        "g_nodomain": "Not in a domain: all printers of this script apply (AD groups are not checked)",
+        "g_nodomain_strict": "Not in a domain: only printers without AD groups apply",
+        "g_live": "AD groups of this computer: $($MyGroups.Count) (from the domain controller)",
+        "g_cached": "No domain controller reached: using the AD groups known since $CachedTime ($($MyGroups.Count)); nothing is removed because of groups",
+        "g_unknown": "No domain controller reached and no AD groups known yet: only printers without AD groups now; nothing is removed because of groups",
+        "g_unassigned": "NOT ASSIGNED: $($p.Name) (AD groups: $($p.Groups -join ', '))",
+        "g_removed": "REMOVED: $($p.Name) - this computer is in none of its AD groups",
+        "check_wants": "WOULD BE SET UP: $($p.Name)",
+        "check_remove": "WOULD BE REMOVED: $($p.Name) - this computer is in none of its AD groups",
+        "check_unlisted": "WOULD BE REMOVED: $OldName (no longer in the script)",
+        "g_comment": "# AD groups of this computer account, nested ones included, read with [adsisearcher] (also allowed in\n# Constrained Language Mode). Throws if no domain controller answers.",
     },
     "de": {
         "title_main": "Spool Center – Druckerverteilung",
@@ -65,7 +85,9 @@ TEXT = {
       "Skript in 64-Bit-PowerShell ausführen" = Ja
 
   Das Skript braucht Administratorrechte und darf beliebig oft laufen.
-  Protokoll: %ProgramData%\\SpoolCenter\\verteilung.log""",
+  Protokoll: %ProgramData%\\SpoolCenter\\verteilung.log
+  Testen ohne Aenderungen (auch als normaler Benutzer): powershell -File DATEI -Check
+  (eine heruntergeladene Datei ggf. vorher mit Unblock-File DATEI freigeben)""",
         "usage_default": """  Einsatz als Benutzer-Anmeldeskript (GPO: Benutzerkonfiguration > Richtlinien >
   Windows-Einstellungen > Skripts > Anmelden) oder als Intune-Skript im
   Benutzerkontext. Der Drucker muss vorher vom Hauptskript eingerichtet sein.""",
@@ -88,6 +110,18 @@ TEXT = {
         "comment_cim": "# Drucker werden über ihre CIM-Klassen gelesen, angelegt und entfernt: Die Drucker-Cmdlets laden\n# ein erzeugtes Modul, das PowerShell als Warnungen protokolliert.",
         "not_created": "Windows hat den Drucker nicht angelegt",
         "default_fail": "Standarddrucker konnte nicht gesetzt werden: $($_.Exception.Message)",
+        "check": "NUR PRUEFEN - es wird nichts geaendert",
+        "g_nodomain": "Nicht in einer Domaene: alle Drucker dieses Skripts gelten (AD-Gruppen werden nicht geprueft)",
+        "g_nodomain_strict": "Nicht in einer Domaene: nur Drucker ohne AD-Gruppen gelten",
+        "g_live": "AD-Gruppen dieses Rechners: $($MyGroups.Count) (vom Domaenencontroller)",
+        "g_cached": "Kein Domaenencontroller erreichbar: nehme die AD-Gruppen vom $CachedTime ($($MyGroups.Count)); wegen Gruppen wird nichts entfernt",
+        "g_unknown": "Kein Domaenencontroller erreichbar und noch keine AD-Gruppen bekannt: jetzt nur Drucker ohne AD-Gruppen; wegen Gruppen wird nichts entfernt",
+        "g_unassigned": "NICHT ZUGEWIESEN: $($p.Name) (AD-Gruppen: $($p.Groups -join ', '))",
+        "g_removed": "ENTFERNT: $($p.Name) - dieser Rechner ist in keiner seiner AD-Gruppen",
+        "check_wants": "WUERDE EINGERICHTET: $($p.Name)",
+        "check_remove": "WUERDE ENTFERNT: $($p.Name) - dieser Rechner ist in keiner seiner AD-Gruppen",
+        "check_unlisted": "WUERDE ENTFERNT: $OldName (nicht mehr im Skript)",
+        "g_comment": "# AD-Gruppen des Computerkontos, verschachtelte eingeschlossen, gelesen mit [adsisearcher] (auch im\n# eingeschraenkten Sprachmodus erlaubt). Wirft einen Fehler, wenn kein Domaenencontroller antwortet.",
     },
 }
 
@@ -137,7 +171,7 @@ def client_url(public_host: str, port: int, queue: str, tls: bool = False) -> st
 
 
 def machine_script(title: str, server_id: str, printers: list[dict], remove_unlisted: bool,
-                   lang: str = "en") -> str:
+                   lang: str = "en", outside_all: bool = False) -> str:
     """printers: [{"name": Windows name, "url": IPP URL, "location": ...}]"""
     t = TEXT["de" if lang == "de" else "en"]
     stamp = time.strftime("%Y-%m-%d %H:%M")
@@ -147,10 +181,12 @@ def machine_script(title: str, server_id: str, printers: list[dict], remove_unli
         # Version: counts "read again" on the server (device swapped); 1 is left out, so printers set up
         # by earlier scripts keep their entry
         version = int(p.get("generation") or 1)
-        rows.append("    @{ Name = %s; Url = %s; Location = %s; Version = %s }" % (
+        groups = ", ".join(ps_quote(g) for g in p.get("groups") or [])
+        rows.append("    @{ Name = %s; Url = %s; Location = %s; Version = %s; Groups = @(%s) }" % (
             ps_quote(p["name"]), ps_quote(p["url"]), ps_quote(p.get("location", "")),
-            ps_quote(str(version) if version > 1 else "")))
+            ps_quote(str(version) if version > 1 else ""), groups))
     printer_list = ",\n".join(rows)
+    uses_groups = any(p.get("groups") for p in printers)
     return f"""#Requires -Version 5.1
 <#
   {t["title_main"]}: {title}
@@ -159,33 +195,99 @@ def machine_script(title: str, server_id: str, printers: list[dict], remove_unli
 {t["usage_main"]}
 #>
 
+param([switch]$Check)
+
 $ErrorActionPreference = 'Stop'
 $Marker = {ps_quote(MARKER + ' ' + server_id)}
 $AnyMarker = {ps_quote(MARKER + ' * | *')}
 $RemoveUnlisted = ${'true' if remove_unlisted else 'false'}
+$UsesGroups = ${'true' if uses_groups else 'false'}
+$OutsideAll = ${'true' if outside_all else 'false'}
 
 $Printers = @(
 {printer_list}
 )
 
 $LogDir = Join-Path $env:ProgramData 'SpoolCenter'
-New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+if (-not $Check) {{ New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }}
 $Log = Join-Path $LogDir '{t["log"]}'
 function Write-Log([string]$Text) {{
     $Line = '{{0:yyyy-MM-dd HH:mm:ss}}  {{1}}' -f (Get-Date), $Text
-    Add-Content -Path $Log -Value $Line -Encoding UTF8
+    if (-not $Check) {{ Add-Content -Path $Log -Value $Line -Encoding UTF8 }}
     Write-Output $Line
 }}
 
 $Errors = 0
 Write-Log "{t["start"]}"
+if ($Check) {{ Write-Log "{t["check"]}" }}
+
+{t["g_comment"]}
+function Get-ComputerGroups {{
+    $Account = "$($env:COMPUTERNAME)$"
+    $Me = ([adsisearcher]"(&(objectCategory=computer)(sAMAccountName=$Account))").FindOne()
+    if (-not $Me) {{ throw "$Account ?" }}
+    # distinguished name of the computer, escaped for the LDAP filter
+    # (a server part has no "=", ADSI writes "/" inside the name as "\\/")
+    $Dn = $Me.Path -replace '^LDAP://([^/=]+/)?', '' -replace '\\\\/', '/'
+    $Dn = $Dn -replace '\\\\', '\\5c' -replace '\\*', '\\2a' -replace '\\(', '\\28' -replace '\\)', '\\29'
+    $Names = @()
+    # 1.2.840.113556.1.4.1941 = LDAP_MATCHING_RULE_IN_CHAIN: every group the computer is in, nested ones too
+    foreach ($Group in ([adsisearcher]"(member:1.2.840.113556.1.4.1941:=$Dn)").FindAll()) {{
+        $Names += "$($Group.GetDirectoryEntry().sAMAccountName)"
+    }}
+    return $Names
+}}
+
+$GroupMode = 'all'      # all: groups are not checked; live / cached / unknown: see the log lines
+$MyGroups = @()
+$StateKey = 'HKLM:\\SOFTWARE\\SpoolCenter'
+if ($UsesGroups) {{
+    $Computer = Get-CimInstance -ClassName Win32_ComputerSystem
+    if (-not $Computer.PartOfDomain) {{
+        if ($OutsideAll) {{
+            Write-Log "{t["g_nodomain"]}"
+        }} else {{
+            $GroupMode = 'live'   # certainly in no AD group
+            Write-Log "{t["g_nodomain_strict"]}"
+        }}
+    }} else {{
+        try {{
+            $MyGroups = @(Get-ComputerGroups)
+            $GroupMode = 'live'
+            if (-not $Check) {{
+                if (-not (Test-Path -Path $StateKey)) {{ New-Item -Path $StateKey -Force | Out-Null }}
+                New-ItemProperty -Path $StateKey -Name ComputerGroups -Value ($MyGroups -join '|') -PropertyType String -Force | Out-Null
+                New-ItemProperty -Path $StateKey -Name ComputerGroupsTime -Value ('{{0:yyyy-MM-dd HH:mm}}' -f (Get-Date)) -PropertyType String -Force | Out-Null
+            }}
+            Write-Log "{t["g_live"]}"
+        }} catch {{
+            # read like the printer entries: Get-ItemProperty -Name, no error logged for a missing value
+            $Saved = Get-ItemProperty -Path $StateKey -Name ComputerGroups -ErrorAction SilentlyContinue
+            if ($null -ne $Saved) {{
+                $MyGroups = @("$($Saved.ComputerGroups)" -split '\\|' | Where-Object {{ $_ }})
+                $CachedTime = "$((Get-ItemProperty -Path $StateKey -Name ComputerGroupsTime -ErrorAction SilentlyContinue).ComputerGroupsTime)"
+                $GroupMode = 'cached'
+                Write-Log "{t["g_cached"]}"
+            }} else {{
+                $GroupMode = 'unknown'
+                Write-Log "{t["g_unknown"]}"
+            }}
+        }}
+    }}
+    if ($Check) {{ foreach ($g in @($MyGroups | Sort-Object)) {{ Write-Log "  $g" }} }}
+}}
+function Test-Assigned($p) {{
+    if ($GroupMode -eq 'all' -or $p.Groups.Count -eq 0) {{ return $true }}
+    foreach ($g in $p.Groups) {{ if ($MyGroups -contains $g) {{ return $true }} }}
+    return $false
+}}
 
 {t["comment_cim"]}
 {t["comment_registry"]}
 $Key = 'HKLM:\\SOFTWARE\\SpoolCenter\\Printers'
-if (-not (Test-Path -Path $Key)) {{ New-Item -Path $Key -Force | Out-Null }}
+if (-not $Check -and -not (Test-Path -Path $Key)) {{ New-Item -Path $Key -Force | Out-Null }}
 $Known = @{{}}
-foreach ($Sub in @(Get-ChildItem -Path $Key)) {{
+foreach ($Sub in @(Get-ChildItem -Path $Key -ErrorAction SilentlyContinue)) {{
     $Known[$Sub.PSChildName] = [string](Get-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -ErrorAction SilentlyContinue).Entry
 }}
 $Installed = @(Get-CimInstance -ClassName Win32_Printer)
@@ -198,6 +300,19 @@ foreach ($p in $Printers) {{
     $Ours = "$($Known[$p.Name])" -like $AnyMarker
     try {{
         $existing = @($Installed | Where-Object {{ $_.Name -eq $p.Name }})[0]
+        if (-not (Test-Assigned $p)) {{
+            # Removed because of groups only with groups fresh from the domain controller
+            if ($GroupMode -eq 'live' -and $existing -and $Ours) {{
+                if ($Check) {{ Write-Log "{t["check_remove"]}"; continue }}
+                $existing | Remove-CimInstance
+                Remove-Item -LiteralPath (Join-Path $Key $p.Name) -Recurse
+                Write-Log "{t["g_removed"]}"
+            }} else {{
+                Write-Log "{t["g_unassigned"]}"
+            }}
+            continue
+        }}
+        if ($Check) {{ Write-Log "{t["check_wants"]}"; continue }}
         if ($existing) {{
             if (-not $Ours) {{
                 Write-Log "{t["skip"]}"
@@ -231,6 +346,7 @@ if ($RemoveUnlisted) {{
     $Names = @($Printers | ForEach-Object {{ $_.Name }})
     foreach ($OldName in @($Known.Keys)) {{
         if ($Names -contains $OldName -or -not ("$($Known[$OldName])" -like "$Marker | *")) {{ continue }}
+        if ($Check) {{ Write-Log "{t["check_unlisted"]}"; continue }}
         try {{
             @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $OldName }}) | Remove-CimInstance
             Remove-Item -LiteralPath (Join-Path $Key $OldName) -Recurse
@@ -242,7 +358,7 @@ if ($RemoveUnlisted) {{
     }}
 }}
 
-Write-Log "{t["done"]}"
+if (-not $Check) {{ Write-Log "{t["done"]}" }}
 if ($Errors -gt 0) {{ exit 1 }} else {{ exit 0 }}
 """
 

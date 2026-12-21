@@ -616,3 +616,25 @@ def test_standby_repairs_a_lost_configuration_but_not_endlessly():
     # the same partner state was applied a moment ago (a value this server cannot take): wait
     assert not cluster.should_heal("standby", "active", 5.0, fp_a, fp_b, fp_a, now - 60, now)
     assert cluster.should_heal("standby", "active", 5.0, fp_a, fp_b, fp_a, now - cluster.HEAL_PAUSE - 1, now)
+
+
+def test_mirror_takes_the_ad_groups_and_the_outside_choice(app_main, monkeypatch):
+    main = app_main
+    fake = FakeCups([_local("lab")])
+    monkeypatch.setattr(main, "CUPS", fake)
+    main.DB.set_queue_meta("lab", "raw", 1, "", "")
+    snap = {"format": "spoolcenter-backup", "version": 1, "settings": {},
+            "printers": [_wanted("lab", groups=["GG-Labor", "bad\\name", "gg-labor"]), _wanted("new", groups=["GG-Chef"])],
+            "templates": [{"name": "Lab", "printers": ["lab"], "default": "", "remove_unlisted": False,
+                           "outside_all": True}]}
+    report = {r["name"]: r["action"] for r in main.mirror(snap)}
+    assert report == {"lab": "changed", "new": "created"}
+    assert main.DB.queue_groups("lab") == ["GG-Labor"]          # invalid and double names left out
+    assert main.DB.queue_groups("new") == ["GG-Chef"]
+    assert {t["name"]: t for t in main.DB.templates()}["Lab"]["outside_all"] is True
+    assert main.mirror(snap) == []                               # a second round changes nothing
+    # a master of an older version sends no groups: the printers are for all computers again
+    for p in snap["printers"]:
+        p.pop("groups")
+    assert {r["name"]: r["action"] for r in main.mirror(snap)} == {"lab": "changed", "new": "changed"}
+    assert main.DB.queue_groups("lab") == [] and main.DB.queue_groups("new") == []

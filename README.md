@@ -49,6 +49,9 @@ The web interface is available in **English and German**.
   notices changed addresses and can remove old printers. A second small
   script optionally sets the default printer. Sets can be saved as templates
   ("Administration", "Lab" …).
+- **Printers by AD group:** one script for all computers – every Windows computer
+  and Mac in the domain only gets the printers of its AD groups (nested ones too),
+  like the item-level targeting that does not exist for IPP printers.
 - **Supply levels:** toner, drum etc. as bars, if the printer reports them via IPP.
 - **Jobs:** hold, resume, cancel, redirect to another printer.
 - **Log:** who printed how many pages when and from which computer (host name via DNS or Bonjour),

@@ -56,6 +56,8 @@ _MIGRATIONS = [
     ("queues", "ppd", "TEXT NOT NULL DEFAULT ''"),
     # counts "printer read again" (device swapped): the Windows script sets the printer up anew
     ("queues", "generation", "INTEGER NOT NULL DEFAULT 1"),
+    # AD groups (JSON list): computers in one of them get the printer from the scripts; [] = all computers
+    ("queues", "groups", "TEXT NOT NULL DEFAULT '[]'"),
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -141,6 +143,20 @@ class Database:
                      "ON CONFLICT(name) DO UPDATE SET driver = excluded.driver, ppd = excluded.ppd, "
                      "model = CASE WHEN ? IS NULL THEN queues.model ELSE excluded.model END",
                      (name, driver, model or "", ppd, now, model))
+
+    def queue_groups(self, name: str) -> list[str]:
+        row = self.one("SELECT groups FROM queues WHERE name = ?", (name,))
+        try:
+            value = json.loads(row["groups"]) if row else []
+        except ValueError:
+            return []
+        return [g for g in value if isinstance(g, str)] if isinstance(value, list) else []
+
+    def set_queue_groups(self, name: str, groups: list[str]) -> None:
+        """groups must be checked already (main.clean_groups); the row is created if a queue has none yet."""
+        self.execute("INSERT INTO queues(name, driver, created, groups) VALUES(?, '', ?, ?) "
+                     "ON CONFLICT(name) DO UPDATE SET groups = excluded.groups",
+                     (name, int(time.time()), json.dumps(groups)))
 
     def queue_generation(self, name: str) -> int:
         row = self.one("SELECT generation FROM queues WHERE name = ?", (name,))

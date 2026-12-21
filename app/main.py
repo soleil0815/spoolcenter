@@ -517,6 +517,7 @@ def _enrich(printers: list[dict[str, Any]], request: Request) -> list[dict[str, 
               or p["driver"] in ("model", "")):
             p["model"] = ""  # only the driver's name is known, shown separately
         p["client_url"] = winscript.client_url(host, CFG.cups_port, p["name"])
+        p["groups"] = DB.queue_groups(p["name"])
         p["device"] = cache.get(p["name"])
         p["defaults"] = {} if p["driver"] == "raw" else queue_defaults(p["name"])
     return printers
@@ -554,6 +555,41 @@ def drivers(q: str = "", s: Session = Depends(session)) -> dict:
     return {"drivers": search_drivers(CUPS.drivers(), q[:100])}
 
 
+# AD group names as Windows and the Mac know them: the pre-Windows 2000 name (sAMAccountName) without
+# domain. The characters below are not allowed there; "|" also separates the names in the Mac script.
+GROUP_RE = re.compile(r'^[^\\/"\[\]:;|=,+*?<>@\x00-\x1f\x7f]{1,120}$')
+MAX_GROUPS = 20
+
+
+def clean_groups(groups: list[str] | None) -> list[str]:
+    """Checked AD group names: trimmed, empty ones dropped, the same name (any case) only once."""
+    out: list[str] = []
+    for raw in groups or []:
+        g = str(raw).strip()
+        if not g:
+            continue
+        if not GROUP_RE.match(g) or not g.strip(". "):
+            raise AppError("group_invalid", group=g[:60])
+        if g.lower() not in (x.lower() for x in out):
+            out.append(g)
+    if len(out) > MAX_GROUPS:
+        raise AppError("group_too_many", max=MAX_GROUPS)
+    return out
+
+
+def _stored_groups(value: Any) -> list[str]:
+    """Groups from a backup or the partner server: invalid names are left out, not fatal."""
+    out: list[str] = []
+    for g in value if isinstance(value, list) else []:
+        if not isinstance(g, str):
+            continue
+        try:
+            out += clean_groups([g])
+        except AppError:
+            continue
+    return clean_groups(out[:MAX_GROUPS])
+
+
 class PrinterIn(BaseModel):
     name: str = Field(max_length=63)
     display: str = Field(max_length=80)
@@ -568,6 +604,7 @@ class PrinterIn(BaseModel):
     shared: bool = False
     model: str = Field(default="", max_length=120)
     defaults: dict[str, str] = Field(default_factory=dict)
+    groups: list[str] = Field(default_factory=list, max_length=50)
 
 
 def build_uri(host: str, kind: str, port: int, path: str, tls: bool) -> str:
@@ -591,11 +628,13 @@ def _clean_defaults(d: dict[str, str], driver: str = "") -> dict[str, str]:
 def add_printer(body: PrinterIn, s: Session = Depends(writable)) -> dict:
     if body.driver not in DRIVERS:
         raise AppError("driver_unknown")
+    groups = clean_groups(body.groups)   # before anything is created
     uri = build_uri(body.host, body.kind, body.port, body.path, body.tls)
     ppd = body.ppd if body.driver == "model" else ""
     skipped = CUPS.add(body.name, body.display.strip(), body.location.strip(), uri, body.driver,
                        body.shared, _clean_defaults(body.defaults, body.driver), ppd)
     DB.set_queue_meta(body.name, body.driver, int(time.time()), body.model.strip()[:120], ppd)
+    DB.set_queue_groups(body.name, groups)
     DB.continue_generation(body.name)
     config_changed()
     log.info("%s: queue %s created (%s, %s %s)", s.username, body.name, uri, body.driver, ppd)
@@ -611,12 +650,14 @@ class PrinterUpdate(BaseModel):
     defaults: dict[str, str] = Field(default_factory=dict)
     driver: str = Field(default="", max_length=20)   # empty = keep the driver
     ppd: str = Field(default="", max_length=255)
+    groups: list[str] | None = Field(default=None, max_length=50)   # None = keep the AD groups
 
 
 @app.put("/api/printers/{name}")
 def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(writable)) -> dict:
     current = _find(name)
     CUPS.check_defaults(body.defaults)  # before anything changes: a bad value must not leave half a change
+    groups = clean_groups(body.groups) if body.groups is not None else None
     new_name = body.name.strip() or name
     if new_name != name:
         try:
@@ -639,6 +680,9 @@ def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(writable
             defaults = _clean_defaults(body.defaults, body.driver)  # new driver, new defaults
             log.info("%s: driver of %s changed to %s %s", s.username, name, body.driver, ppd)
     try:
+        if groups is not None and groups != DB.queue_groups(name):
+            DB.set_queue_groups(name, groups)
+            log.info("%s: AD groups of %s: %s", s.username, name, ", ".join(groups) or "(all computers)")
         skipped = CUPS.modify(name, body.display.strip(), body.location.strip(), body.shared,
                               defaults if body.driver != "raw" else {})
     finally:
@@ -894,6 +938,9 @@ class ScriptIn(BaseModel):
     default: str = Field(default="", max_length=63)
     remove_unlisted: bool = False
     tls: bool = False   # https:// (ipps) - only with a certificate the computers trust
+    # computers outside a domain (Intune / MDM only): False = only printers without AD groups,
+    # True = every printer of the script (the deployment tool decides who gets which script)
+    outside_all: bool = False
 
 
 @app.post("/api/script")
@@ -914,11 +961,11 @@ def make_script(body: ScriptIn, request: Request, s: Session = Depends(session))
             raise AppError("display_duplicate", display=p["display"], first=other, second=name)
         chosen.append({"name": p["display"], "url": winscript.client_url(host, CFG.cups_port, name, body.tls),
                        "location": p["location"], "shared": p["shared"],
-                       "generation": DB.queue_generation(name)})
+                       "generation": DB.queue_generation(name), "groups": DB.queue_groups(name)})
     if not chosen:
         raise AppError("pick_printer")
     result = {
-        "machine": winscript.machine_script(body.title, host, chosen, body.remove_unlisted, lg),
+        "machine": winscript.machine_script(body.title, host, chosen, body.remove_unlisted, lg, body.outside_all),
         "user": "",
         "not_shared": [c["name"] for c in chosen if not c["shared"]],
     }
@@ -946,13 +993,14 @@ def make_mac_script(body: ScriptIn, request: Request, s: Session = Depends(sessi
             continue
         chosen.append({"queue": name, "display": p["display"], "location": p["location"], "shared": p["shared"],
                        "url": macscript.client_url(host, CFG.cups_port, name, body.tls),
-                       "generation": DB.queue_generation(name)})
+                       "generation": DB.queue_generation(name), "groups": DB.queue_groups(name)})
     if not chosen:
         raise AppError("mac_raw_only" if raw else "pick_printer")
     if body.default and body.default not in body.printers:
         raise AppError("default_not_selected")
     default = body.default if any(c["queue"] == body.default for c in chosen) else ""
-    return {"script": macscript.script(body.title, host, chosen, body.remove_unlisted, default, lang(request)),
+    return {"script": macscript.script(body.title, host, chosen, body.remove_unlisted, default, lang(request),
+                                       body.outside_all),
             "not_shared": [c["display"] for c in chosen if not c["shared"]], "raw_skipped": raw}
 
 
@@ -962,6 +1010,7 @@ class TemplateIn(BaseModel):
     default: str = Field(default="", max_length=63)
     remove_unlisted: bool = False
     tls: bool = False
+    outside_all: bool = False
 
 
 @app.get("/api/templates")
@@ -971,7 +1020,8 @@ def list_templates(s: Session = Depends(session)) -> dict:
 
 def _template_data(body: TemplateIn) -> dict:
     return {"printers": [p for p in body.printers if isinstance(p, str)][:200],
-            "default": body.default, "remove_unlisted": body.remove_unlisted, "tls": body.tls}
+            "default": body.default, "remove_unlisted": body.remove_unlisted, "tls": body.tls,
+            "outside_all": body.outside_all}
 
 
 @app.post("/api/templates")
@@ -1046,6 +1096,7 @@ def config_snapshot() -> dict[str, Any]:
             "shared": p["shared"], "defaults": _safe_options(p["name"]),
             "enabled": p["state"] != "stopped", "accepting": p["accepting"],
             "generation": DB.queue_generation(p["name"]),
+            "groups": DB.queue_groups(p["name"]),
         })
     return {
         "format": "spoolcenter-backup",
@@ -1153,6 +1204,7 @@ def restore(body: RestoreIn, request: Request, s: Session = Depends(writable)) -
                          _clean_defaults({str(k): str(v) for k, v in defaults.items()}, driver), ppd)
                 DB.set_queue_meta(name, driver, int(time.time()), str(p.get("model", ""))[:120], ppd)
                 DB.set_queue_generation(name, _generation(p))
+                DB.set_queue_groups(name, _stored_groups(p.get("groups")))
                 if p.get("enabled") is False:
                     CUPS.action(name, "pause")
                 if p.get("accepting") is False:
@@ -1565,11 +1617,13 @@ def _mirror_printer(name: str, p: dict[str, Any], cur: dict[str, Any] | None) ->
     raw_defaults = p.get("defaults") if isinstance(p.get("defaults"), dict) else {}
     defaults = _clean_defaults({str(k): str(v) for k, v in raw_defaults.items()})
     generation = _generation(p)
+    groups = _stored_groups(p.get("groups"))   # a master without the field (older version): none
     action = ""
     if cur is None:
         CUPS.add(name, display, location, uri, driver, shared, defaults, ppd)
         DB.set_queue_meta(name, driver, int(time.time()), model, ppd)
         DB.set_queue_generation(name, generation)
+        DB.set_queue_groups(name, groups)
         cur = {"state": "idle", "accepting": True}
         action = "created"
     else:
@@ -1589,6 +1643,9 @@ def _mirror_printer(name: str, p: dict[str, Any], cur: dict[str, Any] | None) ->
             action = action or "changed"
         if action or model != meta.get("model", ""):
             DB.set_queue_meta(name, driver, int(time.time()), model, ppd)
+        if groups != DB.queue_groups(name):
+            DB.set_queue_groups(name, groups)
+            action = action or "changed"
         current_defaults = _clean_defaults(_safe_options(name)) if driver != "raw" else {}
         wanted_defaults = defaults if driver != "raw" else {}
         if (action or display != cur["display"] or location != cur["location"] or shared != cur["shared"]
@@ -1609,7 +1666,8 @@ def _mirror_templates(templates: list[dict[str, Any]]) -> None:
     wanted = {}
     for t in templates:
         try:
-            tin = TemplateIn(**{k: t.get(k) for k in ("name", "printers", "default", "remove_unlisted", "tls")
+            tin = TemplateIn(**{k: t.get(k) for k in ("name", "printers", "default", "remove_unlisted", "tls",
+                                                      "outside_all")
                                 if t.get(k) is not None})
         except Exception:
             continue

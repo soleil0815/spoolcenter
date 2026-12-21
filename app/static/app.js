@@ -469,22 +469,78 @@ async function loadPrinters() {
   return data;
 }
 
+/* Search, view and page of the printer overview: kept while the page refreshes itself. The toolbar
+   only appears from a few printers on, so a small office sees just its cards. */
+const printerView = { q: "", page: 0, list: false };
+try { printerView.list = localStorage.getItem("sc-printer-view") === "list"; } catch (e) { /* storage blocked */ }
+const TOOLBAR_FROM = 9;
+
+function printerMatches(p, words) {
+  const text = [p.display, p.name, p.model, p.driver_name, p.location, p.device_uri, (p.groups || []).join(" ")]
+    .join(" ").toLowerCase();
+  return words.every(w => text.includes(w));
+}
+
 async function pagePrinters(main) {
   const add = h("button", { class: "btn primary", disabled: readOnly(), onclick: () => addPrinterDialog() }, icon("plus"), t("pr.add"));
-  const list = h("div", { class: "cards" });
-  main.replaceChildren(pageHead(t("pr.title"), t("pr.sub"), add), list);
-  const render = async () => {
-    if (state.page !== "printers") return;
-    let data;
-    try { data = await loadPrinters(); } catch (e) { list.replaceChildren(h("div", { class: "note bad" }, e.message)); return; }
-    if (document.querySelector(".menu .pop")) return; // do not destroy an open menu
-    if (!data.printers.length) {
+  const list = h("div", {});
+  const search = h("input", { type: "search", class: "search", value: printerView.q, placeholder: t("pr.search_ph"),
+    "aria-label": t("pr.search_ph"), spellcheck: "false", autocomplete: "off" });
+  const count = h("span", { class: "small muted" });
+  const viewBtn = (isList, key) => h("button", { class: "btn small" + (printerView.list === isList ? " on" : ""),
+    "aria-pressed": String(printerView.list === isList), onclick: () => {
+      printerView.list = isList; printerView.page = 0;
+      try { localStorage.setItem("sc-printer-view", isList ? "list" : "cards"); } catch (e) { /* storage blocked */ }
+      draw(); } }, t(key));
+  const views = h("div", { class: "seg", role: "group", "aria-label": t("pr.view") });
+  const toolbar = h("div", { class: "toolbar" }, search, views, count);
+  const pager = h("div", { class: "pager" });
+  main.replaceChildren(pageHead(t("pr.title"), t("pr.sub"), add), toolbar, list, pager);
+  let printers = null;
+  search.addEventListener("input", () => { printerView.q = search.value; printerView.page = 0; draw(); });
+
+  function draw() {
+    if (!printers) return;
+    views.replaceChildren(viewBtn(false, "pr.view_cards"), viewBtn(true, "pr.view_list"));
+    toolbar.style.display = printers.length >= TOOLBAR_FROM || printerView.q ? "" : "none";
+    pager.replaceChildren();
+    if (!printers.length) {
+      list.className = "cards";
       list.replaceChildren(h("div", { class: "card empty", style: "grid-column:1/-1" },
         h("h2", {}, t("pr.empty_title")), h("div", {}, t("pr.empty_text")),
         h("button", { class: "btn primary", disabled: readOnly(), onclick: () => addPrinterDialog() }, icon("plus"), t("pr.empty_btn"))));
       return;
     }
-    redrawKeepingFocus(list, data.printers.map(printerCard));
+    const words = printerView.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = printers.filter(p => printerMatches(p, words));
+    count.textContent = words.length ? t("pr.count", { n: shown.length, total: printers.length }) : "";
+    list.className = printerView.list ? "plist card" : "cards";
+    if (!shown.length) {
+      list.className = "";
+      list.replaceChildren(h("div", { class: "card pad muted" }, t("pr.none_found", { q: printerView.q.trim() })));
+      return;
+    }
+    const size = printerView.list ? 100 : 48;
+    const pages = Math.ceil(shown.length / size);
+    printerView.page = Math.min(printerView.page, pages - 1);
+    const part = shown.slice(printerView.page * size, (printerView.page + 1) * size);
+    redrawKeepingFocus(list, part.map(printerView.list ? printerRow : printerCard));
+    if (pages > 1) {
+      const goTo = n => { printerView.page = n; draw(); main.scrollIntoView({ block: "start" }); };
+      pager.replaceChildren(
+        h("button", { class: "btn small", disabled: printerView.page === 0, onclick: () => goTo(printerView.page - 1) }, t("pr.prev")),
+        h("span", { class: "small muted" }, t("pr.page", { p: printerView.page + 1, n: pages })),
+        h("button", { class: "btn small", disabled: printerView.page >= pages - 1, onclick: () => goTo(printerView.page + 1) }, t("pr.next")));
+    }
+  }
+
+  const render = async () => {
+    if (state.page !== "printers") return;
+    let data;
+    try { data = await loadPrinters(); } catch (e) { list.replaceChildren(h("div", { class: "note bad" }, e.message)); return; }
+    if (document.querySelector(".menu .pop")) return; // do not destroy an open menu
+    printers = data.printers;
+    draw();
   };
   await render();
   state.timer = setInterval(render, 15000);
@@ -522,6 +578,7 @@ function printerCard(p) {
     h("dt", {}, t("pr.device")), h("dd", {}, p.device_uri),
     showDriverName && p.driver_name ? [h("dt", {}, t("pr.driver")), h("dd", {}, p.driver_name)] : null,
     p.location ? [h("dt", {}, t("pr.location")), h("dd", {}, p.location)] : null,
+    groupChips(p.groups),
     defaultChips(p.defaults),
     h("dt", {}, t("pr.jobs")), h("dd", {}, p.queued ? t("pr.jobs_n", { n: p.queued }) : t("common.none")));
   const drvKey = { everywhere: "drv.everywhere", postscript: "drv.postscript", raw: "drv.raw", model: "drv.model" }[p.driver];
@@ -535,6 +592,44 @@ function printerCard(p) {
       h("code", {}, p.client_url),
       h("button", { class: "btn icon small", "aria-label": t("pr.copy_url"), "data-fk": "copy:" + p.name, onclick: () => copy(p.client_url) }, icon("copy"))) : null,
     h("div", { class: "foot" }, share.el, drvKey ? h("span", { class: "pill plain" }, t(drvKey)) : null));
+}
+
+/* One line per printer for large installations: the same switch and menu as the card */
+function printerRow(p) {
+  const [cls, text] = printerStatus(p);
+  const share = sw(p.shared, async (on, input) => {
+    try {
+      await api("POST", `/api/printers/${encodeURIComponent(p.name)}/shared`, { shared: on });
+      p.shared = on;
+      toast(t(on ? "pr.now_shared" : "pr.unshared", { name: p.display }));
+    } catch (e) { input.checked = !on; toast(e.message, true); }
+  }, t("pr.shared"), readOnly());
+  share.input.setAttribute("data-fk", "share:" + p.name);
+  const menuBtn = h("button", { class: "btn icon", "aria-label": t("pr.more"), "aria-haspopup": "menu", "aria-expanded": "false",
+    "data-fk": "menu:" + p.name }, icon("dots"));
+  const menu = h("div", { class: "menu" }, menuBtn);
+  menuBtn.addEventListener("click", ev => { ev.stopPropagation(); openMenu(menu, p); });
+  return h("div", { class: "prow st-" + cls },
+    h("div", { class: "who" }, h("div", { class: "title" }, p.display),
+      h("div", { class: "small muted" }, [p.name, p.model, p.location].filter(Boolean).join(" · "))),
+    h("div", { class: "chips" }, (p.groups || []).map(g => h("span", { class: "pill info" }, g))),
+    h("span", { class: "pill " + cls }, text),
+    h("span", { class: "small muted jobs" }, p.queued ? t("pr.jobs_n", { n: p.queued }) : ""),
+    share.el, menu);
+}
+
+/* AD groups of a printer: entered as text, separated by commas */
+function parseGroups(text) { return text.split(/[,;\n]/).map(x => x.trim()).filter(Boolean); }
+
+function groupsField(initial) {
+  const input = h("input", { type: "text", value: (initial || []).join(", "), maxlength: "2500", spellcheck: "false",
+    autocomplete: "off", placeholder: t("add.groups_ph") });
+  return { el: field(t("add.groups"), input, t("add.groups_hint")), input, values: () => parseGroups(input.value) };
+}
+
+function groupChips(groups) {
+  return groups && groups.length ? [h("dt", {}, t("pr.groups")),
+    h("dd", { class: "chips" }, groups.map(g => h("span", { class: "pill info" }, g)))] : null;
 }
 
 /* What the queue prints with when the client sends nothing else: duplex, colour, paper, tray */
@@ -817,12 +912,14 @@ function buildAddForm(target, info, fromPrinter) {
     onchange: v => { if (defs.el) defs.el.style.display = v === "raw" ? "none" : ""; },
   });
   const shared = sw(true, null, t("add.share"));
+  const groups = groupsField(fromPrinter ? fromPrinter.groups : []);
 
   target.replaceChildren(...[found,
     h("div", { class: "grid2" },
       field(t("add.display"), display, t("add.display_hint")),
       field(t("add.queue"), name, t("add.queue_hint"))),
     field(t("add.location"), location),
+    groups.el,
     picker.el,
     defs.el,
     h("div", { style: "margin-top:4px" }, shared.el)].filter(Boolean));
@@ -835,7 +932,7 @@ function buildAddForm(target, info, fromPrinter) {
       name: name.value.trim(), display: display.value.trim(), location: location.value.trim(),
       host: info.host, kind: info.kind, port: info.port, path: info.path || "", tls: !!info.tls,
       driver: drv.driver, ppd: drv.ppd, shared: shared.input.checked, model: info.model || "",
-      defaults: drv.driver === "raw" ? {} : defs.values(),
+      defaults: drv.driver === "raw" ? {} : defs.values(), groups: groups.values(),
     };
     if (!body.display) return fieldError(display, t("add.display_missing"));
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(body.name)) return fieldError(name, t("add.queue_invalid"));
@@ -851,6 +948,7 @@ async function editPrinterDialog(p) {
   const queue = h("input", { type: "text", value: p.name, maxlength: "63", spellcheck: "false", autocomplete: "off" });
   const location = h("input", { type: "text", value: p.location, maxlength: "120" });
   const shared = sw(p.shared, null, t("pr.shared"));
+  const groups = groupsField(p.groups);
   const defs = defaultsFieldset(opts.choices || {}, opts.defaults || {});
   const isIpp = p.device_uri.startsWith("ipp");
   const startDriver = opts.driver || (isIpp ? "everywhere" : "postscript");
@@ -863,7 +961,7 @@ async function editPrinterDialog(p) {
         opts.driver_name ? h("div", { class: "small muted" }, t("drvp.current") + ": " + opts.driver_name) : null)),
     field(t("add.display"), display, t("edit.display_hint")),
     field(t("add.queue"), queue, t("edit.queue_hint")),
-    field(t("add.location"), location), picker.el, defs.el, shared.el,
+    field(t("add.location"), location), groups.el, picker.el, defs.el, shared.el,
   ], [h("button", { class: "btn", onclick: () => d.close() }, t("common.cancel")), save]);
   save.addEventListener("click", () => busy(save, async () => {
     const drv = picker.value();
@@ -876,7 +974,7 @@ async function editPrinterDialog(p) {
     try {
       const res = await api("PUT", `/api/printers/${encodeURIComponent(p.name)}`, {
         name: newName, display: display.value.trim(), location: location.value.trim(), shared: shared.input.checked,
-        defaults: defs.values(), driver: changed ? drv.driver : "", ppd: changed ? drv.ppd : "",
+        defaults: defs.values(), driver: changed ? drv.driver : "", ppd: changed ? drv.ppd : "", groups: groups.values(),
       });
       toast((res.skipped || []).length ? t("edit.skipped") : t("edit.saved"));
       d.close(); go("printers");
@@ -1010,16 +1108,49 @@ function deploySection(kind, printers, templates) {
       ...printers.filter(p => checks[p.name].checked).map(p => h("option", { value: p.name }, p.display)));
     if ([...def.options].some(o => o.value === cur)) def.value = cur;
   }
+  const rows = {};
   const list = h("div", { class: "checklist" }, printers.map(p => {
     const c = h("input", { type: "checkbox", value: p.name });
     checks[p.name] = c;
-    c.addEventListener("change", updDefault);
-    return h("label", {}, c, h("span", { class: "n" }, p.display, h("small", {}, p.name + (p.shared ? "" : " · " + t("dep.not_shared")))));
+    c.addEventListener("change", () => { updDefault(); filter(); });
+    const groups = p.groups && p.groups.length ? h("small", { class: "groups" }, t("pr.groups") + ": " + p.groups.join(", ")) : null;
+    rows[p.name] = h("label", {}, c, h("span", { class: "n" }, p.display,
+      h("small", {}, p.name + (p.shared ? "" : " · " + t("dep.not_shared"))), groups));
+    return rows[p.name];
   }));
+  // For many printers: filter, show only the ticked ones, tick all shown at once
+  const many = printers.length >= TOOLBAR_FROM;
+  const q = h("input", { type: "search", class: "search", placeholder: t("dep.filter_ph"), "aria-label": t("dep.filter_ph"),
+    spellcheck: "false", autocomplete: "off" });
+  const onlyTicked = sw(false, () => filter(), t("dep.only_ticked"));
+  const ticked = h("span", { class: "small muted" });
+  const shownNames = () => printers.filter(p => rows[p.name].style.display !== "none").map(p => p.name);
+  const tickShown = h("button", { class: "btn small", type: "button", onclick: () => {
+    for (const n of shownNames()) checks[n].checked = true;
+    updDefault(); filter(); } }, t("dep.tick_shown"));
+  const untick = h("button", { class: "btn small", type: "button", onclick: () => {
+    for (const c of Object.values(checks)) c.checked = false;
+    updDefault(); filter(); } }, t("dep.untick"));
+  function filter() {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    for (const p of printers) {
+      const show = printerMatches(p, words) && (!onlyTicked.input.checked || checks[p.name].checked);
+      rows[p.name].style.display = show ? "" : "none";
+    }
+    ticked.textContent = t("dep.n_ticked", { n: chosen().length });
+  }
+  q.addEventListener("input", filter);
+  const listTools = many ? h("div", { class: "listtools" }, q,
+    h("div", { class: "row" }, onlyTicked.el, tickShown, untick, ticked)) : null;
+  const groupsNote = printers.some(p => p.groups && p.groups.length)
+    ? h("p", { class: "small muted", style: "margin:-6px 0 14px" }, t("dep.groups_note"), " ",
+      h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("groups"); } }, t("dep.groups_manual"))) : null;
   updDefault();
+  filter();
   const title = h("input", { type: "text", value: state.lang === "de" ? "Drucker" : "Printers", maxlength: "60" });
   const remove = sw(false, null, t("dep.remove"));
   const tls = sw(false, null, t("dep.tls"));
+  const outside = sw(false, null, t("dep.outside_all"));
   const tplSel = select([["", t("dep.load")]].concat(templates.map(x => [String(x.id), x.name])), "");
   const out = h("div", {});
 
@@ -1029,9 +1160,11 @@ function deploySection(kind, printers, templates) {
     title.value = tp.name;
     for (const [n, c] of Object.entries(checks)) c.checked = (tp.printers || []).includes(n);
     updDefault();
+    filter();
     def.value = tp.default || "";
     remove.input.checked = !!tp.remove_unlisted;
     tls.input.checked = !!tp.tls;
+    outside.input.checked = !!tp.outside_all;
     const missing = (tp.printers || []).filter(n => !checks[n]);
     if (missing.length) toast(t("dep.missing", { list: missing.join(", ") }), true);
   });
@@ -1041,7 +1174,8 @@ function deploySection(kind, printers, templates) {
   const delTpl = h("button", { class: "btn danger" }, t("dep.del_tpl"));
   gen.addEventListener("click", () => busy(gen, async () => {
     const name = title.value.trim() || "Printers";
-    const body = { title: name, printers: chosen(), default: def.value, remove_unlisted: remove.input.checked, tls: tls.input.checked };
+    const body = { title: name, printers: chosen(), default: def.value, remove_unlisted: remove.input.checked, tls: tls.input.checked,
+      outside_all: outside.input.checked };
     try {
       if (isWin) showScripts(out, await api("POST", "/api/script", body), name);
       else showMacScript(out, await api("POST", "/api/macscript", body), name);
@@ -1050,7 +1184,8 @@ function deploySection(kind, printers, templates) {
   saveTpl.addEventListener("click", () => busy(saveTpl, async () => {
     const name = title.value.trim();
     if (!name) { toast(t("dep.need_name"), true); return; }
-    const body = { name, printers: chosen(), default: def.value, remove_unlisted: remove.input.checked, tls: tls.input.checked };
+    const body = { name, printers: chosen(), default: def.value, remove_unlisted: remove.input.checked, tls: tls.input.checked,
+      outside_all: outside.input.checked };
     const existing = templates.find(x => x.name.toLowerCase() === name.toLowerCase());
     if (existing && !await confirmBox(t("dep.tpl_overwrite_t"), t("dep.tpl_overwrite_q", { name: existing.name }), t("common.save"))) return;
     try {
@@ -1072,10 +1207,11 @@ function deploySection(kind, printers, templates) {
     templates.length ? field(t("dep.template"), tplSel) : null,
     field(t("dep.name"), title, t("dep.name_hint")),
     h("div", { class: "small", style: "font-weight:600;margin-bottom:5px" }, t("dep.printers")),
-    printers.length ? list : h("p", { class: "muted" }, t("dep.none_yet")),
+    printers.length ? [listTools, list, groupsNote] : h("p", { class: "muted" }, t("dep.none_yet")),
     field(t("dep.default"), def, t(isWin ? "dep.default_hint" : "dep.mac_default_hint")),
     hint(remove.el, t("dep.remove_hint")),
     hint(tls.el, t(isWin ? "dep.tls_hint" : "dep.mac_tls_hint")),
+    groupsNote ? hint(outside.el, t(isWin ? "dep.outside_hint" : "dep.mac_outside_hint")) : null,
     h("div", { class: "row" }, gen, saveTpl, templates.length ? delTpl : null));
   out.replaceChildren(h("div", { class: "card pad muted" }, t(isWin ? "dep.pick_left" : "dep.mac_pick")));
   return h("section", { class: "deploy-section" },
@@ -1445,7 +1581,8 @@ function showCode(code, self) {
 
 /* The manual (app/static/help/manual.<lang>.md), the same text as the PDF */
 const HELP_TOPICS = { redundancy: { de: "redundanz-zwei-server", en: "redundancy-two-servers" },
-  diagnose: { de: "diagnose", en: "diagnostics" } };
+  diagnose: { de: "diagnose", en: "diagnostics" },
+  groups: { de: "drucker-nach-ad-gruppen-verteilen", en: "deploying-printers-by-ad-group" } };
 const HELP_PDF = { de: "SpoolCenter-Handbuch.pdf", en: "SpoolCenter-Manual.pdf" };
 
 function assetVersion() {
