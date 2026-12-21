@@ -12,7 +12,13 @@ It works like the Windows script:
 * remembers its printers in /Library/Application Support/SpoolCenter/printers/<name> (server,
   address, version) and never touches other printers;
 * optionally removes Spool Center printers of this server that are no longer included, and sets the
-  default printer.
+  default printer;
+* AD groups like the Windows script: on a Mac bound to Active Directory, a printer with AD groups is
+  only set up if the computer account is a member of one of them (nested groups count, read with
+  dscl). Without a domain controller the last known groups count and nothing is removed because of
+  groups; a Mac that is not bound (MDM only) gets only the printers without groups - or, if chosen
+  (outside_all), every printer of the script;
+* "--check" shows the groups and what the script would do, without changing anything.
 POSIX sh (/bin/sh exists on every macOS); run as root: by hand with sudo or via MDM.
 """
 
@@ -27,7 +33,8 @@ TEXT = {
         "title": "Spool Center – printer deployment (Mac)",
         "created": "Created",
         "usage": """#   Usage: sudo sh FILE   – or as a script in your MDM solution (runs as root).
-#   May run any number of times. Log: /Library/Logs/SpoolCenter/deployment.log""",
+#   May run any number of times. Log: /Library/Logs/SpoolCenter/deployment.log
+#   Test without changes: sh FILE --check""",
         "log": "deployment.log",
         "root": "Please run as administrator: sudo sh $0",
         "start": "Start: {n} printers",
@@ -42,12 +49,24 @@ TEXT = {
         "default": "Default printer: $DEFAULT_PRINTER",
         "default_fail": "ERROR: could not set the default printer: $out",
         "done": "Done, errors: $ERRORS",
+        "check": "CHECK ONLY - nothing is changed",
+        "g_nobind": "Not bound to Active Directory: all printers of this script apply (AD groups are not checked)",
+        "g_nobind_strict": "Not bound to Active Directory: only printers without AD groups apply",
+        "g_live": "AD groups of this computer: $(count_groups) (from the domain controller)",
+        "g_cached": "No domain controller reached: using the AD groups known since $cached_time ($(count_groups)); nothing is removed because of groups",
+        "g_unknown": "No domain controller reached and no AD groups known yet: only printers without AD groups now; nothing is removed because of groups",
+        "g_unassigned": "NOT ASSIGNED: $display (AD groups: $groups_text)",
+        "g_removed": "REMOVED: $display - this computer is in none of its AD groups",
+        "check_wants": "WOULD BE SET UP: $display",
+        "check_remove": "WOULD BE REMOVED: $display - this computer is in none of its AD groups",
+        "check_unlisted": "WOULD BE REMOVED: $name (no longer in the script)",
     },
     "de": {
         "title": "Spool Center – Druckerverteilung (Mac)",
         "created": "Erstellt",
         "usage": """#   Einsatz: sudo sh DATEI   – oder als Skript in der MDM-Lösung (läuft als root).
-#   Darf beliebig oft laufen. Protokoll: /Library/Logs/SpoolCenter/verteilung.log""",
+#   Darf beliebig oft laufen. Protokoll: /Library/Logs/SpoolCenter/verteilung.log
+#   Testen ohne Änderungen: sh DATEI --check""",
         "log": "verteilung.log",
         "root": "Bitte als Administrator starten: sudo sh $0",
         "start": "Start: {n} Drucker",
@@ -62,6 +81,17 @@ TEXT = {
         "default": "Standarddrucker: $DEFAULT_PRINTER",
         "default_fail": "FEHLER: Standarddrucker konnte nicht gesetzt werden: $out",
         "done": "Fertig, Fehler: $ERRORS",
+        "check": "NUR PRÜFEN – es wird nichts geändert",
+        "g_nobind": "Nicht an Active Directory gebunden: alle Drucker dieses Skripts gelten (AD-Gruppen werden nicht geprüft)",
+        "g_nobind_strict": "Nicht an Active Directory gebunden: nur Drucker ohne AD-Gruppen gelten",
+        "g_live": "AD-Gruppen dieses Rechners: $(count_groups) (vom Domänencontroller)",
+        "g_cached": "Kein Domänencontroller erreichbar: nehme die AD-Gruppen vom $cached_time ($(count_groups)); wegen Gruppen wird nichts entfernt",
+        "g_unknown": "Kein Domänencontroller erreichbar und noch keine AD-Gruppen bekannt: jetzt nur Drucker ohne AD-Gruppen; wegen Gruppen wird nichts entfernt",
+        "g_unassigned": "NICHT ZUGEWIESEN: $display (AD-Gruppen: $groups_text)",
+        "g_removed": "ENTFERNT: $display – dieser Rechner ist in keiner seiner AD-Gruppen",
+        "check_wants": "WÜRDE EINGERICHTET: $display",
+        "check_remove": "WÜRDE ENTFERNT: $display – dieser Rechner ist in keiner seiner AD-Gruppen",
+        "check_unlisted": "WÜRDE ENTFERNT: $name (nicht mehr im Skript)",
     },
 }
 
@@ -99,7 +129,7 @@ def safe_title(text: str) -> str:
 
 
 def script(title: str, server_id: str, printers: list[dict], remove_unlisted: bool, default: str = "",
-           lang: str = "en") -> str:
+           lang: str = "en", outside_all: bool = False) -> str:
     """printers: [{"queue", "display", "location", "url", "generation"}]; default: a queue name or ''.
     The printer rows hold literal text in single quotes, hence the shellcheck note SC2016 in the script."""
     t = TEXT["de" if lang == "de" else "en"]
@@ -110,7 +140,9 @@ def script(title: str, server_id: str, printers: list[dict], remove_unlisted: bo
     rows = []
     for p in printers:
         rows.append("printer " + " ".join(sh_quote(str(v)) for v in (
-            names[p["queue"]], p["url"], p.get("generation") or 1, p["display"], p.get("location") or "")))
+            names[p["queue"]], p["url"], p.get("generation") or 1, p["display"], p.get("location") or "",
+            "|".join(p.get("groups") or []))))
+    uses_groups = any(p.get("groups") for p in printers)
     default_name = names[default] if default else ""
     return f"""#!/bin/sh
 # shellcheck disable=SC2016
@@ -122,29 +154,133 @@ set -u
 SERVER_ID={sh_quote(server_id)}
 REMOVE_UNLISTED={1 if remove_unlisted else 0}
 DEFAULT_PRINTER={sh_quote(default_name)}
-STATE="${{SPOOLCENTER_STATE:-/Library/Application Support/SpoolCenter}}/printers"
+USES_GROUPS={1 if uses_groups else 0}
+OUTSIDE_ALL={1 if outside_all else 0}
+STATE_DIR="${{SPOOLCENTER_STATE:-/Library/Application Support/SpoolCenter}}"
+STATE="$STATE_DIR/printers"
 LOG="${{SPOOLCENTER_LOGDIR:-/Library/Logs/SpoolCenter}}/{t["log"]}"
 ERRORS=0
 WANTED=" "
+CHECK=0
+[ "${{1:-}}" = --check ] && CHECK=1
 
 log() {{
     line="$(date '+%Y-%m-%d %H:%M:%S')  $*"
     printf '%s\\n' "$line"
-    printf '%s\\n' "$line" >> "$LOG" 2>/dev/null || true
+    [ "$CHECK" = 1 ] || printf '%s\\n' "$line" >> "$LOG" 2>/dev/null || true
 }}
 
-if [ "$(id -u)" != 0 ]; then
-    echo {msg("root")} >&2
-    exit 1
+if [ "$CHECK" = 0 ]; then
+    if [ "$(id -u)" != 0 ]; then
+        echo {msg("root")} >&2
+        exit 1
+    fi
+    mkdir -p "$STATE" "$(dirname "$LOG")"
 fi
-mkdir -p "$STATE" "$(dirname "$LOG")"
 
-# printer NAME URL VERSION DISPLAY LOCATION
+lower() {{ printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }}
+
+# Values of one attribute, one per line. dscl puts all values on the first line when none of them
+# contains a space, otherwise one value per following line, indented by a space.
+ad_values() {{   # NODE RECORD ATTRIBUTE
+    out=$(dscl "$1" -read "$2" "$3" 2>/dev/null) || return 1
+    first=$(printf '%s\\n' "$out" | head -n 1)
+    rest=${{first#"$3:"}}
+    if [ -n "${{rest# }}" ]; then
+        set -f
+        # shellcheck disable=SC2086
+        printf '%s\\n' $rest
+        set +f
+    else
+        printf '%s\\n' "$out" | sed '1d; s/^ //'
+    fi
+}}
+
+# AD groups of this Mac's computer account, nested ones included, as |name|name|. Returns 2 when the
+# Mac is not bound to Active Directory, 1 when no domain controller answers.
+ad_groups() {{
+    account=$(dsconfigad -show 2>/dev/null | sed -n 's/^ *Computer Account *= *//p' | head -n 1)
+    [ -n "$account" ] || return 2
+    node=$(dscl localhost -list "/Active Directory" 2>/dev/null | head -n 1)
+    [ -n "$node" ] || return 1
+    node="/Active Directory/$node/All Domains"
+    dscl "$node" -read "/Computers/$account" RecordName >/dev/null 2>&1 || return 1
+    todo=$(ad_values "$node" "/Computers/$account" dsAttrTypeNative:memberOf) || todo=""
+    found="|" seen="|" n=0
+    while [ -n "$todo" ] && [ "$n" -lt 200 ]; do
+        dn=$(printf '%s\\n' "$todo" | head -n 1)
+        todo=$(printf '%s\\n' "$todo" | sed '1d')
+        [ -n "$dn" ] || continue
+        key=$(lower "$dn")
+        case "$seen" in *"|$key|"*) continue ;; esac
+        seen="$seen$key|" n=$((n + 1))
+        # the group's name (pre-Windows 2000 name) - from its distinguished name; CN=... if not found
+        group=$(dscl "$node" -search /Groups dsAttrTypeNative:distinguishedName "$dn" 2>/dev/null | head -n 1 | cut -f 1)
+        if [ -z "$group" ]; then
+            group=${{dn#[Cc][Nn]=}}
+            group=${{group%%,*}}
+        fi
+        found="$found$group|"
+        if more=$(ad_values "$node" "/Groups/$group" dsAttrTypeNative:memberOf); then
+            todo="$todo
+$more"
+        fi
+    done
+    MY_GROUPS=$found
+}}
+
+count_groups() {{ printf '%s' "$MY_GROUPS" | tr -cd '|' | wc -c | awk '{{ n = $1 - 1; print (n < 0 ? 0 : n) }}'; }}
+
+GROUP_MODE=all      # all: groups are not checked; live / cached / unknown: see the log lines
+MY_GROUPS="|"
+GROUPS_FILE="$STATE_DIR/computer-groups"
+
+assigned() {{   # GROUPS ("a|b"; empty = all computers)
+    [ "$GROUP_MODE" = all ] && return 0
+    [ -n "$1" ] || return 0
+    mine=$(lower "$MY_GROUPS")
+    old_ifs=$IFS
+    IFS='|'
+    set -f
+    for g in $1; do
+        case "$mine" in *"|$(lower "$g")|"*) IFS=$old_ifs; set +f; return 0 ;; esac
+    done
+    IFS=$old_ifs
+    set +f
+    return 1
+}}
+
+# printer NAME URL VERSION DISPLAY LOCATION GROUPS
 printer() {{
-    name=$1 url=$2 version=$3 display=$4 location=$5
+    name=$1 url=$2 version=$3 display=$4 location=$5 groups=$6
+    groups_text=$(printf '%s' "$groups" | sed 's/|/, /g')
     entry="$SERVER_ID $url $version"
     file="$STATE/$name"
     WANTED="$WANTED$name "
+    if ! assigned "$groups"; then
+        # removed because of groups only with groups fresh from the domain controller
+        if [ "$GROUP_MODE" = live ] && [ -f "$file" ]; then
+            if ! lpstat -p "$name" >/dev/null 2>&1; then
+                [ "$CHECK" = 1 ] || rm -f "$file"
+                log {msg("g_unassigned")}
+            elif [ "$CHECK" = 1 ]; then
+                log {msg("check_remove")}
+            elif out=$(lpadmin -x "$name" 2>&1); then
+                rm -f "$file"
+                log {msg("g_removed")}
+            else
+                ERRORS=$((ERRORS + 1))
+                log {msg("remove_error")}
+            fi
+        else
+            log {msg("g_unassigned")}
+        fi
+        return 0
+    fi
+    if [ "$CHECK" = 1 ]; then
+        log {msg("check_wants")}
+        return 0
+    fi
     if lpstat -p "$name" >/dev/null 2>&1; then
         if [ ! -f "$file" ]; then
             log {msg("skip")}
@@ -172,6 +308,33 @@ printer() {{
 }}
 
 log "{t["start"].format(n=len(printers))}"
+[ "$CHECK" = 1 ] && log {msg("check")}
+if [ "$USES_GROUPS" = 1 ]; then
+    if ad_groups; then
+        GROUP_MODE=live
+        [ "$CHECK" = 1 ] || printf '%s\\n%s\\n' "$MY_GROUPS" "$(date '+%Y-%m-%d %H:%M')" > "$GROUPS_FILE"
+        log {msg("g_live")}
+    elif [ $? = 2 ]; then
+        if [ "$OUTSIDE_ALL" = 1 ]; then
+            log {msg("g_nobind")}
+        else
+            GROUP_MODE=live   # certainly in no AD group
+            log {msg("g_nobind_strict")}
+        fi
+    elif [ -f "$GROUPS_FILE" ]; then
+        GROUP_MODE=cached
+        MY_GROUPS=$(sed -n 1p "$GROUPS_FILE")
+        cached_time=$(sed -n 2p "$GROUPS_FILE")
+        log {msg("g_cached")}
+    else
+        GROUP_MODE=unknown
+        log {msg("g_unknown")}
+    fi
+    if [ "$CHECK" = 1 ]; then
+        printf '%s\\n' "$MY_GROUPS" | tr '|' '\\n' | sed '/^$/d; s/^/  /' | sort
+    fi
+fi
+
 {chr(10).join(rows)}
 
 if [ "$REMOVE_UNLISTED" = 1 ]; then
@@ -181,6 +344,10 @@ if [ "$REMOVE_UNLISTED" = 1 ]; then
         read -r sid _ < "$file" || sid=""
         [ "$sid" = "$SERVER_ID" ] || continue
         case "$WANTED" in *" $name "*) continue ;; esac
+        if [ "$CHECK" = 1 ]; then
+            log {msg("check_unlisted")}
+            continue
+        fi
         if ! lpstat -p "$name" >/dev/null 2>&1 || out=$(lpadmin -x "$name" 2>&1); then
             rm -f "$file"
             log {msg("removed")}
@@ -191,7 +358,7 @@ if [ "$REMOVE_UNLISTED" = 1 ]; then
     done
 fi
 
-if [ -n "$DEFAULT_PRINTER" ] && lpstat -p "$DEFAULT_PRINTER" >/dev/null 2>&1; then
+if [ "$CHECK" = 0 ] && [ -n "$DEFAULT_PRINTER" ] && lpstat -p "$DEFAULT_PRINTER" >/dev/null 2>&1; then
     if out=$(lpadmin -d "$DEFAULT_PRINTER" 2>&1); then
         log {msg("default")}
     else
@@ -200,6 +367,6 @@ if [ -n "$DEFAULT_PRINTER" ] && lpstat -p "$DEFAULT_PRINTER" >/dev/null 2>&1; th
     fi
 fi
 
-log {msg("done")}
+[ "$CHECK" = 1 ] || log {msg("done")}
 [ "$ERRORS" = 0 ]
 """

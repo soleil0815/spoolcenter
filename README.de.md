@@ -50,6 +50,9 @@ Die Weboberfläche gibt es auf **Deutsch und Englisch**.
   laufen, bemerkt geänderte Adressen und kann alte Drucker entfernen. Ein
   zweites kleines Skript setzt auf Wunsch den Standarddrucker. Zusammenstellungen
   lassen sich als Vorlagen speichern („Verwaltung“, „Labor“ …).
+- **Drucker nach AD-Gruppen:** Ein Skript für alle Rechner – jeder Windows-Rechner
+  und Mac in der Domäne bekommt nur die Drucker seiner AD-Gruppen (auch
+  verschachtelt), wie die Zielgruppenadressierung, die es für IPP-Drucker nicht gibt.
 - **Füllstände:** Toner, Trommel usw. als Balken, wenn der Drucker sie per IPP meldet.
 - **Aufträge:** anhalten, fortsetzen, abbrechen, auf einen anderen Drucker umleiten.
 - **Protokoll:** wer hat wann von welchem Rechner wie viele Seiten gedruckt

@@ -133,3 +133,141 @@ def test_names_and_addresses():
     assert macscript.client_url("2001:db8::1", 631, "q", tls=True) == "ipps://[2001:db8::1]:631/printers/q"
     assert macscript.sh_quote("it's") == "'it'\\''s'"
     assert Path(macscript.__file__).read_text(encoding="utf-8").count("lpadmin -p") == 1
+
+
+# --- AD groups --------------------------------------------------------------------------------------
+# A bound Mac: dsconfigad names the computer account ($FAKE/bound); dscl answers from $FAKE/ad/<record>
+# (raw "dscl -read" output of memberOf) and $FAKE/dnmap (distinguished name TAB group name);
+# $FAKE/offline: no domain controller.
+AD_STUBS = {
+    "dsconfigad": """[ -f "$FAKE/bound" ] || exit 0
+printf '%s\\n' "Active Directory Forest          = firma.local" \\
+    "Active Directory Domain          = firma.local" "Computer Account                 = $(cat "$FAKE/bound")"
+""",
+    "dscl": """node=$1; shift
+case "$1" in
+  -list) echo FIRMA; exit 0 ;;
+esac
+[ -f "$FAKE/offline" ] && { echo "Data source ($node) is not valid." >&2; exit 1; }
+case "$node" in "/Active Directory/FIRMA/All Domains") ;; *) exit 1 ;; esac
+case "$1" in
+  -read)
+    f="$FAKE/ad/$(printf '%s' "$2" | tr '/' '_')"
+    if [ "$3" = RecordName ]; then
+        [ "$2" = "/Computers/$(cat "$FAKE/bound")" ] && { echo "RecordName: $(cat "$FAKE/bound")"; exit 0; }
+        exit 1
+    fi
+    [ -f "$f" ] && { cat "$f"; exit 0; }
+    echo "No such key: $3" >&2; exit 1 ;;
+  -search)
+    awk -F '\\t' -v dn="$4" '$1 == dn { printf "%s\\t\\tdsAttrTypeNative:distinguishedName = (\\n    \\"%s\\"\\n)\\n", $2, $1 }' "$FAKE/dnmap" ;;
+esac
+""",
+}
+
+LAB = dict(P1, queue="labor", display="Labor", groups=["gg-labor"])            # any case
+ALL = dict(P1, queue="alle", display="Alle")
+NESTED = dict(P1, queue="nested", display="Nested", groups=["Alle Drucker"])   # only via a nested group
+BOSS = dict(P1, queue="chef", display="Chef", groups=["GG-Chef"])
+
+
+def _bind(fake, computer_groups: str) -> None:
+    for name, body in AD_STUBS.items():
+        path = fake.parent / "bin" / name
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o755)
+    (fake / "bound").write_text("mac01$\n")
+    ad = fake / "ad"
+    ad.mkdir(exist_ok=True)
+    (ad / "_Computers_mac01$").write_text(computer_groups)
+    # the group's CN differs from its name; one nested group has a space and points back (a loop)
+    (ad / "_Groups_GG-Labor").write_text("dsAttrTypeNative:memberOf:\n CN=Alle Drucker,OU=Gruppen,DC=firma,DC=local\n")
+    (ad / "_Groups_Alle Drucker").write_text("dsAttrTypeNative:memberOf: CN=GG-Drucker-Labor,OU=Gruppen,DC=firma,DC=local\n")
+    (fake / "dnmap").write_text("CN=GG-Drucker-Labor,OU=Gruppen,DC=firma,DC=local\tGG-Labor\n")
+
+
+IN_LAB = "dsAttrTypeNative:memberOf: CN=GG-Drucker-Labor,OU=Gruppen,DC=firma,DC=local CN=X,OU=Gruppen,DC=firma,DC=local\n"
+IN_BOSS = "dsAttrTypeNative:memberOf: CN=GG-Chef,OU=Gruppen,DC=firma,DC=local\n"
+
+
+def _set_up(fake) -> list[str]:
+    return sorted(p.name for p in (fake / "printers").iterdir())
+
+
+def test_not_bound_gets_only_printers_for_all_unless_chosen(mac):
+    run, calls, fake, tmp = mac
+    r = run(macscript.script("T", "192.0.2.10", [LAB, ALL, BOSS], False, "", "de"))
+    assert r.returncode == 0, r.stderr
+    assert _set_up(fake) == ["SpoolCenter-alle"], r.stdout
+    assert "Nicht an Active Directory gebunden: nur Drucker ohne AD-Gruppen gelten" in r.stdout
+    r = run(macscript.script("T", "192.0.2.10", [LAB, ALL, BOSS], False, "", "de", outside_all=True))
+    assert _set_up(fake) == ["SpoolCenter-alle", "SpoolCenter-chef", "SpoolCenter-labor"], r.stdout
+    assert "alle Drucker dieses Skripts gelten" in r.stdout
+    r = run(macscript.script("T", "192.0.2.10", [LAB, ALL, BOSS], False, "", "de"))   # switched back: removed again
+    assert _set_up(fake) == ["SpoolCenter-alle"], r.stdout
+
+
+def test_groups_with_nesting_decide_and_a_new_group_moves_the_printers(mac):
+    run, calls, fake, tmp = mac
+    _bind(fake, IN_LAB)
+    text = macscript.script("T", "192.0.2.10", [LAB, ALL, NESTED, BOSS], False, "", "en")
+    r = run(text)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _set_up(fake) == ["SpoolCenter-alle", "SpoolCenter-labor", "SpoolCenter-nested"], r.stdout
+    assert "AD groups of this computer: 3 (from the domain controller)" in r.stdout   # GG-Labor, X, Alle Drucker
+    assert "NOT ASSIGNED: Chef (AD groups: GG-Chef)" in r.stdout
+    assert (tmp / "state" / "computer-groups").read_text().splitlines()[0] == "|GG-Labor|X|Alle Drucker|"
+    (fake / "printers" / "foreign").write_text("set up by hand\n")
+    (fake / "ad" / "_Computers_mac01$").write_text(IN_BOSS)
+    calls()
+    r = run(text)
+    assert _set_up(fake) == ["SpoolCenter-alle", "SpoolCenter-chef", "foreign"], r.stdout
+    assert "REMOVED: Labor - this computer is in none of its AD groups" in r.stdout
+    assert not (tmp / "state" / "printers" / "SpoolCenter-labor").exists()
+
+
+def test_offline_uses_known_groups_and_removes_nothing(mac):
+    run, calls, fake, tmp = mac
+    _bind(fake, IN_LAB)
+    text = macscript.script("T", "192.0.2.10", [LAB, ALL, BOSS], True, "", "en")
+    run(text)
+    (tmp / "state" / "computer-groups").write_text("|GG-Chef|\n2026-12-01 08:00\n")   # changed meanwhile
+    (fake / "offline").write_text("")
+    r = run(text)
+    assert r.returncode == 0, r.stdout
+    assert _set_up(fake) == ["SpoolCenter-alle", "SpoolCenter-chef", "SpoolCenter-labor"], r.stdout
+    assert "using the AD groups known since 2026-12-01 08:00 (1)" in r.stdout
+    assert not [c for c in calls() if c.startswith("-x")]
+
+
+def test_offline_without_known_groups_only_printers_for_all(mac):
+    run, calls, fake, tmp = mac
+    _bind(fake, IN_LAB)
+    (fake / "offline").write_text("")
+    r = run(macscript.script("T", "192.0.2.10", [LAB, ALL], False, "", "en"))
+    assert _set_up(fake) == ["SpoolCenter-alle"], r.stdout
+    assert "no AD groups known yet" in r.stdout and not (tmp / "state" / "computer-groups").exists()
+
+
+def test_check_needs_no_root_and_changes_nothing(mac):
+    run, calls, fake, tmp = mac
+    _bind(fake, IN_LAB)
+    r = run(macscript.script("T", "192.0.2.10", [LAB, ALL, BOSS], True, "alle", "de") + "", FAKE_UID="501")
+    assert r.returncode == 1 and "sudo" in r.stderr          # without --check root is still needed
+    path = tmp / "deploy.sh"
+    r = subprocess.run(["sh", str(path), "--check"], capture_output=True, text=True, timeout=30,
+                       env={"PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "FAKE": str(fake), "FAKE_UID": "501",
+                            "SPOOLCENTER_STATE": str(tmp / "state"), "SPOOLCENTER_LOGDIR": str(tmp / "logs"), "LANG": "C"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "NUR PRÜFEN" in r.stdout and "  GG-Labor" in r.stdout and "  Alle Drucker" in r.stdout
+    assert "WÜRDE EINGERICHTET: Labor" in r.stdout and "NICHT ZUGEWIESEN: Chef (AD-Gruppen: GG-Chef)" in r.stdout
+    assert calls() == [] and not (tmp / "state").exists() and not (tmp / "logs").exists()
+
+
+def test_script_with_groups_is_valid_posix_sh():
+    text = macscript.script("T", "192.0.2.10", [LAB, ALL, NESTED], True, "alle", "de")
+    assert "printer 'SpoolCenter-nested'" in text and "'Alle Drucker'" in text
+    assert subprocess.run(["sh", "-n"], input=text, text=True).returncode == 0
+    if shutil.which("shellcheck"):
+        r = subprocess.run(["shellcheck", "-s", "sh", "-"], input=text, capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout

@@ -77,7 +77,11 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Füllstände:** Toner, Trommel usw. erscheinen als Balken, wenn der Drucker sie per IPP meldet. Spool Center fragt sie alle fünf Minuten ab (`POLL_INTERVAL` in der `.env`).
 
-**Weitere Aktionen** je Drucker: **Bearbeiten …** (Anzeigename, Warteschlangenname, Standort, Standardwerte, Treiber), **Testseite drucken**, **Anhalten** und **Fortsetzen**, **Keine Aufträge mehr annehmen**, **Füllstände jetzt abfragen**, **Drucker neu einlesen …**, alle Aufträge umleiten oder abbrechen, **Löschen …**. Ändert sich der Name eines Druckers, richtet das Windows-Skript ihn beim nächsten Lauf unter dem neuen Namen ein.
+**AD-Gruppen:** Beim Anlegen und unter **Bearbeiten …** lassen sich einem Drucker AD-Gruppen zuordnen. Leer heißt: Der Drucker ist für alle Rechner. Sonst richten ihn die Skripte unter **Verteilung** nur auf Rechnern ein, die in einer dieser Gruppen sind – siehe *Drucker nach AD-Gruppen verteilen*.
+
+**Viele Drucker:** Ab neun Druckern erscheint über der Übersicht ein Suchfeld. Es sucht in Name, Warteschlange, Modell, Treiber, Standort, Adresse und AD-Gruppen; mehrere Wörter müssen alle vorkommen. Daneben wechselst du zwischen **Kacheln** und der kompakten **Liste** (eine Zeile je Drucker, mit Freigabe-Schalter und Menü); der Browser merkt sich die Wahl. Bei mehr als 48 Kacheln bzw. 100 Zeilen wird geblättert.
+
+**Weitere Aktionen** je Drucker: **Bearbeiten …** (Anzeigename, Warteschlangenname, Standort, AD-Gruppen, Standardwerte, Treiber), **Testseite drucken**, **Anhalten** und **Fortsetzen**, **Keine Aufträge mehr annehmen**, **Füllstände jetzt abfragen**, **Drucker neu einlesen …**, alle Aufträge umleiten oder abbrechen, **Löschen …**. Ändert sich der Name eines Druckers, richtet das Windows-Skript ihn beim nächsten Lauf unter dem neuen Namen ein.
 
 **Drucker getauscht:** Bekommt ein neues Gerät die Adresse des alten (anderes Modell, mehr Fächer …), wähle **Weitere Aktionen → Drucker neu einlesen …**. Treiberlose Warteschlangen fragen das Gerät neu ab, die übrigen bekommen eine frische Beschreibung ihres Treibers; Standardwerte, die es weiterhin gibt, bleiben erhalten. Danach die Windows-Skripte neu erzeugen und verteilen: Beim nächsten Lauf richten sie genau diesen Drucker auf den Rechnern einmal neu ein, damit Windows die neuen Fächer und Möglichkeiten kennt – eigene Einstellungen der Benutzer für diesen Drucker gehen dabei verloren. Dasselbe passiert, wenn du den Treiber eines Druckers wechselst.
 
@@ -155,7 +159,7 @@ Die Druckerverteilung der Gruppenrichtlinien kennt keine IPP-Drucker. Spool Cent
 
 **Protokoll auf dem Client:** `%ProgramData%\SpoolCenter\verteilung.log` (`deployment.log` bei Skripten, die auf Englisch erzeugt wurden).
 
-**Gehärtete PowerShell:** Die Skripte nutzen keine Drucker-Cmdlets, keine COM-Objekte und keine .NET-Aufrufe. Drucker lesen, anlegen und entfernen sie über die CIM-Klassen `Win32_Printer` und `MSFT_Printer` und hinterlassen so keine Warnungen (Ereignis 4104) im PowerShell-Protokoll. Bei der Ausführungsrichtlinie `AllSigned` die Skripte mit dem eigenen Codesignatur-Zertifikat signieren. Die Skripte werden in der Sprache der Weboberfläche erzeugt und als UTF-8 mit BOM gespeichert, damit Windows PowerShell 5.1 Umlaute richtig liest.
+**Gehärtete PowerShell:** Die Skripte nutzen keine Drucker-Cmdlets, keine COM-Objekte und keine .NET-Aufrufe – außer `[adsisearcher]` für die AD-Gruppen, das auch im eingeschränkten Sprachmodus (*Constrained Language Mode*, z. B. unter AppLocker oder App Control) erlaubt ist. Drucker lesen, anlegen und entfernen sie über die CIM-Klassen `Win32_Printer` und `MSFT_Printer` und hinterlassen so keine Warnungen (Ereignis 4104) im PowerShell-Protokoll. Bei der Ausführungsrichtlinie `AllSigned` die Skripte mit dem eigenen Codesignatur-Zertifikat signieren. Die Skripte werden in der Sprache der Weboberfläche erzeugt und als UTF-8 mit BOM gespeichert, damit Windows PowerShell 5.1 Umlaute richtig liest.
 
 ## Verteilung für den Mac
 
@@ -168,6 +172,35 @@ Unter **Verteilung → Mac** funktioniert alles wie bei Windows: Vorlage laden o
 - **Standarddrucker:** wird für den ganzen Mac gesetzt; jeder Benutzer kann trotzdem einen anderen wählen.
 - **Protokoll:** `/Library/Logs/SpoolCenter/verteilung.log` (`deployment.log` bei Skripten, die auf Englisch erzeugt wurden).
 - **iPhone und iPad** brauchen nichts davon: Sie finden freigegebene Drucker per AirPrint von selbst.
+
+## Drucker nach AD-Gruppen verteilen
+
+Mit vielen Druckern will man nicht für jede Abteilung ein eigenes Skript und eine eigene Gruppenrichtlinie pflegen. Deshalb kann **ein** Skript alle Drucker enthalten, und jeder Rechner holt sich nur die, die für ihn gedacht sind – wie die Zielgruppenadressierung der Gruppenrichtlinien-Einstellungen, die es für IPP-Drucker nicht gibt.
+
+1. **Gruppen anlegen:** in Active Directory Sicherheitsgruppen für Computer, z. B. eine je Abteilung (`GG-Drucker-Labor`) oder eine je Drucker nach eurem Namensschema (`G93DD001`). Die Rechner – nicht die Benutzer – werden Mitglied; verschachtelte Gruppen zählen mit.
+2. **Beim Drucker eintragen:** unter **Bearbeiten …** im Feld **AD-Gruppen**, mehrere durch Kommas. Gemeint ist der Gruppenname ohne Domäne (*Prä-Windows-2000-Name*). Leer bleibt der Drucker für alle Rechner.
+3. **Ein Skript für alle:** unter **Verteilung** alle Drucker ankreuzen (bei vielen Druckern hilft das Filterfeld mit **Alle angezeigten anhaken**), Skript erzeugen und **eine** Gruppenrichtlinie damit, z. B. an der Domäne oder der Rechner-OU – ohne Sicherheitsfilterung. Wer welche Drucker bekommt, regelt ab dann nur noch die Gruppenmitgliedschaft.
+
+**Was das Skript bei jedem Lauf tut:**
+
+- Es fragt beim Domänencontroller, in welchen Gruppen das **Computerkonto** ist, verschachtelte eingeschlossen. Weil es jedes Mal neu fragt, braucht es nach einer Änderung der Mitgliedschaft keinen Neustart vorher – der nächste Lauf genügt.
+- Drucker ohne AD-Gruppen bekommt jeder Rechner. Drucker mit AD-Gruppen nur ein Rechner, der in mindestens einer davon ist (Groß-/Kleinschreibung egal).
+- Ist der Rechner in keiner der Gruppen mehr, entfernt das Skript den Drucker – aber nur einen Drucker, den es selbst eingerichtet hat.
+- **Kein Domänencontroller erreichbar** (z. B. Laptop, VPN noch nicht verbunden): Das Skript nimmt die Gruppen vom letzten erfolgreichen Lauf (gespeichert unter `HKLM\SOFTWARE\SpoolCenter`, Wert `ComputerGroups`, bzw. am Mac in `/Library/Application Support/SpoolCenter/computer-groups`) und **entfernt nichts** wegen Gruppen. Gab es noch keinen erfolgreichen Lauf, richtet es vorerst nur die Drucker ohne AD-Gruppen ein.
+- Die primäre Gruppe des Computerkontos (*Domänencomputer*) zählt nicht. Für „alle Rechner“ lässt du das Feld einfach leer.
+
+**Rechner außerhalb der Domäne** (nur Entra ID / Intune, Macs nur per MDM) haben keine AD-Gruppen. Sie bekommen deshalb nur die Drucker ohne AD-Gruppen – so landen nie versehentlich alle Drucker auf einem Gerät. Wer dort mit eigenen Gruppen in Intune bzw. der MDM-Lösung verteilt, schaltet bei der Verteilung **Rechner außerhalb der Domäne bekommen alle Drucker** ein und weist das Skript dort nur den passenden Geräten zu, z. B. ein Skript je Drucker oder Abteilung. Die Einstellung wird mit der Vorlage gespeichert.
+
+**Macs in der Domäne:** Ein an Active Directory gebundener Mac fragt die Gruppen seines Computerkontos mit `dscl` ab (über `memberOf`, verschachtelte Gruppen eingeschlossen) und verhält sich sonst genau wie Windows.
+
+**Erst testen:** Beide Skripte haben einen Prüfmodus, der nichts verändert und keine Administratorrechte braucht. Er zeigt die Gruppen des Rechners und, was das Skript tun würde:
+
+```sh
+powershell -File spoolcenter-NAME.ps1 -Check        # Windows (heruntergeladene Datei ggf. vorher mit Unblock-File freigeben)
+sh spoolcenter-NAME.sh --check                      # Mac
+```
+
+**Hinweise:** Unter Windows sucht das Skript die Gruppen in der Domäne des Rechners; Gruppen aus anderen Domänen eines Forests zählen nicht. Der **Standarddrucker** sollte ein Drucker sein, den alle Empfänger des Skripts bekommen – sonst meldet das Benutzerskript auf Rechnern ohne diesen Drucker, dass es ihn nicht gibt. Im Protokoll auf dem Client steht bei jedem Drucker, ob er zugewiesen ist („NICHT ZUGEWIESEN: … (AD-Gruppen: …)“).
 
 ## Einstellungen
 
@@ -243,7 +276,7 @@ Passwörter gehen nur verschlüsselt zum Domänencontroller (`ldaps://` oder `LD
 
 ## Sicherung
 
-Unter **Einstellungen → Sicherung** lädt **Sicherung herunterladen** Drucker, Standardwerte, Einstellungen und Vorlagen als JSON-Datei herunter – ohne Passwörter.
+Unter **Einstellungen → Sicherung** lädt **Sicherung herunterladen** Drucker (mit ihren AD-Gruppen), Standardwerte, Einstellungen und Vorlagen als JSON-Datei herunter – ohne Passwörter.
 
 **Sicherung einspielen …** legt fehlende Drucker und Vorlagen an; vorhandene bleiben unverändert. Treiberlose Drucker müssen dabei erreichbar sein, denn Spool Center fragt sie beim Anlegen ab. Das Ergebnis zeigt je Drucker, was passiert ist.
 
@@ -256,7 +289,7 @@ Unter **Einstellungen → Diagnose** prüft Spool Center sich selbst und zeigt, 
 **Diagnosepaket herunterladen** erzeugt eine ZIP-Datei zum Weitergeben, wenn du Hilfe brauchst:
 
 - `summary.txt` – Befunde und das Wichtigste auf einen Blick, `diagnose.json` – alle Einzelheiten (Versionen, Dienste, Gesundheitscheck, Drucker, Aufträge, Zertifikat, Redundanz, Datenbank, Einstellungen, `.env`), `log.txt` – die neuesten Zeilen des Programmprotokolls und des Containerstarts.
-- **Anonymisiert:** IP-Adressen, Rechner- und Domänennamen, E-Mail-Adressen, AD-Pfade und Benutzernamen werden durch Platzhalter wie `ip-2 (private)` oder `host-1` ersetzt – derselbe Wert bekommt im Paket immer denselben Platzhalter, Zusammenhänge bleiben also sichtbar. **Bewusst enthalten** sind Warteschlangen- und Anzeigenamen der Drucker, Modelle, Treiber und Drucker-UUIDs. **Nie enthalten** sind Passwörter, Schlüssel, Kopplungs- und Einrichtungscode, Dokumentnamen, Benutzernamen von Druckaufträgen und die Standorte der Drucker. Es wird nichts von selbst verschickt.
+- **Anonymisiert:** IP-Adressen, Rechner- und Domänennamen, E-Mail-Adressen, AD-Pfade und Benutzernamen werden durch Platzhalter wie `ip-2 (private)` oder `host-1` ersetzt – derselbe Wert bekommt im Paket immer denselben Platzhalter, Zusammenhänge bleiben also sichtbar. **Bewusst enthalten** sind Warteschlangen- und Anzeigenamen der Drucker, Modelle, Treiber und Drucker-UUIDs. **Nie enthalten** sind Passwörter, Schlüssel, Kopplungs- und Einrichtungscode, Dokumentnamen, Benutzernamen von Druckaufträgen, die Standorte der Drucker und ihre AD-Gruppen (nur deren Anzahl). Es wird nichts von selbst verschickt.
 
 **Ohne Weboberfläche** (z. B. wenn Docker den Container als „ungesund“ meldet):
 
@@ -345,9 +378,9 @@ Ist der Partner beim Lösen nicht erreichbar, sagt Spool Center Bescheid. Kommt 
 
 | Wird zum passiven Server übertragen | Bleibt auf jedem Server getrennt |
 |---|---|
-| Drucker: Adresse, Treiber, Name, Standort, Freigabe, Standardwerte (Fach, Papier, Duplex, Farbe), angehalten / nimmt keine Aufträge an | Admin-Konto und Passwort – am besten auf beiden Servern dasselbe Passwort |
+| Drucker: Adresse, Treiber, Name, Standort, AD-Gruppen, Freigabe, Standardwerte (Fach, Papier, Duplex, Farbe), angehalten / nimmt keine Aufträge an | Admin-Konto und Passwort – am besten auf beiden Servern dasselbe Passwort |
 | Einstellungen (Adresse für Clients, Dokumentnamen ausblenden) | Active Directory und alle Werte der `.env` |
-| Vorlagen für die Windows-Skripte | Anmeldungen: Nach einem Wechsel meldest du dich neu an |
+| Vorlagen für die Verteilungsskripte (Windows und Mac) | Anmeldungen: Nach einem Wechsel meldest du dich neu an |
 | | Druckaufträge, Protokoll, Füllstände (jeder Server fragt die Drucker selbst ab) |
 
 Weicht die Konfiguration des passiven Servers einmal von der des aktiven ab (z. B. nach einem Absturz), merkt er das selbst und repariert sie.

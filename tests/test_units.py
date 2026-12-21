@@ -192,7 +192,7 @@ def test_safe_title_blocks_comment_escape():
 def test_machine_script_contains_printers():
     s = winscript.machine_script("Verwaltung", "druck.local", [
         {"name": "Büro", "url": "http://druck.local:631/printers/Buero", "location": "EG"}], True)
-    assert "@{ Name = ('' + 'B' + [char]0x00FC + 'ro'); Url = 'http://druck.local:631/printers/Buero'; Location = 'EG'; Version = '' }" in s
+    assert "@{ Name = ('' + 'B' + [char]0x00FC + 'ro'); Url = 'http://druck.local:631/printers/Buero'; Location = 'EG'; Version = ''; Groups = @() }" in s
     assert "$RemoveUnlisted = $true" in s
     assert "-MethodName AddByAdaptivePort -Arguments $NewPrinter" in s
     de = winscript.machine_script("Verwaltung", "druck.local", [{"name": "x", "url": "u"}], False, "de")
@@ -203,9 +203,9 @@ def test_machine_script_sets_a_read_again_printer_up_anew():
     s = winscript.machine_script("Lehre", "druck.local", [
         {"name": "Seminar", "url": "http://druck.local:631/printers/s", "location": "", "generation": 3},
         {"name": "Flur", "url": "http://druck.local:631/printers/f", "location": "", "generation": 1}], False)
-    assert "Url = 'http://druck.local:631/printers/s'; Location = ''; Version = '3' }" in s
+    assert "Url = 'http://druck.local:631/printers/s'; Location = ''; Version = '3'; Groups = @() }" in s
     # version 1 is left out: the entry stays "<marker> | <url>", as written by earlier scripts
-    assert "Url = 'http://druck.local:631/printers/f'; Location = ''; Version = '' }" in s
+    assert "Url = 'http://druck.local:631/printers/f'; Location = ''; Version = ''; Groups = @() }" in s
     assert '$Entry = "$Marker | $($p.Url)"\n    if ($p.Version) { $Entry = "$Entry | $($p.Version)" }' in s
 
 
@@ -420,7 +420,7 @@ def test_windows_script_recognises_its_printers_by_registry_not_comment():
     assert "$Sub = New-Item -Path $Key -Name $p.Name -Force" in m
     assert "New-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -Value $Entry -PropertyType String -Force" in m
     # recorded only after Windows really created the printer
-    assert m.index("throw \"Windows did not create the printer\"") < m.index("New-ItemProperty")
+    assert m.index("throw \"Windows did not create the printer\"") < m.index("New-ItemProperty -LiteralPath $Sub.PSPath")
     assert "Remove-Item -LiteralPath (Join-Path $Key $OldName) -Recurse" in m
     # same rules as before: unknown printers stay untouched, an own printer that vanished comes back
     assert 'if (-not $Ours)' in m and "} elseif ($Ours) {" in m
@@ -440,7 +440,7 @@ def test_windows_script_reads_registry_without_logged_errors():
     # Get-ItemPropertyValue throws a terminating error for a missing value even with
     # -ErrorAction SilentlyContinue (event 4100); "$obj.$name" and the word "Properties" are rated
     # as suspicious - so one key per printer with the fixed value name "Entry"
-    m = winscript.machine_script("Office", "192.0.2.5", [{"name": "A", "url": "u"}], True)
+    m = winscript.machine_script("Office", "192.0.2.5", [{"name": "A", "url": "u", "groups": ["GG-A"]}], True)
     assert "Get-ItemPropertyValue" not in m and "Properties" not in m and ".Property" not in m
     assert ("Get-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -ErrorAction SilentlyContinue).Entry"
             in m)

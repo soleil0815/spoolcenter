@@ -36,7 +36,7 @@ def _slug(text: str) -> str:   # as in app/static/md.js
 
 def test_links_from_the_interface_reach_their_chapter():
     app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
-    topics = re.findall(r'(de|en): "([a-z0-9äöüß-]+)"', app_js.split("const HELP_TOPICS", 1)[1].split("\n", 1)[0])
+    topics = re.findall(r'(de|en): "([a-z0-9äöüß-]+)"', app_js.split("const HELP_TOPICS", 1)[1].split("};", 1)[0])
     assert topics
     for lang, anchor in topics:
         heads = re.findall(r"^#{2,3} (.+)$", (HELP / f"manual.{lang}.md").read_text(encoding="utf-8"), re.M)

@@ -6,6 +6,18 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Printers by AD group: a printer can get AD groups (Edit → AD groups). The Windows and Mac scripts then
+  set it up only on computers whose computer account is in one of them, nested groups included – one
+  script and one Group Policy for all computers instead of one per department. Groups are asked anew on
+  every run; without a domain controller (VPN not up yet) the last known groups count and nothing is
+  removed because of groups. Computers outside the domain only get printers without AD groups, unless
+  "Computers outside the domain get all printers" is switched on (Intune / MDM assigns the scripts).
+  Windows reads the groups with [adsisearcher], allowed in Constrained Language Mode; bound Macs with
+  dscl. Both scripts have a check mode (-Check / --check) that changes nothing. Printers without AD
+  groups and scripts without them work exactly as before.
+- Printer overview for many printers: search (name, model, location, AD group …), a compact list view
+  and pages. Deployment: filter field, "only ticked ones" and "tick all shown" for long printer lists.
+- AD groups are part of backup and redundancy; the diagnostic package only counts them.
 - Security updates without waiting: when the daily scan finds a HIGH/CRITICAL vulnerability with a fix in the
   published image, the security update starts right away instead of on the next patch day. If the fix is not
   available yet, nothing is published and the next daily scan tries again.

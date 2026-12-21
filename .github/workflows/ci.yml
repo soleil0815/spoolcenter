@@ -53,6 +53,9 @@ jobs:
       - name: Lint Python
         run: .venv/bin/python -m pyflakes app tests
       - name: Unit tests
+        # the runner has PowerShell: the Windows script runs there against stand-ins (tests/test_winscript_ps.py)
+        env:
+          REQUIRE_PWSH: "1"
         run: .venv/bin/python -m pytest -q
       - name: Check shell scripts (POSIX sh)
         run: shellcheck -s sh docker/*.sh docker/spoolcenter-diagnose .github/scripts/*.sh

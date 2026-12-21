@@ -55,6 +55,12 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "queue_exists": ("A queue with this name already exists.", "Eine Warteschlange mit diesem Namen gibt es schon."),
     "queue_not_found": ("Queue not found.", "Warteschlange nicht gefunden."),
     "queue_missing": ("Queue {name} does not exist.", "Warteschlange {name} gibt es nicht."),
+    "group_invalid": ("“{group}” is not a valid AD group name. Enter the group name only (pre-Windows 2000 "
+                      "name, without domain), separated by commas; not allowed: \\ / \" [ ] : ; | = + * ? < > @",
+                      "„{group}“ ist kein gültiger Name einer AD-Gruppe. Bitte nur den Gruppennamen eintragen "
+                      "(Prä-Windows-2000-Name, ohne Domäne), mehrere durch Kommas getrennt; nicht erlaubt: "
+                      "\\ / \" [ ] : ; | = + * ? < > @"),
+    "group_too_many": ("At most {max} AD groups per printer.", "Höchstens {max} AD-Gruppen je Drucker."),
     "display_duplicate": ("“{first}” and “{second}” have the same display name “{display}”. Windows names "
                           "printers by it: please rename one of them or select only one.",
                           "„{first}“ und „{second}“ haben denselben Anzeigenamen „{display}“. Windows benennt "

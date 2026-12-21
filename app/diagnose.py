@@ -15,7 +15,8 @@ What makes it anonymous
 * Kept on purpose, because they are needed to find printer problems: queue and display names of the
   printers, printer models and drivers, printer UUIDs (they show up in Windows device IDs).
 * Never in the package: passwords, keys, the pairing code, the setup code, document names, user
-  names of print jobs, printer locations, the certificate fingerprint.
+  names of print jobs, printer locations, the AD groups of printers (only their number), the
+  certificate fingerprint.
 
 Keeping it complete – enforced by tests/test_diagnose.py: every environment variable the program
 reads (app, start script, .env.example) and every stored setting must be classified below.
@@ -482,7 +483,8 @@ def _printers(m: Any, anon: Anonymizer) -> list[dict[str, Any]]:
             # the driver can name the printer's Bonjour address ("driverless:ipps://NAME._ipps._tcp.local/")
             "driver_name": anon.scrub(p["model"]), "driver_ppd": anon.scrub(meta.get("ppd", "")),
             "model": anon.scrub(meta.get("model", "")),
-            "generation": m.DB.queue_generation(p["name"]), "state": p["state"], "reasons": p["reasons"],
+            "generation": m.DB.queue_generation(p["name"]), "ad_groups": len(m.DB.queue_groups(p["name"])),
+            "state": p["state"], "reasons": p["reasons"],
             "message": anon.scrub(p["message"]), "shared": p["shared"], "accepting": p["accepting"],
             "queued": p["queued"], "is_class": p["is_class"],
         }
@@ -933,7 +935,8 @@ replaced by placeholders such as ip-2 (private) or host-1 – the same value alw
 placeholder within this package.
 Kept on purpose: queue and display names of the printers, printer models and drivers, printer UUIDs.
 Never included: passwords, keys, the pairing code, the setup code, document names, user names of
-print jobs, printer locations, the certificate fingerprint.
+print jobs, printer locations, the AD groups of printers (only their number), the certificate
+fingerprint.
 Nothing is sent anywhere by itself – you decide whom you give this file to.
 """
 README_DE = """Spool Center – Diagnosepaket
@@ -948,7 +951,8 @@ immer denselben Platzhalter.
 Bewusst enthalten: Warteschlangen- und Anzeigenamen der Drucker, Druckermodelle und Treiber,
 Drucker-UUIDs.
 Nie enthalten: Passwörter, Schlüssel, der Kopplungscode, der Einrichtungscode, Dokumentnamen,
-Benutzernamen von Druckaufträgen, Standorte der Drucker, der Fingerabdruck des Zertifikats.
+Benutzernamen von Druckaufträgen, Standorte der Drucker, AD-Gruppen der Drucker (nur ihre
+Anzahl), der Fingerabdruck des Zertifikats.
 Es wird nichts von selbst verschickt – du entscheidest, wem du diese Datei gibst.
 """
 
