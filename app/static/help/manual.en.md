@@ -79,7 +79,7 @@ docker compose logs spoolcenter | grep "setup code"
 
 **AD groups:** When adding a printer and under **Edit …**, a printer can get AD groups. Empty means: the printer is for all computers. Otherwise the scripts under **Deployment** and the Group Policy agent only set it up on computers that are in one of these groups – see *Deploying printers by AD group*. With a service account set up (*Active Directory*), you pick the groups from the directory instead of typing them.
 
-**Many printers:** From nine printers on, a search field appears above the overview. It searches name, queue, model, driver, location, address and AD groups; with several words, all must match. Next to it you switch between **Cards** and the compact **List** (one line per printer, with the sharing switch and the menu); the browser remembers the choice. Beyond 48 cards or 100 lines, the overview has pages.
+**Search and view:** Above the overview there is a search field. It searches name, queue, model, driver, location, address and AD groups; with several words, all must match. Next to it you switch between **Cards** and the compact **List** (one line per printer, with the sharing switch and the menu); the browser remembers the choice. Beyond 48 cards or 100 lines, the overview has pages.
 
 **More actions** per printer: **Edit …** (display name, queue name, location, AD groups, defaults, driver), **Print test page**, **Pause** and **Resume**, **Stop accepting jobs**, **Query supply levels now**, **Read printer again …**, move or cancel all jobs, **Delete …**. If a printer's name changes, the Windows script sets it up under the new name on its next run.
 
@@ -321,12 +321,17 @@ Connecting Active Directory is optional – without it you sign in with the loca
 Everything is set up under **Settings → Active Directory**:
 
 - **Domain controllers:** names (or addresses), several separated by commas; the first one that answers is used.
-- **Connection** – always encrypted, passwords never cross the network in clear text:
-  - **LDAPS (port 636)** or **StartTLS (port 389):** the domain controllers need a certificate. If it comes from your own certificate authority, store its certificate with **Certificate of your CA …** (PEM). The check can be switched off, but is then no longer protected against a wrong server.
-  - **Kerberos (port 389, no certificate):** for domains whose domain controllers have no certificate. Like on Windows, the connection is signed and sealed with Kerberos (at least 56-bit encryption, usually 256). Requirements: the **full names** of the domain controllers (`dc1.company.local`, no IP addresses), the **domain**, ports 88 (Kerberos) and 389 reachable, and the server's clock may differ by at most 5 minutes.
+- **Connection** – always encrypted, passwords never cross the network in clear text: **LDAPS (port 636)** or **StartTLS (port 389)** – the domain controllers need a certificate for it (see *Certificate of the domain controllers* below); the check can be switched off, but is then no longer protected against a wrong server. Or **Kerberos (port 389, no certificate)** for domains whose domain controllers have no certificate: like on Windows, the connection is signed and sealed with Kerberos (at least 56-bit encryption, usually 256). Requirements: the **full names** of the domain controllers (`dc1.company.local`, no IP addresses), the **domain**, ports 88 (Kerberos) and 389 reachable, and the server's clock may differ by at most 5 minutes.
 - **Domain** and **base DN** (empty: made from the domain, `DC=company,DC=local`).
 - **Service account** and **password:** an ordinary domain account without special rights that only reads, e.g. `svc-spoolcenter`. The password is never shown again; leaving it empty keeps the stored one.
 - **Admin group** (optional): name or DN. Empty: no sign-in with AD accounts.
+
+**Certificate of the domain controllers** (LDAPS, StartTLS): if it comes from your own certificate authority, there are two ways:
+
+- **Fetch from the domain controller:** Spool Center connects to the domain controllers in the form and shows which certificate it would trust – issued to, issued by, valid until and the fingerprints (SHA-256 and SHA-1; Windows shows SHA-1 as *Thumbprint*). If the domain controllers present their certificate authority, or its address is in the certificate, the **certificate authority** is offered; that stays valid after a renewal. Otherwise – e.g. with Samba – the **domain controllers' own certificates** are offered; after a renewal, simply fetch again. Spool Center checks the offer beforehand with a real test connection to every domain controller and warns if a domain controller is not in its certificate under the name entered. The addresses in the form need not be saved yet.
+- **Certificate of your CA …:** store the certificate of the certificate authority as a file (PEM).
+
+**Compare the fingerprint before "Trust"**, e.g. on a domain controller in `certlm.msc` (Personal or Trusted Root Certification Authorities → certificate → Details → Thumbprint): otherwise someone in the network could pretend to be a domain controller.
 
 **Test connection** signs in with the service account and looks for the domain and the admin group.
 

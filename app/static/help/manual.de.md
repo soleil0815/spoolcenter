@@ -79,7 +79,7 @@ docker compose logs spoolcenter | grep "setup code"
 
 **AD-Gruppen:** Beim Anlegen und unter **Bearbeiten …** lassen sich einem Drucker AD-Gruppen zuordnen. Leer heißt: Der Drucker ist für alle Rechner. Sonst richten ihn die Skripte unter **Verteilung** und der Gruppenrichtlinien-Agent nur auf Rechnern ein, die in einer dieser Gruppen sind – siehe *Drucker nach AD-Gruppen verteilen*. Ist ein Dienstkonto eingerichtet (*Active Directory*), suchst du die Gruppen aus dem Verzeichnis aus, statt sie zu tippen.
 
-**Viele Drucker:** Ab neun Druckern erscheint über der Übersicht ein Suchfeld. Es sucht in Name, Warteschlange, Modell, Treiber, Standort, Adresse und AD-Gruppen; mehrere Wörter müssen alle vorkommen. Daneben wechselst du zwischen **Kacheln** und der kompakten **Liste** (eine Zeile je Drucker, mit Freigabe-Schalter und Menü); der Browser merkt sich die Wahl. Bei mehr als 48 Kacheln bzw. 100 Zeilen wird geblättert.
+**Suchen und Ansicht:** Über der Übersicht steht ein Suchfeld. Es sucht in Name, Warteschlange, Modell, Treiber, Standort, Adresse und AD-Gruppen; mehrere Wörter müssen alle vorkommen. Daneben wechselst du zwischen **Kacheln** und der kompakten **Liste** (eine Zeile je Drucker, mit Freigabe-Schalter und Menü); der Browser merkt sich die Wahl. Bei mehr als 48 Kacheln bzw. 100 Zeilen wird geblättert.
 
 **Weitere Aktionen** je Drucker: **Bearbeiten …** (Anzeigename, Warteschlangenname, Standort, AD-Gruppen, Standardwerte, Treiber), **Testseite drucken**, **Anhalten** und **Fortsetzen**, **Keine Aufträge mehr annehmen**, **Füllstände jetzt abfragen**, **Drucker neu einlesen …**, alle Aufträge umleiten oder abbrechen, **Löschen …**. Ändert sich der Name eines Druckers, richtet das Windows-Skript ihn beim nächsten Lauf unter dem neuen Namen ein.
 
@@ -321,12 +321,17 @@ Die Anbindung an Active Directory ist freiwillig – ohne sie meldest du dich mi
 Eingerichtet wird alles unter **Einstellungen → Active Directory**:
 
 - **Domänencontroller:** Namen (oder Adressen), mehrere durch Kommas getrennt; genommen wird der erste, der antwortet.
-- **Verbindung** – immer verschlüsselt, Passwörter gehen nie im Klartext übers Netz:
-  - **LDAPS (Port 636)** bzw. **StartTLS (Port 389):** Die Domänencontroller brauchen ein Zertifikat. Stammt es von eurer eigenen Zertifizierungsstelle, deren Zertifikat mit **Zertifikat eurer CA …** hinterlegen (PEM). Die Prüfung lässt sich abschalten, ist dann aber nicht mehr gegen einen falschen Server geschützt.
-  - **Kerberos (Port 389, ohne Zertifikat):** für Domänen, deren Domänencontroller kein Zertifikat haben. Die Verbindung wird wie unter Windows per Kerberos signiert und versiegelt (mindestens 56-Bit-Verschlüsselung, meist 256). Voraussetzungen: die **vollen Namen** der Domänencontroller (`dc1.firma.local`, keine IP-Adressen), die **Domäne**, Port 88 (Kerberos) und 389 erreichbar, und die Uhr des Servers darf höchstens 5 Minuten abweichen.
+- **Verbindung** – immer verschlüsselt, Passwörter gehen nie im Klartext übers Netz: **LDAPS (Port 636)** bzw. **StartTLS (Port 389)** – die Domänencontroller brauchen dafür ein Zertifikat (siehe *Zertifikat der Domänencontroller* unten); die Prüfung lässt sich abschalten, ist dann aber nicht mehr gegen einen falschen Server geschützt. Oder **Kerberos (Port 389, ohne Zertifikat)** für Domänen, deren Domänencontroller kein Zertifikat haben: Die Verbindung wird wie unter Windows per Kerberos signiert und versiegelt (mindestens 56-Bit-Verschlüsselung, meist 256). Voraussetzungen: die **vollen Namen** der Domänencontroller (`dc1.firma.local`, keine IP-Adressen), die **Domäne**, Port 88 (Kerberos) und 389 erreichbar, und die Uhr des Servers darf höchstens 5 Minuten abweichen.
 - **Domäne** und **Basis-DN** (leer: aus der Domäne gebildet, `DC=firma,DC=local`).
 - **Dienstkonto** und **Passwort:** ein einfaches Domänenkonto ohne besondere Rechte, das nur liest, z. B. `svc-spoolcenter`. Das Passwort wird nie wieder angezeigt; leer lassen behält das gespeicherte.
 - **Admin-Gruppe** (optional): Name oder DN. Leer: keine Anmeldung mit AD-Konten.
+
+**Zertifikat der Domänencontroller** (LDAPS, StartTLS): Stammt es von eurer eigenen Zertifizierungsstelle, gibt es zwei Wege:
+
+- **Vom Domänencontroller abrufen:** Spool Center verbindet sich mit den eingetragenen Domänencontrollern und zeigt, welchem Zertifikat es vertrauen würde – Ausgestellt für, Ausgestellt von, gültig bis und die Fingerabdrücke (SHA-256 und SHA-1; Windows zeigt SHA-1 als *Fingerabdruck*). Zeigen die Domänencontroller ihre Zertifizierungsstelle mit oder steht deren Adresse im Zertifikat, wird die **Zertifizierungsstelle** angeboten; das gilt dann auch nach einer Erneuerung. Sonst – etwa bei Samba – werden die **Zertifikate der Domänencontroller** selbst angeboten; nach einer Erneuerung einfach erneut abrufen. Spool Center prüft das Angebot vorher mit einer echten Testverbindung zu jedem Domänencontroller und warnt, wenn ein Domänencontroller nicht unter dem eingetragenen Namen im Zertifikat steht. Die Adressen im Formular müssen dafür noch nicht gespeichert sein.
+- **Zertifikat eurer CA …:** das Zertifikat der Zertifizierungsstelle als Datei hinterlegen (PEM).
+
+**Vor „Vertrauen“ den Fingerabdruck vergleichen**, etwa auf einem Domänencontroller in `certlm.msc` (Eigene Zertifikate bzw. Vertrauenswürdige Stammzertifizierungsstellen → Zertifikat → Details → Fingerabdruck): Im Netz könnte sich sonst jemand als Domänencontroller ausgeben.
 
 **Verbindung testen** meldet sich mit dem Dienstkonto an und sucht die Domäne und die Admin-Gruppe.
 

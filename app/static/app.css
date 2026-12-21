@@ -376,3 +376,8 @@ textarea.code-box { width: 100%; resize: none; word-break: break-all; }
 .gp-empty { padding: 4px 8px; }
 .gpo-steps { padding-left: 20px; margin: 0 0 14px; display: grid; gap: 6px; }
 .deploy-section .tbl td code { white-space: nowrap; }
+
+/* Certificate comparison (Settings → Active Directory → Fetch from the domain controller) */
+.kv { display: grid; grid-template-columns: 170px 1fr; gap: 10px; padding: 3px 0; align-items: baseline; }
+.kv .fp { word-break: break-all; font-size: 12px; }
+@media (max-width: 560px) { .kv { grid-template-columns: 1fr; gap: 0; } }

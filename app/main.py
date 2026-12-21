@@ -990,6 +990,22 @@ def put_ad_ca(body: AdCaIn, s: Session = Depends(writable)) -> dict:
     return _ad_view()
 
 
+class AdFetchIn(BaseModel):
+    hosts: str | list[str] = Field(default="", max_length=2000)
+    mode: str = Field(default="", max_length=20)
+
+
+@app.post("/api/ad/ca/fetch")
+def fetch_ad_ca(body: AdFetchIn, s: Session = Depends(writable)) -> dict:
+    """Certificates the domain controllers in the form present – shown for comparison, stored only after
+    the admin confirms (POST /api/ad/ca)."""
+    if CFG.ldap_url:
+        raise AppError("ad_env", status=409)
+    result = addir.fetch_ca(body.model_dump())
+    log.info("%s: certificates of the domain controllers fetched for comparison (%s)", s.username, result["kind"])
+    return result
+
+
 @app.post("/api/ad/test")
 def test_ad(s: Session = Depends(session)) -> dict:
     return addir.test(ad_conf())

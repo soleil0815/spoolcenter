@@ -429,3 +429,213 @@ def merged(conf: ADConf, **changes: Any) -> ADConf:
 
 def dumps_public(conf: ADConf) -> str:
     return json.dumps(conf.public())
+
+
+# --- certificate of the domain controllers ------------------------------------------------------------
+# "Fetch from the domain controller": a TLS handshake without checking, to see which certificates the
+# domain controllers present. Nothing is trusted here – the admin compares the fingerprint and confirms,
+# and only then the certificate is stored (POST /api/ad/ca). Anyone in the network could pretend to be a
+# domain controller; the comparison is what makes it safe.
+
+_STARTTLS = bytes.fromhex("301d02010177188016") + b"1.3.6.1.4.1.1466.20037"   # ExtendedRequest StartTLS, id 1
+_AIA_RE = re.compile(r"CA Issuers - URI:(https?://\S+)")
+MAX_AIA = 3               # issuers fetched over the address in a certificate (AIA), per server
+
+
+def _read_ldap_message(sock: Any) -> bytes:
+    head = _recv(sock, 2)
+    if head[0] != 0x30:
+        raise AppError("ad_unreachable")
+    size = head[1]
+    if size & 0x80:
+        n = size & 0x7F
+        if not 0 < n <= 3:
+            raise AppError("ad_unreachable")
+        size = int.from_bytes(_recv(sock, n), "big")
+    if size > 65536:
+        raise AppError("ad_unreachable")
+    return _recv(sock, size)
+
+
+def _recv(sock: Any, n: int) -> bytes:
+    data = b""
+    while len(data) < n:
+        part = sock.recv(n - len(data))
+        if not part:
+            raise AppError("ad_unreachable")
+        data += part
+    return data
+
+
+def _starttls(sock: Any) -> None:
+    sock.sendall(_STARTTLS)
+    body = _read_ldap_message(sock)
+    i = body.find(b"\x78")                          # ExtendedResponse
+    if i < 0:
+        raise AppError("ad_unreachable")
+    j = i + 2 + ((body[i + 1] & 0x7F) if body[i + 1] & 0x80 else 0)
+    if body[j:j + 2] != b"\x0a\x01" or body[j + 2:j + 3] != b"\x00":   # resultCode success
+        raise AppError("ad_starttls_refused")
+
+
+def _handshake(host: str, port: int, starttls: bool, cadata: str | None = None) -> list[bytes]:
+    """Certificates the server presents (DER, server certificate first). With cadata: checked against it
+    as the sign-in does it (Python's default checks; the name is compared separately)."""
+    import socket
+    if cadata is None:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    else:
+        ctx = ssl.create_default_context(cadata=cadata)
+        ctx.check_hostname = False
+    name = host.strip("[]")
+    with socket.create_connection((name, port), timeout=5) as raw:
+        raw.settimeout(5)
+        if starttls:
+            _starttls(raw)
+        sni = None if re.fullmatch(r"[0-9.]+|[0-9A-Fa-f:]+", name) else name
+        with ctx.wrap_socket(raw, server_hostname=sni) as t:
+            return [bytes(c) for c in t.get_unverified_chain()]
+
+
+def _colon(digest: bytes) -> str:
+    return ":".join(f"{b:02X}" for b in digest)
+
+
+def _cert_info(der: bytes, folder: str) -> dict[str, Any]:
+    import hashlib
+    from . import tls
+    path = os.path.join(folder, hashlib.sha256(der).hexdigest()[:16] + ".pem")
+    pem = ssl.DER_cert_to_PEM_cert(der)
+    with open(path, "w", encoding="ascii") as f:
+        f.write(pem)
+    info = tls.inspect(path).as_dict()
+    aia = ""
+    try:
+        out = subprocess.run(["openssl", "x509", "-in", path, "-noout", "-ext", "authorityInfoAccess"],
+                             capture_output=True, timeout=10, check=False).stdout.decode("utf-8", "replace")
+        m = _AIA_RE.search(out)
+        aia = m.group(1) if m else ""
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return {"subject": info["subject"], "issuer": info["issuer"], "names": info["names"],
+            "not_after": info["not_after"], "expires": info["expires"], "self_signed": info["self_signed"],
+            "sha256": _colon(hashlib.sha256(der).digest()), "sha1": _colon(hashlib.sha1(der).digest()),
+            "pem": pem, "aia": aia}
+
+
+def _fetch_issuer(url: str) -> bytes | None:
+    """The issuing certificate from the address in a certificate (DER or PEM); None if not available."""
+    import urllib.request
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args: Any, **kwargs: Any) -> None:    # stay on the address in the certificate
+            return None
+
+    try:
+        opener = urllib.request.build_opener(_NoRedirect)
+        with opener.open(url, timeout=5) as r:       # http(s) only, see _AIA_RE
+            data = r.read(200_001)
+    except Exception:          # any network or HTTP error: no issuer
+        return None
+    if len(data) > 200_000:
+        return None
+    if b"-----BEGIN CERTIFICATE-----" in data:
+        try:
+            return ssl.PEM_cert_to_DER_cert(data.decode("ascii", "replace").split("-----END CERTIFICATE-----")[0]
+                                            + "-----END CERTIFICATE-----")
+        except ValueError:
+            return None
+    return data if data[:1] == b"\x30" else None
+
+
+def _name_ok(host: str, names: list[str], subject: str) -> bool:
+    host = host.strip("[]").lower()
+    cands = [n.lower() for n in names]
+    m = re.search(r"CN=([^,]+)", subject)
+    if not cands and m:
+        cands = [m.group(1).lower()]
+    for n in cands:
+        if n == host or (n.startswith("*.") and "." in host and host.split(".", 1)[1] == n[2:]):
+            return True
+    return False
+
+
+def fetch_ca(data: dict[str, Any]) -> dict[str, Any]:
+    """Which certificate to trust for the domain controllers given in the form (not yet saved).
+
+    Prefers the root of the certificate authority (from the handshake or the issuer address in the
+    certificate) – it stays valid when the domain controllers renew their certificates. If there is no
+    root, or the root does not pass Python's checks (e.g. Samba's own CA without the extensions),
+    the domain controllers' own certificates are offered. Whatever is offered has been checked with a
+    real handshake against every reachable domain controller."""
+    if str(data.get("mode") or "") not in ("ldaps", "starttls"):
+        raise AppError("ad_ca_kerberos")
+    # only the addresses and the kind of connection matter here; the other fields are checked on saving
+    conf = clean({"hosts": data.get("hosts"), "mode": data.get("mode"), "base_dn": "DC=example"}, "")
+    starttls = conf["mode"] == "starttls"
+    servers: list[dict[str, Any]] = []
+    unreachable: list[str] = []
+    with tempfile.TemporaryDirectory() as folder:
+        for h in conf["hosts"]:
+            host, _, port = h.rpartition(":") if h.count(":") == 1 else (h, "", "")
+            port_n = int(port) if port else (389 if starttls else 636)
+            try:
+                chain = _handshake(host, port_n, starttls)
+            except AppError as exc:
+                if exc.key == "ad_starttls_refused":
+                    raise
+                unreachable.append(h)
+                continue
+            except (OSError, ssl.SSLError, ValueError):
+                unreachable.append(h)
+                continue
+            if not chain:
+                unreachable.append(h)
+                continue
+            infos = [_cert_info(c, folder) for c in chain[:10]]
+            # up the chain over the issuer address until a root, at most MAX_AIA steps
+            top = infos[-1]
+            for _ in range(MAX_AIA):
+                if top["self_signed"] or not top["aia"]:
+                    break
+                der = _fetch_issuer(top["aia"])
+                if not der:
+                    break
+                top = _cert_info(der, folder)
+                infos.append(top)
+            servers.append({"host": h, "host_only": host, "port": port_n, "infos": infos,
+                            "root": top if top["self_signed"] else None})
+        if not servers:
+            raise AppError("ad_unreachable")
+
+        def works(pem: str) -> bool:
+            for s in servers:
+                try:
+                    _handshake(s["host_only"], s["port"], starttls, cadata=pem)
+                except (OSError, ssl.SSLError, ValueError, AppError):
+                    return False
+            return True
+
+        roots = {s["root"]["sha256"]: s["root"] for s in servers if s["root"]}
+        kind, certs = "", []
+        if len(roots) == 1 and all(s["root"] for s in servers):
+            root = next(iter(roots.values()))
+            if works(root["pem"]):
+                kind, certs = "root", [root]
+        if not kind:
+            own = {s["infos"][0]["sha256"]: s["infos"][0] for s in servers}
+            if works("".join(c["pem"] for c in own.values())):
+                kind, certs = "server", list(own.values())
+        if not kind:
+            raise AppError("ad_ca_fetch_failed")
+    return {
+        "kind": kind,
+        "pem": "".join(c["pem"] for c in certs),
+        "certs": [{k: c[k] for k in ("subject", "issuer", "not_after", "expires", "sha256", "sha1")} for c in certs],
+        "servers": [{"host": s["host"], "subject": s["infos"][0]["subject"], "names": s["infos"][0]["names"],
+                     "name_ok": _name_ok(s["host_only"], s["infos"][0]["names"], s["infos"][0]["subject"])}
+                    for s in servers],
+        "unreachable": unreachable,
+    }

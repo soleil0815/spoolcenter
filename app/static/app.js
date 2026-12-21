@@ -471,11 +471,10 @@ async function loadPrinters() {
   return data;
 }
 
-/* Search, view and page of the printer overview: kept while the page refreshes itself. The toolbar
-   only appears from a few printers on, so a small office sees just its cards. */
+/* Search, view and page of the printer overview: kept while the page refreshes itself. The toolbar is
+   always there once there is a printer, so the page looks the same with two printers as with fifty. */
 const printerView = { q: "", page: 0, list: false };
 try { printerView.list = localStorage.getItem("sc-printer-view") === "list"; } catch (e) { /* storage blocked */ }
-const TOOLBAR_FROM = 9;
 
 function printerMatches(p, words) {
   const text = [p.display, p.name, p.model, p.driver_name, p.location, p.device_uri, (p.groups || []).join(" ")]
@@ -504,7 +503,7 @@ async function pagePrinters(main) {
   function draw() {
     if (!printers) return;
     views.replaceChildren(viewBtn(false, "pr.view_cards"), viewBtn(true, "pr.view_list"));
-    toolbar.style.display = printers.length >= TOOLBAR_FROM || printerView.q ? "" : "none";
+    toolbar.style.display = printers.length || printerView.q ? "" : "none";
     pager.replaceChildren();
     if (!printers.length) {
       list.className = "cards";
@@ -1207,8 +1206,8 @@ function deploySection(kind, printers, templates) {
       h("small", {}, p.name + (p.shared ? "" : " · " + t("dep.not_shared"))), groups));
     return rows[p.name];
   }));
-  // For many printers: filter, show only the ticked ones, tick all shown at once
-  const many = printers.length >= TOOLBAR_FROM;
+  // Filter, show only the ticked ones, tick all shown at once – always, however many printers there are
+  const many = printers.length > 0;
   const q = h("input", { type: "search", class: "search", placeholder: t("dep.filter_ph"), "aria-label": t("dep.filter_ph"),
     spellcheck: "false", autocomplete: "off" });
   const onlyTicked = sw(false, () => filter(), t("dep.only_ticked"));
@@ -1438,6 +1437,31 @@ async function pageSettings(main) {
 }
 
 /* Active Directory: connection (web interface or .env), service account, OUs with printer groups */
+/* What the domain controllers presented: the certificate to trust with both fingerprints (Windows shows
+   SHA-1 as "Thumbprint"), the servers it was checked against, and warnings. Resolves true on "Trust". */
+function caConfirm(r) {
+  return new Promise(resolve => {
+    let ok = false;
+    const line = (label, value, mono) => h("div", { class: "kv" }, h("span", { class: "muted small" }, label),
+      h(mono ? "code" : "span", { class: mono ? "fp" : "" }, value));
+    const certs = r.certs.map(c => h("div", { class: "card pad", style: "margin:8px 0" },
+      line(t("ad.ca_subject"), c.subject), line(t("ad.ca_issuer"), c.issuer), line(t("ad.ca_until"), c.expires ? new Date(c.expires * 1000).toLocaleDateString(state.lang === "de" ? "de-DE" : "en-GB", { day: "numeric", month: "long", year: "numeric" }) : c.not_after),
+      line("SHA-256", c.sha256, true), line(t("ad.ca_sha1"), c.sha1, true)));
+    const warns = [];
+    for (const s of r.servers) if (!s.name_ok) warns.push(h("div", { class: "note warn" }, t("ad.ca_name_bad", { host: s.host })));
+    if (r.unreachable.length) warns.push(h("div", { class: "note warn" }, t("ad.ca_unreachable", { hosts: r.unreachable.join(", ") })));
+    const body = [
+      h("p", { style: "margin-top:0" }, t(r.kind === "root" ? "ad.ca_kind_root" : "ad.ca_kind_server")),
+      ...certs,
+      h("p", { class: "small muted" }, t("ad.ca_checked", { hosts: r.servers.map(s => s.host).join(", ") })),
+      ...warns,
+      h("div", { class: "note info" }, t("ad.ca_compare"))];
+    const btnOk = h("button", { class: "btn primary", onclick: () => { ok = true; d.close(); } }, t("ad.ca_trust"));
+    const d = dialog(t("ad.ca_fetch_title"), body, [h("button", { class: "btn", onclick: () => d.close() }, t("common.cancel")), btnOk]);
+    d.addEventListener("close", () => resolve(ok));
+  });
+}
+
 async function adCard() {
   let ad;
   try { ad = await api("GET", "/api/ad"); } catch (e) { return h("div", { class: "card pad note bad" }, e.message); }
@@ -1457,13 +1481,27 @@ async function adCard() {
   const caFile = h("input", { type: "file", accept: ".pem,.crt,.cer", class: "hidden" });
   const caBtn = h("button", { class: "btn small", disabled: ro, onclick: () => caFile.click() }, t(ad.ca ? "ad.ca_replace" : "ad.ca_upload"));
   const caNote = h("small", { class: "muted" }, ad.ca ? t("ad.ca_stored") : t("ad.ca_none"));
+  // Fetch the certificate from the domain controllers in the form: shown for comparison, stored only
+  // after confirming. The form stays as it is, so unsaved addresses are not lost.
+  const caFetch = h("button", { class: "btn small", disabled: ro }, t("ad.ca_fetch"));
+  caFetch.addEventListener("click", () => busy(caFetch, async () => {
+    let r;
+    try { r = await api("POST", "/api/ad/ca/fetch", { hosts: hosts.value, mode: mode.value }); } catch (e) { toast(e.message, true); return; }
+    if (await caConfirm(r)) {
+      try {
+        await api("POST", "/api/ad/ca", { pem: r.pem });
+        caNote.textContent = t("ad.ca_stored"); caBtn.textContent = t("ad.ca_replace");
+        toast(t("ad.ca_saved"));
+      } catch (e) { toast(e.message, true); }
+    }
+  }));
   caFile.addEventListener("change", async () => {
     const f = caFile.files[0]; caFile.value = "";
     if (!f) return;
     try { await api("POST", "/api/ad/ca", { pem: await f.text() }); toast(t("ad.ca_saved")); go("settings"); } catch (e) { toast(e.message, true); }
   });
   const showTls = () => { const k = mode.value === "kerberos"; verify.el.style.display = k ? "none" : ""; caRow.style.display = k ? "none" : ""; };
-  const caRow = h("div", { class: "row", style: "gap:10px;align-items:center;margin:6px 0 14px" }, caBtn, caNote, caFile);
+  const caRow = h("div", { class: "row", style: "gap:10px;align-items:center;margin:6px 0 14px" }, caFetch, caBtn, caNote, caFile);
   mode.addEventListener("change", showTls);
   const result = h("div", {});
   const save = h("button", { class: "btn primary", disabled: ro }, t("common.save"));

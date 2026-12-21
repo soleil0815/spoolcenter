@@ -30,6 +30,36 @@ Die Weboberfläche gibt es auf **Deutsch und Englisch**.
   </tr>
 </table>
 
+## Neu: Druckerverteilung per Gruppenrichtlinie
+
+Die Druckerverteilung der Gruppenrichtlinien-Einstellungen gibt es für IPP-Drucker nicht. Spool Center
+bringt sie zurück – als **ADMX-Vorlage** und festen **Agenten**, die du **einmal** in die Domäne holst.
+Danach weist du Drucker nur noch in der Gruppenrichtlinie zu; kein Skript muss neu erzeugt werden, wenn
+Drucker dazukommen oder wegfallen.
+
+1. **Vorlage und Agent (ZIP)** unter *Verteilung* in Spool Center oder von der
+   [Release-Seite](https://github.com/soleil0815/spoolcenter/releases/latest) laden
+   (`spoolcenter-gpo-de.zip` / `spoolcenter-gpo-en.zip`; die Vorlage ist zweisprachig).
+2. `PolicyDefinitions` in den zentralen Speicher kopieren, den Agenten z. B. ins NETLOGON legen.
+3. In einer GPO den Agenten als SYSTEM starten lassen – als Startskript oder, für Laptops mit VPN,
+   als sofortige Aufgabe.
+4. Unter *Administrative Vorlagen → Spool Center* den Server eintragen und die Liste
+   **Warteschlange → AD-Gruppen** pflegen.
+
+- **Zielgerichtet:** Jeder Rechner bekommt nur die Drucker seiner AD-Gruppen, verschachtelte Gruppen
+  eingeschlossen – wie die Zielgruppenadressierung, nur für IPP.
+- **Mandantenfähig:** Die Listen mehrerer GPOs werden zusammengeführt – eine GPO je Abteilung,
+  Standort oder Admin.
+- **Räumt selbst auf:** Wer aus einer Gruppe fliegt, verliert den Drucker, ohne Neustart. Ohne
+  Domänencontroller oder Server wird nichts entfernt.
+- **Auch unterwegs:** Der Agent läuft alle 30 Minuten und holt Drucker nach, sobald das VPN steht.
+- **Sanfter Umstieg:** Drucker aus dem bisherigen Windows-Skript übernimmt er. Die einfache Verteilung
+  per Skript bleibt für kleine Umgebungen.
+- **Abgesichert:** läuft im eingeschränkten Sprachmodus (AppLocker, App Control); Testlauf ohne
+  Änderungen mit `-Check`.
+
+Alles Weitere im Handbuch: [Verteilung per Gruppenrichtlinie](app/static/help/manual.de.md#verteilung-per-gruppenrichtlinie).
+
 ## Funktionen
 
 - **Drucker abfragen:** IP oder Hostname eingeben, Spool Center liest Modell,
@@ -55,7 +85,8 @@ Die Weboberfläche gibt es auf **Deutsch und Englisch**.
   zuweisen, wie früher mit den Gruppenrichtlinien-Einstellungen, ohne neue Skripte.
 - **Active Directory in der Weboberfläche:** Anmeldung der Admins, AD-Gruppen aus dem
   Verzeichnis auswählen; LDAPS, StartTLS oder Kerberos (ohne Zertifikat auf den
-  Domänencontrollern, signiert und versiegelt).
+  Domänencontrollern, signiert und versiegelt). Das Zertifikat der Domänencontroller holt
+  sich Spool Center auf Knopfdruck – mit Fingerabdruck zum Vergleichen.
 - **Drucker nach AD-Gruppen:** Ein Skript für alle Rechner – jeder Windows-Rechner
   und Mac in der Domäne bekommt nur die Drucker seiner AD-Gruppen (auch
   verschachtelt), wie die Zielgruppenadressierung, die es für IPP-Drucker nicht gibt.

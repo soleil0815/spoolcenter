@@ -29,6 +29,34 @@ The web interface is available in **English and German**.
   </tr>
 </table>
 
+## New: printer deployment by Group Policy
+
+The printer deployment of Group Policy Preferences does not exist for IPP printers. Spool Center brings
+it back – as an **ADMX template** and a fixed **agent** that you bring into the domain **once**. After
+that you assign printers in Group Policy only; no script has to be generated again when printers are
+added or removed.
+
+1. Download **Template and agent (ZIP)** under *Deployment* in Spool Center or from the
+   [release page](https://github.com/soleil0815/spoolcenter/releases/latest)
+   (`spoolcenter-gpo-en.zip` / `spoolcenter-gpo-de.zip`; the template is bilingual).
+2. Copy `PolicyDefinitions` into the central store, put the agent e.g. into NETLOGON.
+3. In a GPO, have the agent start as SYSTEM – as a startup script or, for laptops with VPN, as an
+   immediate task.
+4. Under *Administrative Templates → Spool Center*, enter the server and maintain the list
+   **queue → AD groups**.
+
+- **Targeted:** every computer only gets the printers of its AD groups, nested groups included – like
+  item-level targeting, just for IPP.
+- **Multi-tenant:** the lists of several GPOs add up – one GPO per department, site or admin.
+- **Cleans up by itself:** a computer taken out of a group loses the printer, without a restart.
+  Without a domain controller or server, nothing is removed.
+- **On the road too:** the agent runs every 30 minutes and adds printers as soon as the VPN is up.
+- **Smooth switch:** printers from the previous Windows script are taken over. Simple deployment by
+  script stays for small sites.
+- **Hardened:** runs in Constrained Language Mode (AppLocker, App Control); dry run with `-Check`.
+
+More in the manual: [Deployment by Group Policy](app/static/help/manual.en.md#deployment-by-group-policy).
+
 ## Features
 
 - **Query printers:** enter an IP or host name, Spool Center reads model,
@@ -54,7 +82,8 @@ The web interface is available in **English and German**.
   Preferences used to, without new scripts.
 - **Active Directory in the web interface:** admin sign-in, AD groups picked from the
   directory; LDAPS, StartTLS or Kerberos (no certificate on the domain controllers,
-  signed and sealed).
+  signed and sealed). Spool Center fetches the domain controllers' certificate at the
+  push of a button – with the fingerprint to compare.
 - **Printers by AD group:** one script for all computers – every Windows computer
   and Mac in the domain only gets the printers of its AD groups (nested ones too),
   like the item-level targeting that does not exist for IPP printers.

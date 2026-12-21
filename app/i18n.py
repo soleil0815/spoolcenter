@@ -86,6 +86,15 @@ MESSAGES: dict[str, tuple[str, str]] = {
                          "certificate authority, or switch off the check.",
                          "Dem Zertifikat des Domänencontrollers wird nicht vertraut: das Zertifikat eurer "
                          "Zertifizierungsstelle hinterlegen oder die Prüfung abschalten."),
+    "ad_ca_kerberos": ("With Kerberos no certificate is needed.", "Mit Kerberos braucht es kein Zertifikat."),
+    "ad_starttls_refused": ("The domain controller refused StartTLS – it has no certificate yet. Use Kerberos, or give the "
+                            "domain controller a certificate.",
+                            "Der Domänencontroller lehnt StartTLS ab – er hat noch kein Zertifikat. Kerberos nehmen "
+                            "oder dem Domänencontroller ein Zertifikat geben."),
+    "ad_ca_fetch_failed": ("The domain controllers present certificates that cannot be checked together. Store the "
+                           "certificate of your certificate authority as a file.",
+                           "Die Domänencontroller zeigen Zertifikate, die sich nicht gemeinsam prüfen lassen. Bitte das "
+                           "Zertifikat eurer Zertifizierungsstelle als Datei hinterlegen."),
     "ad_dn_invalid": ("Not an OU of this domain.", "Keine OU dieser Domäne."),
     "ad_too_many_ous": ("At most {max} OUs.", "Höchstens {max} OUs."),
     "group_invalid": ("“{group}” is not a valid AD group name. Enter the group name only (pre-Windows 2000 "
