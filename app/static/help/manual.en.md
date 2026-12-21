@@ -77,7 +77,7 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Supply levels:** Toner, drum etc. appear as bars when the printer reports them via IPP. Spool Center queries them every five minutes (`POLL_INTERVAL` in `.env`).
 
-**AD groups:** When adding a printer and under **Edit …**, a printer can get AD groups. Empty means: the printer is for all computers. Otherwise the scripts under **Deployment** and the Group Policy agent only set it up on computers that are in one of these groups – see *Deploying printers by AD group*. With a service account set up (*Active Directory*), you pick the groups from the directory instead of typing them.
+**AD groups:** When adding a printer and under **Edit …**, a printer can get AD groups. Empty means: the printer is for all computers. Otherwise the scripts under **Deployment** only set it up on computers that are in one of these groups – see *Deploying printers by AD group*. The Group Policy agent only uses them with **Assignment from Spool Center** switched on in the GPO; otherwise the list in the GPO counts (see *Deployment by Group Policy*). With a service account set up (*Active Directory*), you pick the groups from the directory instead of typing them.
 
 **Search and view:** Above the overview there is a search field. It searches name, queue, model, driver, location, address and AD groups; with several words, all must match. Next to it you switch between **Cards** and the compact **List** (one line per printer, with the sharing switch and the menu); the browser remembers the choice. Beyond 48 cards or 100 lines, the overview has pages.
 
@@ -214,9 +214,23 @@ Like the printer deployment of Group Policy Preferences used to be, just for IPP
 4. Have a GPO that applies to the computers start the agent – **always under Computer Configuration and as SYSTEM**, never as a logon script. For computers that are always on site the **startup script** is enough; for laptops with VPN use the **immediate task**. Both in the same GPO do no harm. How exactly is described below under *Starting the agent*.
 5. **Computer Configuration → Policies → Administrative Templates → Spool Center → Spool Center server**: enable it and enter the address the computers print to – preferably the full name (`print.company.local`), with redundancy the shared name. If you print encrypted, the name must match the certificate.
 
-**Assigning printers** – **Spool Center → Printers**: on the left the **queue name** (listed in the table under Deployment), on the right **AD groups**, separated by commas. A computer gets the printer if its computer account is in one of the groups, nested groups included. Right side empty: the AD groups set at the printer in Spool Center count; if there are none either, every computer this GPO applies to gets the printer. The lists of several GPOs **add up** – one GPO per department, client or admin is fine. If the same queue is in two GPOs, the one applied last wins.
+**Assigning printers** – **Spool Center → Printers**: on the left the **queue name** (listed in the table under Deployment), on the right **AD groups**, separated by commas. A computer gets the printer if its computer account is in one of the groups, nested groups included. Right side empty: every computer this GPO applies to gets the printer – who that is, you decide by linking the GPO (OU, security filtering). **Only this list counts;** the AD groups entered at the printers in Spool Center play no part in it. The lists of several GPOs **add up** – one GPO per department, client or admin is fine. If the same queue is in two GPOs, the one applied last wins.
 
-**Even simpler:** tick **All shared printers** in **Spool Center server**. Then *in addition to the list* every shared printer counts, with the AD groups from Spool Center, and you maintain the assignment only in Spool Center or through group membership. **Caution:** a shared printer without an AD group in Spool Center then goes to **every** computer this GPO applies to. If you only want to deploy the printers in the list, leave it unticked.
+**Either – or: where the assignment is kept.** Which AD group gets which printer, you maintain in **one** place. In short:
+
+- **Box unticked** (default, recommended): in the GPO under **Printers** you enter which printer goes to which AD group. The field **AD groups** at the printer in Spool Center then **does not matter** for Group Policy – leave it empty or fill it in, the agent does not look at it. (It only counts for the scripts under *Deployment for Windows* and *for the Mac*.)
+- **Box ticked:** you enter the AD groups at the printer in Spool Center and leave the list **Printers** in the GPO empty. Whatever is in the list anyway is not used.
+
+Compared:
+
+| | List in the GPO (recommended) | Assignment from Spool Center |
+|---|---|---|
+| How | **Printers**: queue → AD groups | In **Spool Center server**, tick **Assignment from Spool Center instead of the list "Printers"**; the groups are set at the printer in Spool Center (**Edit …**) |
+| Which printers | Only those in the list | Every printer shared in Spool Center |
+| Without AD group | Every computer of the GPO | Every computer of the GPO – also a newly shared printer nobody has given a group yet |
+| Good for | Group Policy admins, several GPOs per department or client | Keeping everything in Spool Center, also for the script from *Deployment for Windows* |
+
+With the box ticked, the list is **not** used (the agent's log says so); with it unticked, the AD groups from Spool Center are not used. **All printers to all computers:** a list with all queues and an empty right side – or tick the box and set no AD groups in Spool Center.
 
 **Default printer:** **User Configuration → … → Spool Center → Default printer**: the queue name. It is set at every sign-in – handy e.g. at a doctor's desk with a laser, a dot-matrix and a label printer. The printer must be assigned to the computer.
 
@@ -515,7 +529,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Docker or Dockhand report the container as "unhealthy" although everything works | Containers that Watchtower or Dockhand recreate with their old settings keep the health check from before HTTPS. Spool Center answers it again; cleaner is to recreate the container once (`docker compose up -d --force-recreate`), then the current check applies. |
 | The Windows script sets nothing up | Run it as a computer startup script or in the system context. Check the log under `%ProgramData%\SpoolCenter\`. |
 | The Group Policy agent sets nothing up | Does it run under Computer Configuration as SYSTEM? For the immediate task, the user account must be `NT AUTHORITY\SYSTEM`, not `%LogonUser%`. Laptop on battery: switch off the condition "only on AC power". Check the server address in the policy. Then `gpupdate /force` and start the agent with `-Check`. Log: `%SystemRoot%\Logs\SpoolCenter\agent.log`. |
-| A computer gets more printers than intended | **All shared printers** is ticked in **Spool Center server**: then all shared printers are added, those without an AD group to every computer. Untick it or set AD groups in Spool Center. |
+| A computer gets more printers than intended | **Assignment from Spool Center** is ticked in **Spool Center server**: then all shared printers come, those without an AD group to every computer. Untick it and maintain the list **Printers** – or set AD groups in Spool Center. A printer in the list with an empty right side goes to every computer of the GPO. |
 | Setup code lost | It is in the container log (line with "setup code") and in `data/app/setup-code.txt`. |
 | Admin password forgotten | Download a backup (if a session is still open), stop the container, remove `data/app/spoolcenter.db`, start the container and create an admin account with the new setup code. The queues in CUPS stay; settings and templates come back with "Restore backup". |
 
