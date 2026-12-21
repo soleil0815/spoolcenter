@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.13.0 – 2026-12-21
+
 - Deployment by Group Policy: an ADMX template (German and English) and a fixed agent script, downloaded
   once under Deployment (and attached to each release). In a GPO: the Spool Center server and a list
   queue → AD groups that adds up over several GPOs, or "all shared printers" with the AD groups from Spool
