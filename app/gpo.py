@@ -26,7 +26,7 @@ from __future__ import annotations
 import io
 import zipfile
 
-AGENT_VERSION = 1
+AGENT_VERSION = 2
 NAMESPACE = "SpoolCenter.Policies.SpoolCenter"
 
 TEXT = {
@@ -49,7 +49,8 @@ TEXT = {
         "installed": "Agent stored in $InstallDir, scheduled tasks set up (every $Interval minutes)",
         "task_error": "ERROR setting up the scheduled tasks: $($_.Exception.Message)",
         "no_policy": "No Spool Center policy for this computer",
-        "server": "Server: $Server, printers in the policy: $($Listed.Count), all shared printers: $AllShared",
+        "server": "Server: $Server, printers in the policy: $($Listed.Count), assignment from Spool Center: $AllShared",
+        "list_ignored": "NOTE: assignment from Spool Center is switched on - the list in the setting 'Printers' ($($Listed.Count) entries) is not used",
         "info_live": "Printers on the server: $($Info.Count)",
         "info_cached": "Spool Center not reachable ($InfoError): using the list from $InfoTime",
         "info_none": "Spool Center not reachable ($InfoError) and no list known yet: nothing is set up or removed for now",
@@ -101,7 +102,8 @@ TEXT = {
         "installed": "Agent in $InstallDir abgelegt, geplante Aufgaben eingerichtet (alle $Interval Minuten)",
         "task_error": "FEHLER beim Einrichten der geplanten Aufgaben: $($_.Exception.Message)",
         "no_policy": "Keine Spool-Center-Richtlinie fuer diesen Rechner",
-        "server": "Server: $Server, Drucker in der Richtlinie: $($Listed.Count), alle freigegebenen Drucker: $AllShared",
+        "server": "Server: $Server, Drucker in der Richtlinie: $($Listed.Count), Zuordnung aus Spool Center: $AllShared",
+        "list_ignored": "HINWEIS: Zuordnung aus Spool Center ist eingeschaltet - die Liste in der Einstellung 'Drucker' ($($Listed.Count) Eintraege) wird nicht verwendet",
         "info_live": "Drucker auf dem Server: $($Info.Count)",
         "info_cached": "Spool Center nicht erreichbar ($InfoError): nehme die Liste vom $InfoTime",
         "info_none": "Spool Center nicht erreichbar ($InfoError) und noch keine Liste bekannt: vorerst wird nichts eingerichtet oder entfernt",
@@ -362,16 +364,20 @@ if (-not $Server) {{
         if ([int]("0$($Answer.agent_version)") -gt $AgentVersion) {{ Write-Log "{t["newer_agent"]}" }}
     }}
 
-    # Queues for this computer: the list of the policy, plus all shared ones if switched on
+    # Queues for this computer – either from the list of the policy, or (switch "assignment from Spool
+    # Center") every shared printer with the AD groups set in Spool Center. Never mixed: no groups means
+    # every computer of the GPO.
     $Queues = @{{}}
-    foreach ($Q in $Listed.Keys) {{ $Queues[$Q] = Split-Groups $Listed[$Q] }}
-    if ($AllShared) {{ foreach ($Q in $Info.Keys) {{ if (-not $Queues.ContainsKey($Q)) {{ $Queues[$Q] = @() }} }} }}
-    # Groups of the policy first; none there: those set in Spool Center
-    $NeedGroups = $false
-    foreach ($Q in @($Queues.Keys)) {{
-        if ($Queues[$Q].Count -eq 0 -and $Info.ContainsKey($Q)) {{ $Queues[$Q] = @($Info[$Q].groups | Where-Object {{ $_ }}) }}
-        if ($Queues[$Q].Count -gt 0) {{ $NeedGroups = $true }}
+    if ($AllShared) {{
+        foreach ($Q in $Info.Keys) {{ $Queues[$Q] = @($Info[$Q].groups | Where-Object {{ $_ }}) }}
+        if ($Listed.Count -gt 0) {{ Write-Log "{t["list_ignored"]}" }}
+        # no list from the server yet: nothing can be decided, so nothing is removed
+        if (-not $Answer) {{ foreach ($n in $Managed.Keys) {{ $Keep[$n] = $true }} }}
+    }} else {{
+        foreach ($Q in $Listed.Keys) {{ $Queues[$Q] = Split-Groups $Listed[$Q] }}
     }}
+    $NeedGroups = $false
+    foreach ($Q in @($Queues.Keys)) {{ if ($Queues[$Q].Count -gt 0) {{ $NeedGroups = $true }} }}
 
     $GroupMode = 'none'
     $MyGroups = @()
@@ -555,7 +561,7 @@ ADML = {
         "displayName": "Spool Center",
         "description": "Printer deployment from a Spool Center print server (IPP, driverless).",
         "SpoolCenter": "Spool Center",
-        "SpoolCenter_Help": "Printers from a Spool Center print server. Needs the Spool Center agent as a computer startup script (spoolcenter-agent.ps1, from Spool Center under Deployment).",
+        "SpoolCenter_Help": "Printers from a Spool Center print server. Needs the Spool Center agent, started as SYSTEM under Computer Configuration (startup script or immediate task; spoolcenter-agent.ps1, from Spool Center under Deployment).",
         "SUPPORTED_Agent": "Windows 10 and later with the Spool Center agent",
         "Server": "Spool Center server",
         "Server_Help": """The Spool Center server the printers come from. Without this setting the agent sets up nothing and removes the printers it set up.
@@ -563,13 +569,17 @@ ADML = {
 Server address: host name or IP address clients print to – with redundancy, the shared name or address.
 Print port: usually 631.
 Encrypted (IPPS): print over https:// – needs a certificate on the server that the computers trust.
-All shared printers: in addition to the setting "Printers", every printer shared in Spool Center, with the AD groups set there – a printer without AD groups there goes to every computer. Without it: only the printers in the setting "Printers".
+Assignment from Spool Center: decides where the assignment of printers to AD groups is kept – either here or in Spool Center, never both.
+– Off (recommended with Group Policy): only the list in the setting "Printers" counts. The AD groups entered at the printers in Spool Center are not used.
+– On: every printer shared in Spool Center, with the AD groups entered there; a shared printer without AD groups goes to every computer this GPO applies to. The setting "Printers" is then not used.
 Interval: how often the agent checks (minutes, 5–1440, default 30).
 Address of the printer list: only if Spool Center is not reachable at http://SERVER:8631/deploy/printers.json (e.g. behind a reverse proxy).""",
         "Printers": "Printers",
         "Printers_Help": """Printers this computer gets: on the left the queue name in Spool Center (e.g. lab-color), on the right AD groups separated by commas (pre-Windows 2000 names, e.g. GG-Print-Lab).
 
-A computer gets the printer if its computer account is in one of the groups (nested groups count). Right side empty: the AD groups set at the printer in Spool Center count; if there are none either, every computer this GPO applies to gets the printer.
+A computer gets the printer if its computer account is in one of the groups (nested groups count). Right side empty: every computer this GPO applies to gets the printer – who that is, you decide by linking the GPO (OU, security filtering).
+
+Only this list counts: the AD groups entered at the printers in Spool Center are not used here. Not used either if "Assignment from Spool Center" is switched on in the setting "Spool Center server".
 
 The lists of several GPOs add up: one GPO per department or admin is fine. If the same queue is in two GPOs, the one applied last wins.
 
@@ -581,7 +591,7 @@ Users can still choose another default printer; at the next sign-in this one is 
         "label_server": "Server address (name or IP)",
         "label_port": "Print port",
         "label_encrypted": "Encrypted (IPPS)",
-        "label_all": "All shared printers (AD groups from Spool Center)",
+        "label_all": "Assignment from Spool Center instead of the list \"Printers\"",
         "label_interval": "Check every … minutes",
         "label_info": "Address of the printer list (optional)",
         "label_list": "Queue name → AD groups",
@@ -592,7 +602,7 @@ Users can still choose another default printer; at the next sign-in this one is 
         "displayName": "Spool Center",
         "description": "Druckerverteilung von einem Spool-Center-Druckserver (IPP, treiberlos).",
         "SpoolCenter": "Spool Center",
-        "SpoolCenter_Help": "Drucker von einem Spool-Center-Druckserver. Braucht den Spool-Center-Agenten als Computer-Startskript (spoolcenter-agent.ps1, aus Spool Center unter Verteilung).",
+        "SpoolCenter_Help": "Drucker von einem Spool-Center-Druckserver. Braucht den Spool-Center-Agenten, als SYSTEM gestartet unter Computerkonfiguration (Startskript oder sofortige Aufgabe; spoolcenter-agent.ps1, aus Spool Center unter Verteilung).",
         "SUPPORTED_Agent": "Windows 10 und neuer mit dem Spool-Center-Agenten",
         "Server": "Spool-Center-Server",
         "Server_Help": """Der Spool-Center-Server, von dem die Drucker kommen. Ohne diese Einstellung richtet der Agent nichts ein und entfernt die Drucker, die er eingerichtet hat.
@@ -600,13 +610,17 @@ Users can still choose another default printer; at the next sign-in this one is 
 Serveradresse: Name oder IP-Adresse, auf die die Rechner drucken – bei Redundanz der gemeinsame Name bzw. die gemeinsame Adresse.
 Druckport: meist 631.
 Verschlüsselt (IPPS): über https:// drucken – dafür braucht der Server ein Zertifikat, dem die Rechner vertrauen.
-Alle freigegebenen Drucker: zusätzlich zur Einstellung „Drucker“ jeder in Spool Center freigegebene Drucker, mit den dort eingetragenen AD-Gruppen – ein Drucker ohne AD-Gruppen dort kommt auf jeden Rechner. Ohne: nur die Drucker aus der Einstellung „Drucker“.
+Zuordnung aus Spool Center: legt fest, wo die Zuordnung der Drucker zu AD-Gruppen gepflegt wird – entweder hier oder in Spool Center, nie beides.
+– Aus (empfohlen bei Gruppenrichtlinien): Es zählt nur die Liste in der Einstellung „Drucker“. Die AD-Gruppen, die in Spool Center bei den Druckern stehen, werden nicht verwendet.
+– An: jeder in Spool Center freigegebene Drucker mit den dort eingetragenen AD-Gruppen; ein freigegebener Drucker ohne AD-Gruppen kommt auf jeden Rechner, für den diese GPO gilt. Die Einstellung „Drucker“ wird dann nicht verwendet.
 Intervall: wie oft der Agent prüft (Minuten, 5–1440, Standard 30).
 Adresse der Druckerliste: nur, wenn Spool Center nicht unter http://SERVER:8631/deploy/printers.json erreichbar ist (z. B. hinter einem Reverse Proxy).""",
         "Printers": "Drucker",
         "Printers_Help": """Die Drucker, die dieser Rechner bekommt: links der Warteschlangenname in Spool Center (z. B. labor-farbe), rechts AD-Gruppen, durch Kommas getrennt (Prä-Windows-2000-Namen, z. B. GG-Drucker-Labor).
 
-Ein Rechner bekommt den Drucker, wenn sein Computerkonto in einer der Gruppen ist (verschachtelte Gruppen zählen mit). Rechts leer: Es gelten die AD-Gruppen, die in Spool Center beim Drucker stehen; gibt es dort auch keine, bekommt jeder Rechner, für den diese GPO gilt, den Drucker.
+Ein Rechner bekommt den Drucker, wenn sein Computerkonto in einer der Gruppen ist (verschachtelte Gruppen zählen mit). Rechts leer: Jeder Rechner, für den diese GPO gilt, bekommt den Drucker – wer das ist, legst du über die Verknüpfung der GPO fest (OU, Sicherheitsfilterung).
+
+Es zählt nur diese Liste: Die AD-Gruppen, die in Spool Center bei den Druckern stehen, werden hier nicht verwendet. Ebenfalls nicht verwendet wird sie, wenn in der Einstellung „Spool-Center-Server“ die „Zuordnung aus Spool Center“ eingeschaltet ist.
 
 Die Listen mehrerer GPOs werden zusammengeführt: Eine GPO je Abteilung oder Admin ist kein Problem. Steht dieselbe Warteschlange in zwei GPOs, gilt die zuletzt angewendete.
 
@@ -618,7 +632,7 @@ Benutzer können trotzdem einen anderen Standarddrucker wählen; bei der nächst
         "label_server": "Serveradresse (Name oder IP)",
         "label_port": "Druckport",
         "label_encrypted": "Verschlüsselt (IPPS)",
-        "label_all": "Alle freigegebenen Drucker (AD-Gruppen aus Spool Center)",
+        "label_all": "Zuordnung aus Spool Center statt der Liste „Drucker“",
         "label_interval": "Alle … Minuten prüfen",
         "label_info": "Adresse der Druckerliste (optional)",
         "label_list": "Warteschlange → AD-Gruppen",
@@ -685,7 +699,8 @@ spoolcenter-agent.ps1       put it on a share all computers can read, e.g.
                               "Apply once and do not reapply" not ticked
 
 Then: Computer Configuration > Policies > Administrative Templates > Spool Center.
-"All shared printers" adds every shared printer to the list; those without AD groups go to every computer.
+Either the list "Printers" (recommended) or "Assignment from Spool Center" in "Spool Center server" - never both.
+List: right side empty = every computer of the GPO. Spool Center: printers without AD groups go to every computer.
 Test without changes (PowerShell as administrator): spoolcenter-agent.ps1 -Check
 Both files only change with a new agent version – not when printers change.
 Details: manual of Spool Center, chapter "Deployment by Group Policy".
@@ -709,7 +724,8 @@ spoolcenter-agent.ps1       in eine Freigabe legen, die alle Rechner lesen duerf
                               "Einmalig anwenden und nicht erneut anwenden" nicht anhaken
 
 Danach: Computerkonfiguration > Richtlinien > Administrative Vorlagen > Spool Center.
-"Alle freigegebenen Drucker" nimmt jeden freigegebenen Drucker dazu; die ohne AD-Gruppen auf jeden Rechner.
+Entweder die Liste "Drucker" (empfohlen) oder "Zuordnung aus Spool Center" in "Spool-Center-Server" - nie beides.
+Liste: rechts leer = jeder Rechner der GPO. Spool Center: Drucker ohne AD-Gruppen kommen auf jeden Rechner.
 Testen ohne Aenderungen (PowerShell als Administrator): spoolcenter-agent.ps1 -Check
 Beide Dateien aendern sich nur mit einer neuen Agent-Version – nicht, wenn sich Drucker aendern.
 Mehr dazu: Handbuch von Spool Center, Kapitel "Verteilung per Gruppenrichtlinie".

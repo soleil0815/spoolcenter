@@ -6,6 +6,29 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Group Policy: the assignment of printers to AD groups is now kept in **one** place, either – or. Without
+  the switch (recommended) only the list "Printers" in the GPO counts; an empty right side means every
+  computer of the GPO, and the AD groups set at the printers in Spool Center are no longer used as a
+  fallback. With the switch – now called "Assignment from Spool Center instead of the list 'Printers'" –
+  every shared printer counts with the AD groups from Spool Center and the list is not used (the agent
+  logs a note if it is filled). Without any printer list from the server yet, that mode removes nothing.
+  Help texts of the template, the Deployment page, the field hint at the printer and the manual (with a
+  comparison table) say so plainly. **Agent version 2:** put the new `spoolcenter-agent.ps1` on the share
+  and copy `PolicyDefinitions` again (the value names are unchanged, existing GPOs keep their settings).
+
+- Active Directory: **Fetch from the domain controller** – Spool Center connects to the domain controllers in
+  the form (LDAPS or StartTLS) and offers the certificate to trust, with issuer, validity and the SHA-256
+  and SHA-1 fingerprints for comparison. It prefers the root of the certificate authority (from the
+  handshake or the issuer address in the certificate, http only, no redirects); otherwise – e.g. with
+  Samba – the domain controllers' own certificates. The offer is checked with a real test connection to
+  every domain controller beforehand, a name that does not match the certificate is reported, and
+  nothing is stored before "Trust".
+- Printers: the search field and the switch between cards and list are always there, not only from nine
+  printers on; so is the filter under Deployment.
+- README: a section on printer deployment by Group Policy.
+- Manual: the connection types in the chapter Active Directory were rendered as one run-on line (nested
+  list); now plain paragraphs.
+
 - Manual, readme in the Group Policy package and the Deployment page: how to start the agent as an
   immediate task (Group Policy Preferences) for laptops with VPN, with every setting it needs – account
   SYSTEM, not on AC power only, not "apply once" – where to put the agent, how to test with `-Check`.

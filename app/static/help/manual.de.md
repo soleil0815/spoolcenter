@@ -77,9 +77,9 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Füllstände:** Toner, Trommel usw. erscheinen als Balken, wenn der Drucker sie per IPP meldet. Spool Center fragt sie alle fünf Minuten ab (`POLL_INTERVAL` in der `.env`).
 
-**AD-Gruppen:** Beim Anlegen und unter **Bearbeiten …** lassen sich einem Drucker AD-Gruppen zuordnen. Leer heißt: Der Drucker ist für alle Rechner. Sonst richten ihn die Skripte unter **Verteilung** und der Gruppenrichtlinien-Agent nur auf Rechnern ein, die in einer dieser Gruppen sind – siehe *Drucker nach AD-Gruppen verteilen*. Ist ein Dienstkonto eingerichtet (*Active Directory*), suchst du die Gruppen aus dem Verzeichnis aus, statt sie zu tippen.
+**AD-Gruppen:** Beim Anlegen und unter **Bearbeiten …** lassen sich einem Drucker AD-Gruppen zuordnen. Leer heißt: Der Drucker ist für alle Rechner. Sonst richten ihn die Skripte unter **Verteilung** nur auf Rechnern ein, die in einer dieser Gruppen sind – siehe *Drucker nach AD-Gruppen verteilen*. Der Gruppenrichtlinien-Agent nutzt sie nur, wenn in der GPO **Zuordnung aus Spool Center** eingeschaltet ist; sonst zählt die Liste in der GPO (siehe *Verteilung per Gruppenrichtlinie*). Ist ein Dienstkonto eingerichtet (*Active Directory*), suchst du die Gruppen aus dem Verzeichnis aus, statt sie zu tippen.
 
-**Viele Drucker:** Ab neun Druckern erscheint über der Übersicht ein Suchfeld. Es sucht in Name, Warteschlange, Modell, Treiber, Standort, Adresse und AD-Gruppen; mehrere Wörter müssen alle vorkommen. Daneben wechselst du zwischen **Kacheln** und der kompakten **Liste** (eine Zeile je Drucker, mit Freigabe-Schalter und Menü); der Browser merkt sich die Wahl. Bei mehr als 48 Kacheln bzw. 100 Zeilen wird geblättert.
+**Suchen und Ansicht:** Über der Übersicht steht ein Suchfeld. Es sucht in Name, Warteschlange, Modell, Treiber, Standort, Adresse und AD-Gruppen; mehrere Wörter müssen alle vorkommen. Daneben wechselst du zwischen **Kacheln** und der kompakten **Liste** (eine Zeile je Drucker, mit Freigabe-Schalter und Menü); der Browser merkt sich die Wahl. Bei mehr als 48 Kacheln bzw. 100 Zeilen wird geblättert.
 
 **Weitere Aktionen** je Drucker: **Bearbeiten …** (Anzeigename, Warteschlangenname, Standort, AD-Gruppen, Standardwerte, Treiber), **Testseite drucken**, **Anhalten** und **Fortsetzen**, **Keine Aufträge mehr annehmen**, **Füllstände jetzt abfragen**, **Drucker neu einlesen …**, alle Aufträge umleiten oder abbrechen, **Löschen …**. Ändert sich der Name eines Druckers, richtet das Windows-Skript ihn beim nächsten Lauf unter dem neuen Namen ein.
 
@@ -214,9 +214,23 @@ Wie früher die Druckerverteilung der Gruppenrichtlinien-Einstellungen, nur für
 4. Den Agenten in einer GPO, die für die Rechner gilt, starten lassen – **immer unter Computerkonfiguration und als SYSTEM**, nie als Anmeldeskript. Für Rechner, die immer im Haus sind, reicht das **Startskript**, für Laptops mit VPN nimm die **sofortige Aufgabe**; beides in derselben GPO schadet nicht. Wie das genau geht, steht unten unter *Agent starten*.
 5. **Computerkonfiguration → Richtlinien → Administrative Vorlagen → Spool Center → Spool-Center-Server**: aktivieren und die Adresse eintragen, auf die die Rechner drucken – am besten den vollständigen Namen (`druck.firma.local`), bei Redundanz den gemeinsamen Namen. Druckst du verschlüsselt, muss der Name zum Zertifikat passen.
 
-**Drucker zuweisen** – **Spool Center → Drucker**: links der **Warteschlangenname** (steht unter Verteilung in der Tabelle), rechts **AD-Gruppen**, durch Kommas getrennt. Ein Rechner bekommt den Drucker, wenn sein Computerkonto in einer der Gruppen ist, verschachtelte Gruppen eingeschlossen. Rechts leer: Es gelten die AD-Gruppen, die beim Drucker in Spool Center stehen; gibt es dort auch keine, bekommt jeder Rechner im Wirkungsbereich dieser GPO den Drucker. Die Listen mehrerer GPOs werden **zusammengeführt** – eine GPO je Abteilung, Mandant oder Admin ist kein Problem. Steht dieselbe Warteschlange in zwei GPOs, gilt die zuletzt angewendete.
+**Drucker zuweisen** – **Spool Center → Drucker**: links der **Warteschlangenname** (steht unter Verteilung in der Tabelle), rechts **AD-Gruppen**, durch Kommas getrennt. Ein Rechner bekommt den Drucker, wenn sein Computerkonto in einer der Gruppen ist, verschachtelte Gruppen eingeschlossen. Rechts leer: Jeder Rechner im Wirkungsbereich dieser GPO bekommt den Drucker – wer das ist, legst du über die Verknüpfung der GPO fest (OU, Sicherheitsfilterung). **Es zählt nur diese Liste;** die AD-Gruppen, die in Spool Center bei den Druckern stehen, spielen dafür keine Rolle. Die Listen mehrerer GPOs werden **zusammengeführt** – eine GPO je Abteilung, Mandant oder Admin ist kein Problem. Steht dieselbe Warteschlange in zwei GPOs, gilt die zuletzt angewendete.
 
-**Noch einfacher:** In **Spool-Center-Server** **Alle freigegebenen Drucker** anhaken. Dann gilt *zusätzlich zur Liste* jeder freigegebene Drucker mit den AD-Gruppen aus Spool Center, und du pflegst die Zuordnung nur noch in Spool Center bzw. über die Gruppenmitgliedschaften. **Achtung:** Ein freigegebener Drucker, der in Spool Center keine AD-Gruppe hat, kommt dann auf **jeden** Rechner im Wirkungsbereich der GPO. Willst du nur die Drucker aus der Liste verteilen, lass den Haken aus.
+**Entweder – oder: wo die Zuordnung steht.** Welche AD-Gruppe welchen Drucker bekommt, pflegst du an **einer** Stelle. Kurz gesagt:
+
+- **Haken aus** (Standard, empfohlen): Du trägst in der GPO unter **Drucker** ein, welcher Drucker an welche AD-Gruppe geht. Das Feld **AD-Gruppen** beim Drucker in Spool Center ist für die Gruppenrichtlinie dann **egal** – du kannst es leer lassen oder ausfüllen, der Agent schaut nicht hinein. (Es gilt nur für die Skripte unter *Verteilung für Windows* und *für den Mac*.)
+- **Haken an:** Du trägst die AD-Gruppen in Spool Center beim Drucker ein und lässt die Liste **Drucker** in der GPO leer. Was trotzdem in der Liste steht, wird nicht verwendet.
+
+Im Vergleich:
+
+| | Liste in der GPO (empfohlen) | Zuordnung aus Spool Center |
+|---|---|---|
+| Einstellen | **Drucker**: Warteschlange → AD-Gruppen | In **Spool-Center-Server** **Zuordnung aus Spool Center statt der Liste „Drucker“** anhaken; die Gruppen stehen in Spool Center beim Drucker (**Bearbeiten …**) |
+| Welche Drucker | Nur die in der Liste | Jeder in Spool Center freigegebene Drucker |
+| Ohne AD-Gruppe | Jeder Rechner der GPO | Jeder Rechner der GPO – auch ein neu freigegebener Drucker, dem noch niemand eine Gruppe gegeben hat |
+| Gut für | Gruppenrichtlinien-Admins, mehrere GPOs je Abteilung oder Mandant | Wer alles in Spool Center pflegen will, auch für das Skript aus *Verteilung für Windows* |
+
+Ist der Haken gesetzt, wird die Liste **nicht** verwendet (das Protokoll des Agenten weist darauf hin); ist er aus, werden die AD-Gruppen aus Spool Center nicht verwendet. **Alle Drucker an alle Rechner:** Liste mit allen Warteschlangen und leerer rechter Seite – oder Haken setzen und in Spool Center keine AD-Gruppen eintragen.
 
 **Standarddrucker:** **Benutzerkonfiguration → … → Spool Center → Standarddrucker**: der Warteschlangenname. Er wird bei jeder Anmeldung gesetzt – praktisch etwa am Arztplatz mit Laser-, Nadel- und Etikettendrucker. Der Drucker muss dem Rechner zugewiesen sein.
 
@@ -321,12 +335,17 @@ Die Anbindung an Active Directory ist freiwillig – ohne sie meldest du dich mi
 Eingerichtet wird alles unter **Einstellungen → Active Directory**:
 
 - **Domänencontroller:** Namen (oder Adressen), mehrere durch Kommas getrennt; genommen wird der erste, der antwortet.
-- **Verbindung** – immer verschlüsselt, Passwörter gehen nie im Klartext übers Netz:
-  - **LDAPS (Port 636)** bzw. **StartTLS (Port 389):** Die Domänencontroller brauchen ein Zertifikat. Stammt es von eurer eigenen Zertifizierungsstelle, deren Zertifikat mit **Zertifikat eurer CA …** hinterlegen (PEM). Die Prüfung lässt sich abschalten, ist dann aber nicht mehr gegen einen falschen Server geschützt.
-  - **Kerberos (Port 389, ohne Zertifikat):** für Domänen, deren Domänencontroller kein Zertifikat haben. Die Verbindung wird wie unter Windows per Kerberos signiert und versiegelt (mindestens 56-Bit-Verschlüsselung, meist 256). Voraussetzungen: die **vollen Namen** der Domänencontroller (`dc1.firma.local`, keine IP-Adressen), die **Domäne**, Port 88 (Kerberos) und 389 erreichbar, und die Uhr des Servers darf höchstens 5 Minuten abweichen.
+- **Verbindung** – immer verschlüsselt, Passwörter gehen nie im Klartext übers Netz: **LDAPS (Port 636)** bzw. **StartTLS (Port 389)** – die Domänencontroller brauchen dafür ein Zertifikat (siehe *Zertifikat der Domänencontroller* unten); die Prüfung lässt sich abschalten, ist dann aber nicht mehr gegen einen falschen Server geschützt. Oder **Kerberos (Port 389, ohne Zertifikat)** für Domänen, deren Domänencontroller kein Zertifikat haben: Die Verbindung wird wie unter Windows per Kerberos signiert und versiegelt (mindestens 56-Bit-Verschlüsselung, meist 256). Voraussetzungen: die **vollen Namen** der Domänencontroller (`dc1.firma.local`, keine IP-Adressen), die **Domäne**, Port 88 (Kerberos) und 389 erreichbar, und die Uhr des Servers darf höchstens 5 Minuten abweichen.
 - **Domäne** und **Basis-DN** (leer: aus der Domäne gebildet, `DC=firma,DC=local`).
 - **Dienstkonto** und **Passwort:** ein einfaches Domänenkonto ohne besondere Rechte, das nur liest, z. B. `svc-spoolcenter`. Das Passwort wird nie wieder angezeigt; leer lassen behält das gespeicherte.
 - **Admin-Gruppe** (optional): Name oder DN. Leer: keine Anmeldung mit AD-Konten.
+
+**Zertifikat der Domänencontroller** (LDAPS, StartTLS): Stammt es von eurer eigenen Zertifizierungsstelle, gibt es zwei Wege:
+
+- **Vom Domänencontroller abrufen:** Spool Center verbindet sich mit den eingetragenen Domänencontrollern und zeigt, welchem Zertifikat es vertrauen würde – Ausgestellt für, Ausgestellt von, gültig bis und die Fingerabdrücke (SHA-256 und SHA-1; Windows zeigt SHA-1 als *Fingerabdruck*). Zeigen die Domänencontroller ihre Zertifizierungsstelle mit oder steht deren Adresse im Zertifikat, wird die **Zertifizierungsstelle** angeboten; das gilt dann auch nach einer Erneuerung. Sonst – etwa bei Samba – werden die **Zertifikate der Domänencontroller** selbst angeboten; nach einer Erneuerung einfach erneut abrufen. Spool Center prüft das Angebot vorher mit einer echten Testverbindung zu jedem Domänencontroller und warnt, wenn ein Domänencontroller nicht unter dem eingetragenen Namen im Zertifikat steht. Die Adressen im Formular müssen dafür noch nicht gespeichert sein.
+- **Zertifikat eurer CA …:** das Zertifikat der Zertifizierungsstelle als Datei hinterlegen (PEM).
+
+**Vor „Vertrauen“ den Fingerabdruck vergleichen**, etwa auf einem Domänencontroller in `certlm.msc` (Eigene Zertifikate bzw. Vertrauenswürdige Stammzertifizierungsstellen → Zertifikat → Details → Fingerabdruck): Im Netz könnte sich sonst jemand als Domänencontroller ausgeben.
 
 **Verbindung testen** meldet sich mit dem Dienstkonto an und sucht die Domäne und die Admin-Gruppe.
 
@@ -510,7 +529,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Docker oder Dockhand melden den Container als „ungesund“, obwohl alles läuft | Container, die per Watchtower oder Dockhand mit ihren alten Einstellungen neu erstellt werden, behalten den Gesundheitscheck aus der Zeit vor HTTPS. Spool Center beantwortet ihn wieder; sauberer ist es, den Container einmal neu zu erstellen (`docker compose up -d --force-recreate`), dann gilt der aktuelle Check. |
 | Windows-Skript richtet nichts ein | Als Computer-Startskript bzw. im Systemkontext ausführen. Protokoll unter `%ProgramData%\SpoolCenter\` ansehen. |
 | Agent der Gruppenrichtlinie richtet nichts ein | Läuft er unter Computerkonfiguration als SYSTEM? Bei der sofortigen Aufgabe muss `NT-AUTORITÄT\SYSTEM` als Benutzerkonto stehen, nicht `%LogonUser%`. Laptop im Akkubetrieb: Bedingung „nur im Netzbetrieb“ ausschalten. Serveradresse in der Richtlinie prüfen. Dann `gpupdate /force` und den Agenten mit `-Check` starten. Protokoll: `%SystemRoot%\Logs\SpoolCenter\agent.log`. |
-| Ein Rechner bekommt mehr Drucker als gedacht | In **Spool-Center-Server** ist **Alle freigegebenen Drucker** angehakt: Dann kommen alle freigegebenen Drucker dazu, die ohne AD-Gruppe auf jeden Rechner. Haken raus oder in Spool Center AD-Gruppen setzen. |
+| Ein Rechner bekommt mehr Drucker als gedacht | In **Spool-Center-Server** ist **Zuordnung aus Spool Center** angehakt: Dann kommen alle freigegebenen Drucker, die ohne AD-Gruppe auf jeden Rechner. Haken raus und die Liste **Drucker** pflegen – oder in Spool Center AD-Gruppen setzen. In der Liste steht ein Drucker mit leerer rechter Seite: Der geht an jeden Rechner der GPO. |
 | Einrichtungscode verloren | Er steht im Protokoll des Containers (Zeile mit „setup code“) und in `data/app/setup-code.txt`. |
 | Admin-Passwort vergessen | Sicherung herunterladen (falls noch eine Sitzung offen ist), Container stoppen, `data/app/spoolcenter.db` entfernen, Container starten und mit dem neuen Einrichtungscode ein Admin-Konto anlegen. Die Warteschlangen in CUPS bleiben erhalten; Einstellungen und Vorlagen kommen mit „Sicherung einspielen“ zurück. |
 

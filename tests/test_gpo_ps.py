@@ -114,7 +114,7 @@ STUBS = {
 POLICY = "HKLM:\\SOFTWARE\\Policies\\SpoolCenter"
 MANAGED = "HKLM:\\SOFTWARE\\SpoolCenter\\Agent\\Printers"
 
-INFO = {"format": "spoolcenter-printers", "version": 1, "agent_version": 1, "printers": [
+INFO = {"format": "spoolcenter-printers", "version": 1, "agent_version": 2, "printers": [
     {"queue": "lab", "display": "Labor", "location": "1. OG", "generation": 1, "groups": []},
     {"queue": "alle", "display": "Alle", "location": "", "generation": 2, "groups": []},
     {"queue": "chef", "display": "Chef", "location": "", "generation": 1, "groups": ["GG-Chef"]},
@@ -181,24 +181,47 @@ def test_list_with_groups_installs_the_agent_and_the_assigned_printers(tmp_path)
     pc = Pc(tmp_path)
     pc.policy(listed={"lab": "GG-Labor", "alle": "", "chef": ""})
     st = pc.run(groups="gg-labor")
-    assert st["printers"] == ["Alle", "Labor"], st["out"]                      # chef: GG-Chef from Spool Center
+    assert st["printers"] == ["Alle", "Chef", "Labor"], st["out"]              # empty right side: every computer
     assert "add Labor http://druck.firma.local:631/printers/lab" in st["calls"]
     assert "fetch http://druck.firma.local:8631/deploy/printers.json" in st["calls"]
     assert "copy" in st["calls"] and "tasks 30" in st["calls"]
     assert st["reg"][MANAGED + "\\Labor"] == {"Entry": "http://druck.firma.local:631/printers/lab | 1", "Queue": "lab"}
-    assert "NOT ASSIGNED: chef (AD groups: GG-Chef)" in st["out"]
+    assert "NOT ASSIGNED" not in st["out"]                                     # GG-Chef in Spool Center not used
     st = pc.run(groups="gg-labor")                                              # second run: nothing to do
     assert "OK: Labor" in st["out"] and "copy" not in st["calls"] and not [c for c in st["calls"] if c.startswith("tasks")]
 
 
-def test_all_shared_takes_the_groups_from_spool_center_and_group_changes_move_printers(tmp_path):
+def test_list_groups_decide_and_group_changes_move_printers(tmp_path):
     pc = Pc(tmp_path)
-    pc.policy(listed={"lab": "GG-Labor"}, all_shared=True)
+    pc.policy(listed={"lab": "GG-Labor", "alle": ""})
     pc.run(groups="GG-Labor")
     assert pc.state["printers"] == ["Alle", "Labor"]
     st = pc.run(groups="GG-Chef")
-    assert st["printers"] == ["Alle", "Chef"], st["out"]
+    assert st["printers"] == ["Alle"], st["out"]
     assert "REMOVED: Labor (this computer is in none of its AD groups)" in st["out"]
+
+
+def test_assignment_from_spool_center_ignores_the_list(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": "GG-Labor"}, all_shared=True)
+    st = pc.run(groups="GG-Labor")
+    assert st["printers"] == ["Alle", "Labor"], st["out"]                      # no groups in Spool Center: all
+    assert "the list in the setting 'Printers' (1 entries) is not used" in st["out"], st["out"]
+    st = pc.run(groups="GG-Chef")
+    assert st["printers"] == ["Alle", "Chef", "Labor"], st["out"]              # chef: GG-Chef from Spool Center
+    st = pc.run(groups="")
+    assert st["printers"] == ["Alle", "Labor"], st["out"]
+    assert "REMOVED: Chef (this computer is in none of its AD groups)" in st["out"]
+
+
+def test_assignment_from_spool_center_without_any_server_list_removes_nothing(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(all_shared=True)
+    pc.run(groups="GG-Chef")
+    assert pc.state["printers"] == ["Alle", "Chef", "Labor"]
+    pc.state["files"] = {k: v for k, v in pc.state["files"].items() if not k.endswith("printers.json")}
+    st = pc.run(groups="GG-Chef", server=False)
+    assert st["printers"] == ["Alle", "Chef", "Labor"], st["out"]
 
 
 def test_without_domain_controller_or_server_nothing_is_removed_for_that_reason(tmp_path):
