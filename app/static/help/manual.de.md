@@ -208,30 +208,49 @@ Wie früher die Druckerverteilung der Gruppenrichtlinien-Einstellungen, nur für
 
 **Einmal einrichten:**
 
-1. Unter **Verteilung → Windows: Gruppenrichtlinie** **Vorlage und Agent (ZIP)** herunterladen (oder von der Release-Seite auf GitHub).
-2. Den Ordner `PolicyDefinitions` aus der ZIP in den zentralen Speicher der Domäne kopieren: `\\firma.local\SYSVOL\firma.local\Policies\PolicyDefinitions`.
-3. In einer GPO, die für die Rechner gilt: **Computerkonfiguration → Richtlinien → Windows-Einstellungen → Skripts → Starten**, Reiter **PowerShell-Skripts**: `spoolcenter-agent.ps1`.
-4. **Computerkonfiguration → Richtlinien → Administrative Vorlagen → Spool Center → Spool-Center-Server**: aktivieren und die Adresse eintragen, auf die die Rechner drucken – bei Redundanz den gemeinsamen Namen.
+1. Unter **Verteilung → Windows: Gruppenrichtlinie** **Vorlage und Agent (ZIP)** herunterladen (oder von der Release-Seite auf GitHub). Die Vorlage enthält immer Deutsch und Englisch; die Gruppenrichtlinienverwaltung zeigt die Sprache des jeweiligen Admins. Die ZIP aus Spool Center kommt in der Sprache der Oberfläche – davon hängen nur die Meldungen des Agenten und die Lies-mich-Datei ab.
+2. Den Ordner `PolicyDefinitions` aus der ZIP mit beiden Sprachordnern (`de-DE`, `en-US`) in den zentralen Speicher der Domäne kopieren: `\\firma.local\SYSVOL\firma.local\Policies\PolicyDefinitions`.
+3. `spoolcenter-agent.ps1` in eine Freigabe legen, die alle Rechner lesen dürfen, z. B. `\\firma.local\NETLOGON\SpoolCenter\spoolcenter-agent.ps1`.
+4. Den Agenten in einer GPO, die für die Rechner gilt, starten lassen – **immer unter Computerkonfiguration und als SYSTEM**, nie als Anmeldeskript. Für Rechner, die immer im Haus sind, reicht das **Startskript**, für Laptops mit VPN nimm die **sofortige Aufgabe**; beides in derselben GPO schadet nicht. Wie das genau geht, steht unten unter *Agent starten*.
+5. **Computerkonfiguration → Richtlinien → Administrative Vorlagen → Spool Center → Spool-Center-Server**: aktivieren und die Adresse eintragen, auf die die Rechner drucken – am besten den vollständigen Namen (`druck.firma.local`), bei Redundanz den gemeinsamen Namen. Druckst du verschlüsselt, muss der Name zum Zertifikat passen.
 
 **Drucker zuweisen** – **Spool Center → Drucker**: links der **Warteschlangenname** (steht unter Verteilung in der Tabelle), rechts **AD-Gruppen**, durch Kommas getrennt. Ein Rechner bekommt den Drucker, wenn sein Computerkonto in einer der Gruppen ist, verschachtelte Gruppen eingeschlossen. Rechts leer: Es gelten die AD-Gruppen, die beim Drucker in Spool Center stehen; gibt es dort auch keine, bekommt jeder Rechner im Wirkungsbereich dieser GPO den Drucker. Die Listen mehrerer GPOs werden **zusammengeführt** – eine GPO je Abteilung, Mandant oder Admin ist kein Problem. Steht dieselbe Warteschlange in zwei GPOs, gilt die zuletzt angewendete.
 
-**Noch einfacher:** In **Spool-Center-Server** **Alle freigegebenen Drucker** anhaken. Dann gilt jeder freigegebene Drucker mit den AD-Gruppen aus Spool Center, und du pflegst die Zuordnung nur noch in Spool Center bzw. über die Gruppenmitgliedschaften.
+**Noch einfacher:** In **Spool-Center-Server** **Alle freigegebenen Drucker** anhaken. Dann gilt *zusätzlich zur Liste* jeder freigegebene Drucker mit den AD-Gruppen aus Spool Center, und du pflegst die Zuordnung nur noch in Spool Center bzw. über die Gruppenmitgliedschaften. **Achtung:** Ein freigegebener Drucker, der in Spool Center keine AD-Gruppe hat, kommt dann auf **jeden** Rechner im Wirkungsbereich der GPO. Willst du nur die Drucker aus der Liste verteilen, lass den Haken aus.
 
 **Standarddrucker:** **Benutzerkonfiguration → … → Spool Center → Standarddrucker**: der Warteschlangenname. Er wird bei jeder Anmeldung gesetzt – praktisch etwa am Arztplatz mit Laser-, Nadel- und Etikettendrucker. Der Drucker muss dem Rechner zugewiesen sein.
 
 **Was der Agent tut:**
 
-- Beim Rechnerstart kopiert er sich nach `%ProgramFiles%\Spool Center` (dort dürfen nur Administratoren schreiben) und legt zwei geplante Aufgaben unter **Aufgabenplanung → Spool Center** an: **Printers** läuft als SYSTEM beim Start und dann alle 30 Minuten (einstellbar unter **Intervall**), **Default printer** bei jeder Anmeldung im Kontext des Benutzers. Eine neue Agent-Version in der GPO übernimmt er beim nächsten Start von selbst.
+- Beim ersten Lauf kopiert er sich nach `%ProgramFiles%\Spool Center` (dort dürfen nur Administratoren schreiben) und legt zwei geplante Aufgaben unter **Aufgabenplanung → Spool Center** an: **Printers** läuft als SYSTEM beim Start und dann alle 30 Minuten (einstellbar unter **Intervall**), **Default printer** bei jeder Anmeldung im Kontext des Benutzers. Eine neue Agent-Version in der Freigabe übernimmt er beim nächsten Lauf aus der GPO (Startskript oder sofortige Aufgabe) von selbst.
 - Bei jedem Lauf liest er die Richtlinie, holt sich von Spool Center die freigegebenen Drucker (`http://SERVER:8631/deploy/printers.json`: Anzeigename, Standort, Version, AD-Gruppen) und fragt die AD-Gruppen des Computerkontos ab. Was zugewiesen ist, richtet er ein; was er selbst eingerichtet hat und nicht mehr zugewiesen ist, entfernt er. Ein Rechner, den du in eine Gruppe aufnimmst oder aus ihr nimmst, bekommt bzw. verliert den Drucker spätestens nach der nächsten Aktualisierung der Gruppenrichtlinie plus dem Intervall – ohne Neustart.
 - **Ohne Richtlinie passiert nichts;** wird die GPO entfernt, entfernt er seine Drucker. Ohne Domänencontroller (z. B. VPN noch nicht verbunden) nimmt er die zuletzt bekannten Gruppen und entfernt wegen Gruppen nichts. Ist Spool Center nicht erreichbar, nimmt er die zuletzt geholte Liste und entfernt nichts, was der Server sagen müsste.
 - Drucker, die schon das Skript aus *Verteilung für Windows* eingerichtet hat, **übernimmt** er; andere Drucker mit gleichem Namen fasst er nie an.
-- Protokoll: `%SystemRoot%\Logs\SpoolCenter\agent.log`. Testen ohne Änderungen: `powershell -File spoolcenter-agent.ps1 -Check`. Alles wieder entfernen (Drucker des Agenten, Aufgaben, Dateien): `-Uninstall` als Administrator.
+- Protokoll: `%SystemRoot%\Logs\SpoolCenter\agent.log`. Testen ohne Änderungen, in einer PowerShell als Administrator: `powershell -ExecutionPolicy Bypass -File \\firma.local\NETLOGON\SpoolCenter\spoolcenter-agent.ps1 -Check` – zeigt die Richtlinie, die Drucker auf dem Server, die AD-Gruppen des Rechners und was er tun würde. Sofort richtig ausführen: in der Aufgabenplanung unter **Spool Center** die Aufgabe **Printers** mit rechts anklicken → **Ausführen**. Alles wieder entfernen (Drucker des Agenten, Aufgaben, Dateien): `-Uninstall` als Administrator.
 
 **Weitere Einstellungen in Spool-Center-Server:** **Druckport** (meist 631), **Verschlüsselt (IPPS)** – braucht ein Zertifikat, dem die Rechner vertrauen –, **Adresse der Druckerliste**, falls Spool Center nicht unter `http://SERVER:8631` erreichbar ist (z. B. hinter einem Reverse Proxy).
 
 **Die Druckerliste** ist ohne Anmeldung und auch über unverschlüsseltes HTTP abrufbar, damit die Rechner sie auch mit einem selbst signierten Zertifikat lesen. Sie enthält nur freigegebene Drucker – dieselben, die CUPS ohnehin im Netz zeigt – und deren AD-Gruppen. Die Adresse eines Druckers baut der Agent aus der Richtlinie zusammen, die Liste kann ihn also nicht auf einen fremden Server umleiten. Über diese unverschlüsselte Verbindung beantwortet Spool Center nichts anderes.
 
 **Hinweise:** Der Agent nutzt nur, was auch im eingeschränkten Sprachmodus (AppLocker, App Control) erlaubt ist. Bei der Ausführungsrichtlinie `AllSigned` den Agenten mit dem eigenen Codesignatur-Zertifikat signieren. Ob Windows Werte einer zusammengeführten Liste wieder entfernt, wenn eine GPO nicht mehr gilt, unbedingt einmal in der eigenen Domäne prüfen (`gpupdate /force`, dann `-Check`).
+
+### Agent starten
+
+**Startskript** (Rechner im Haus): **Computerkonfiguration → Richtlinien → Windows-Einstellungen → Skripts → Starten**, Reiter **PowerShell-Skripts**, **Hinzufügen** und den Pfad aus Schritt 3. Es läuft beim Hochfahren als SYSTEM – aber nur, wenn der Rechner dann schon die Domäne erreicht.
+
+**Sofortige Aufgabe** (Laptops, VPN): Beim Hochfahren steht das VPN meist noch nicht, das Startskript läuft dann nicht. Einstellungen der Gruppenrichtlinie werden dagegen auch bei der Aktualisierung im Hintergrund angewendet (etwa alle 90 Minuten), also auch, sobald das VPN steht. **Computerkonfiguration → Einstellungen → Systemsteuerungseinstellungen → Geplante Aufgaben**, **Neu → Sofortige Aufgabe (mindestens Windows 7)**:
+
+| Reiter | Einstellung |
+|---|---|
+| Allgemein | **Aktion:** Aktualisieren. **Name:** z. B. `Spool Center`. **Benutzerkonto:** über **Benutzer oder Gruppe ändern** `SYSTEM` eintragen, sodass `NT-AUTORITÄT\SYSTEM` dasteht – nicht `%LogonDomain%\%LogonUser%`, sonst läuft der Agent als angemeldeter Benutzer und darf nichts einrichten. **Mit höchsten Privilegien ausführen** anhaken. **Konfigurieren für:** Windows 7 oder neuer. |
+| Aktionen | **Neu → Programm starten.** Programm: `powershell.exe`. Argumente: `-NoProfile -ExecutionPolicy Bypass -File "\\firma.local\NETLOGON\SpoolCenter\spoolcenter-agent.ps1"` |
+| Bedingungen | **Aufgabe nur starten, falls Computer im Netzbetrieb ausgeführt wird** ausschalten – sonst läuft sie auf Laptops im Akkubetrieb nicht. Die Leerlauf-Bedingungen bleiben aus. |
+| Einstellungen | Die Standardwerte lassen. |
+| Gemeinsam | **Einmalig anwenden und nicht erneut anwenden** *nicht* anhaken. Dann läuft der Agent bei jeder Aktualisierung der Gruppenrichtlinie und übernimmt so auch eine neue Agent-Version aus der Freigabe. |
+
+Ist der Agent einmal gelaufen, legt er seine eigene Aufgabe an (alle 30 Minuten) und arbeitet weiter, auch wenn der Rechner die Domäne gerade nicht erreicht. `-ExecutionPolicy Bypass` braucht es, weil Windows-Clients unsignierte Skripte sonst nicht starten. Legt eine Gruppenrichtlinie die Ausführungsrichtlinie fest (etwa `AllSigned`), gilt sie trotzdem – dann den Agenten signieren.
+
+**Prüfen:** `gpupdate /force`, dann in der Aufgabenplanung nachsehen, ob unter **Spool Center** die Aufgabe **Printers** angelegt ist, und ins Protokoll schauen. Kommt kein Drucker, den Agenten mit `-Check` starten (siehe oben).
 
 ## Einstellungen
 
@@ -490,6 +509,8 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Windows meldet beim Einrichten „Der angegebene Drucker ist bereits vorhanden“, obwohl es den Drucker nicht gibt | Windows braucht Hersteller und Modell in der Gerätekennung des Druckers; dem allgemeinen PostScript-Treiber fehlen sie. Spool Center ergänzt sie selbst – bei bestehenden Druckern einmal beim ersten Start nach dem Update. Danach das Skript einfach noch einmal laufen lassen. |
 | Docker oder Dockhand melden den Container als „ungesund“, obwohl alles läuft | Container, die per Watchtower oder Dockhand mit ihren alten Einstellungen neu erstellt werden, behalten den Gesundheitscheck aus der Zeit vor HTTPS. Spool Center beantwortet ihn wieder; sauberer ist es, den Container einmal neu zu erstellen (`docker compose up -d --force-recreate`), dann gilt der aktuelle Check. |
 | Windows-Skript richtet nichts ein | Als Computer-Startskript bzw. im Systemkontext ausführen. Protokoll unter `%ProgramData%\SpoolCenter\` ansehen. |
+| Agent der Gruppenrichtlinie richtet nichts ein | Läuft er unter Computerkonfiguration als SYSTEM? Bei der sofortigen Aufgabe muss `NT-AUTORITÄT\SYSTEM` als Benutzerkonto stehen, nicht `%LogonUser%`. Laptop im Akkubetrieb: Bedingung „nur im Netzbetrieb“ ausschalten. Serveradresse in der Richtlinie prüfen. Dann `gpupdate /force` und den Agenten mit `-Check` starten. Protokoll: `%SystemRoot%\Logs\SpoolCenter\agent.log`. |
+| Ein Rechner bekommt mehr Drucker als gedacht | In **Spool-Center-Server** ist **Alle freigegebenen Drucker** angehakt: Dann kommen alle freigegebenen Drucker dazu, die ohne AD-Gruppe auf jeden Rechner. Haken raus oder in Spool Center AD-Gruppen setzen. |
 | Einrichtungscode verloren | Er steht im Protokoll des Containers (Zeile mit „setup code“) und in `data/app/setup-code.txt`. |
 | Admin-Passwort vergessen | Sicherung herunterladen (falls noch eine Sitzung offen ist), Container stoppen, `data/app/spoolcenter.db` entfernen, Container starten und mit dem neuen Einrichtungscode ein Admin-Konto anlegen. Die Warteschlangen in CUPS bleiben erhalten; Einstellungen und Vorlagen kommen mit „Sicherung einspielen“ zurück. |
 

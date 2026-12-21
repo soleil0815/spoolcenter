@@ -208,30 +208,49 @@ Like the printer deployment of Group Policy Preferences used to be, just for IPP
 
 **Set up once:**
 
-1. Under **Deployment → Windows: Group Policy**, download **Template and agent (ZIP)** (or from the release page on GitHub).
-2. Copy the folder `PolicyDefinitions` from the ZIP into the central store of the domain: `\\company.local\SYSVOL\company.local\Policies\PolicyDefinitions`.
-3. In a GPO that applies to the computers: **Computer Configuration → Policies → Windows Settings → Scripts → Startup**, tab **PowerShell Scripts**: `spoolcenter-agent.ps1`.
-4. **Computer Configuration → Policies → Administrative Templates → Spool Center → Spool Center server**: enable it and enter the address the computers print to – with redundancy, the shared name.
+1. Under **Deployment → Windows: Group Policy**, download **Template and agent (ZIP)** (or from the release page on GitHub). The template always holds English and German; Group Policy Management shows the language of each admin. The ZIP from Spool Center comes in the language of the web interface – only the agent's messages and the readme depend on it.
+2. Copy the folder `PolicyDefinitions` from the ZIP, with both language folders (`en-US`, `de-DE`), into the central store of the domain: `\\company.local\SYSVOL\company.local\Policies\PolicyDefinitions`.
+3. Put `spoolcenter-agent.ps1` on a share all computers may read, e.g. `\\company.local\NETLOGON\SpoolCenter\spoolcenter-agent.ps1`.
+4. Have a GPO that applies to the computers start the agent – **always under Computer Configuration and as SYSTEM**, never as a logon script. For computers that are always on site the **startup script** is enough; for laptops with VPN use the **immediate task**. Both in the same GPO do no harm. How exactly is described below under *Starting the agent*.
+5. **Computer Configuration → Policies → Administrative Templates → Spool Center → Spool Center server**: enable it and enter the address the computers print to – preferably the full name (`print.company.local`), with redundancy the shared name. If you print encrypted, the name must match the certificate.
 
 **Assigning printers** – **Spool Center → Printers**: on the left the **queue name** (listed in the table under Deployment), on the right **AD groups**, separated by commas. A computer gets the printer if its computer account is in one of the groups, nested groups included. Right side empty: the AD groups set at the printer in Spool Center count; if there are none either, every computer this GPO applies to gets the printer. The lists of several GPOs **add up** – one GPO per department, client or admin is fine. If the same queue is in two GPOs, the one applied last wins.
 
-**Even simpler:** tick **All shared printers** in **Spool Center server**. Then every shared printer counts, with the AD groups from Spool Center, and you maintain the assignment only in Spool Center or through group membership.
+**Even simpler:** tick **All shared printers** in **Spool Center server**. Then *in addition to the list* every shared printer counts, with the AD groups from Spool Center, and you maintain the assignment only in Spool Center or through group membership. **Caution:** a shared printer without an AD group in Spool Center then goes to **every** computer this GPO applies to. If you only want to deploy the printers in the list, leave it unticked.
 
 **Default printer:** **User Configuration → … → Spool Center → Default printer**: the queue name. It is set at every sign-in – handy e.g. at a doctor's desk with a laser, a dot-matrix and a label printer. The printer must be assigned to the computer.
 
 **What the agent does:**
 
-- At computer start-up it copies itself to `%ProgramFiles%\Spool Center` (only administrators may write there) and creates two scheduled tasks under **Task Scheduler → Spool Center**: **Printers** runs as SYSTEM at start-up and then every 30 minutes (adjustable under **Interval**), **Default printer** at every sign-in in the user's context. A new agent version in the GPO is taken over at the next start by itself.
+- On its first run it copies itself to `%ProgramFiles%\Spool Center` (only administrators may write there) and creates two scheduled tasks under **Task Scheduler → Spool Center**: **Printers** runs as SYSTEM at start-up and then every 30 minutes (adjustable under **Interval**), **Default printer** at every sign-in in the user's context. A new agent version on the share is taken over by itself at the next run from the GPO (startup script or immediate task).
 - On every run it reads the policy, fetches the shared printers from Spool Center (`http://SERVER:8631/deploy/printers.json`: display name, location, version, AD groups) and asks for the AD groups of the computer account. What is assigned, it sets up; what it set up itself and is no longer assigned, it removes. A computer you add to a group or take out of one gets or loses the printer at the latest after the next Group Policy refresh plus the interval – without a restart.
 - **Without a policy nothing happens;** if the GPO is removed, it removes its printers. Without a domain controller (e.g. VPN not up yet) it takes the last known groups and removes nothing because of groups. If Spool Center cannot be reached, it takes the list it fetched last and removes nothing the server would have to confirm.
 - Printers already set up by the script from *Deployment for Windows* are **taken over**; other printers with the same name are never touched.
-- Log: `%SystemRoot%\Logs\SpoolCenter\agent.log`. Test without changes: `powershell -File spoolcenter-agent.ps1 -Check`. Remove everything again (the agent's printers, tasks, files): `-Uninstall` as administrator.
+- Log: `%SystemRoot%\Logs\SpoolCenter\agent.log`. Test without changes, in a PowerShell as administrator: `powershell -ExecutionPolicy Bypass -File \\company.local\NETLOGON\SpoolCenter\spoolcenter-agent.ps1 -Check` – shows the policy, the printers on the server, the computer's AD groups and what it would do. Run it for real right away: in Task Scheduler under **Spool Center**, right-click the task **Printers** → **Run**. Remove everything again (the agent's printers, tasks, files): `-Uninstall` as administrator.
 
 **More settings in Spool Center server:** **Print port** (usually 631), **Encrypted (IPPS)** – needs a certificate the computers trust –, **Address of the printer list** if Spool Center cannot be reached at `http://SERVER:8631` (e.g. behind a reverse proxy).
 
 **The printer list** can be fetched without signing in and also over plain HTTP, so the computers can read it with a self-signed certificate too. It only holds shared printers – the same ones CUPS shows in the network anyway – and their AD groups. The agent builds a printer's address from the policy, so the list cannot redirect it to another server. Over such a plain connection Spool Center answers nothing else.
 
 **Notes:** The agent only uses what is allowed in Constrained Language Mode as well (AppLocker, App Control). With the execution policy `AllSigned`, sign the agent with your own code signing certificate. Do check once in your own domain whether Windows removes values of a list that adds up when a GPO no longer applies (`gpupdate /force`, then `-Check`).
+
+### Starting the agent
+
+**Startup script** (computers on site): **Computer Configuration → Policies → Windows Settings → Scripts → Startup**, tab **PowerShell Scripts**, **Add** and the path from step 3. It runs at start-up as SYSTEM – but only if the computer reaches the domain by then.
+
+**Immediate task** (laptops, VPN): at start-up the VPN is usually not up yet, so the startup script does not run. Group Policy preferences, however, are also applied at the background refresh (about every 90 minutes), so also once the VPN is up. **Computer Configuration → Preferences → Control Panel Settings → Scheduled Tasks**, **New → Immediate Task (At least Windows 7)**:
+
+| Tab | Setting |
+|---|---|
+| General | **Action:** Update. **Name:** e.g. `Spool Center`. **User account:** via **Change User or Group** enter `SYSTEM`, so that `NT AUTHORITY\SYSTEM` is shown – not `%LogonDomain%\%LogonUser%`, otherwise the agent runs as the signed-in user and may not set anything up. Tick **Run with highest privileges**. **Configure for:** Windows 7 or later. |
+| Actions | **New → Start a program.** Program: `powershell.exe`. Arguments: `-NoProfile -ExecutionPolicy Bypass -File "\\company.local\NETLOGON\SpoolCenter\spoolcenter-agent.ps1"` |
+| Conditions | Switch off **Start the task only if the computer is on AC power** – otherwise it does not run on laptops on battery. The idle conditions stay off. |
+| Settings | Keep the defaults. |
+| Common | Do *not* tick **Apply once and do not reapply**. Then the agent runs at every Group Policy refresh and so also takes over a new agent version from the share. |
+
+Once the agent has run, it creates its own task (every 30 minutes) and keeps working even when the computer cannot reach the domain. `-ExecutionPolicy Bypass` is needed because Windows clients do not start unsigned scripts otherwise. If a Group Policy sets the execution policy (e.g. `AllSigned`), that still applies – then sign the agent.
+
+**Check:** `gpupdate /force`, then look in Task Scheduler whether the task **Printers** exists under **Spool Center**, and look at the log. If no printer arrives, start the agent with `-Check` (see above).
 
 ## Settings
 
@@ -490,6 +509,8 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Windows says "The printer already exists" when setting it up, although it does not | Windows needs manufacturer and model in the printer's device ID; the generic PostScript driver lacks them. Spool Center adds them itself – for existing printers once at the first start after the update. Then simply run the script again. |
 | Docker or Dockhand report the container as "unhealthy" although everything works | Containers that Watchtower or Dockhand recreate with their old settings keep the health check from before HTTPS. Spool Center answers it again; cleaner is to recreate the container once (`docker compose up -d --force-recreate`), then the current check applies. |
 | The Windows script sets nothing up | Run it as a computer startup script or in the system context. Check the log under `%ProgramData%\SpoolCenter\`. |
+| The Group Policy agent sets nothing up | Does it run under Computer Configuration as SYSTEM? For the immediate task, the user account must be `NT AUTHORITY\SYSTEM`, not `%LogonUser%`. Laptop on battery: switch off the condition "only on AC power". Check the server address in the policy. Then `gpupdate /force` and start the agent with `-Check`. Log: `%SystemRoot%\Logs\SpoolCenter\agent.log`. |
+| A computer gets more printers than intended | **All shared printers** is ticked in **Spool Center server**: then all shared printers are added, those without an AD group to every computer. Untick it or set AD groups in Spool Center. |
 | Setup code lost | It is in the container log (line with "setup code") and in `data/app/setup-code.txt`. |
 | Admin password forgotten | Download a backup (if a session is still open), stop the container, remove `data/app/spoolcenter.db`, start the container and create an admin account with the new setup code. The queues in CUPS stay; settings and templates come back with "Restore backup". |
 

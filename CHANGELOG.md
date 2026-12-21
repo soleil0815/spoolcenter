@@ -6,6 +6,12 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Manual, readme in the Group Policy package and the Deployment page: how to start the agent as an
+  immediate task (Group Policy Preferences) for laptops with VPN, with every setting it needs – account
+  SYSTEM, not on AC power only, not "apply once" – where to put the agent, how to test with `-Check`.
+  "All shared printers" now says clearly that it adds to the list and that printers without AD groups go
+  to every computer. Two new rows in Troubleshooting.
+
 ## 0.13.0 – 2026-12-21
 
 - Deployment by Group Policy: an ADMX template (German and English) and a fixed agent script, downloaded
