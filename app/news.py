@@ -12,14 +12,17 @@ NEWS: list[dict[str, Any]] = [
     {"version": "0.18",
      "todo": {
          "en": ["If you deploy by Group Policy: download the package under Deployment again and replace "
-                "spoolcenter-agent.ps1 on your share. The computers take the new agent over by themselves."],
+                "spoolcenter-agent.ps1 on your share. The computers take the new agent over by themselves.",
+                "If you use the Mac script with a default printer: create it again under Deployment."],
          "de": ["Bei Verteilung per Gruppenrichtlinie: unter Verteilung das Paket neu herunterladen und "
-                "spoolcenter-agent.ps1 in der Freigabe ersetzen. Die Rechner übernehmen den neuen Agenten von selbst."]},
+                "spoolcenter-agent.ps1 in der Freigabe ersetzen. Die Rechner übernehmen den neuen Agenten von selbst.",
+                "Mac-Skript mit Standarddrucker: unter Verteilung neu erzeugen."]},
      "items": {
          "en": ["Settings → General: only encrypted printing (IPPS). New installations switch to it as soon as an own "
                 "certificate is stored; on this server nothing changes until you switch it on.",
                 "The agent no longer loses printers when their address changes, and it sets the default printer again "
                 "right away.",
+                "On Macs the default printer now counts even if \"Last Printer Used\" was set before.",
                 "The printer model is shown for every printer and can be changed under Edit.",
                 "iPhones no longer ask again and again whether a printer is still the same one.",
                 "For larger environments: sign-in with OpenID Connect, API tokens and setting up from a file."],
@@ -27,6 +30,7 @@ NEWS: list[dict[str, Any]] = [
                 "sobald ein eigenes Zertifikat hinterlegt ist; auf diesem Server ändert sich nichts, bis du es einschaltest.",
                 "Der Agent verliert keine Drucker mehr, wenn sich ihre Adresse ändert, und setzt den Standarddrucker "
                 "gleich wieder.",
+                "Am Mac gilt der Standarddrucker jetzt auch, wenn vorher „Zuletzt verwendeter Drucker“ eingestellt war.",
                 "Das Druckermodell steht bei jedem Drucker und lässt sich unter Bearbeiten ändern.",
                 "iPhones fragen nicht mehr immer wieder, ob ein Drucker noch derselbe ist.",
                 "Für größere Umgebungen: Anmeldung mit OpenID Connect, API-Token und Einrichtung aus einer Datei."]}},

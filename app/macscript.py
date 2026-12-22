@@ -12,7 +12,9 @@ It works like the Windows script:
 * remembers its printers in /Library/Application Support/SpoolCenter/printers/<name> (server,
   address, version) and never touches other printers;
 * optionally removes Spool Center printers of this server that are no longer included, and sets the
-  default printer;
+  default printer. macOS prefers "last printer used" to any default, so this setting is switched off:
+  for the whole Mac, and once per user and default printer for users who have it on themselves -
+  whoever switches it on again afterwards keeps it;
 * AD groups like the Windows script: on a Mac bound to Active Directory, a printer with AD groups is
   only set up if the computer account is a member of one of them (nested groups count, read with
   dscl). Without a domain controller the last known groups count and nothing is removed because of
@@ -47,6 +49,9 @@ TEXT = {
         "removed": "REMOVED: $name",
         "remove_error": "ERROR removing $name: $out",
         "default": "Default printer: $DEFAULT_PRINTER",
+        "last_off": "Setting \"Last Printer Used\" switched off for $user",
+        "last_fail": "NOTE: could not switch off \"Last Printer Used\" ($user): $out",
+        "last_all": "all users",
         "default_fail": "ERROR: could not set the default printer: $out",
         "done": "Done, errors: $ERRORS",
         "check": "CHECK ONLY - nothing is changed",
@@ -79,6 +84,9 @@ TEXT = {
         "removed": "ENTFERNT: $name",
         "remove_error": "FEHLER beim Entfernen von $name: $out",
         "default": "Standarddrucker: $DEFAULT_PRINTER",
+        "last_off": "Einstellung \"Zuletzt verwendeter Drucker\" ausgeschaltet für $user",
+        "last_fail": "HINWEIS: \"Zuletzt verwendeter Drucker\" ließ sich nicht ausschalten ($user): $out",
+        "last_all": "alle Benutzer",
         "default_fail": "FEHLER: Standarddrucker konnte nicht gesetzt werden: $out",
         "done": "Fertig, Fehler: $ERRORS",
         "check": "NUR PRÜFEN – es wird nichts geändert",
@@ -158,6 +166,7 @@ USES_GROUPS={1 if uses_groups else 0}
 OUTSIDE_ALL={1 if outside_all else 0}
 STATE_DIR="${{SPOOLCENTER_STATE:-/Library/Application Support/SpoolCenter}}"
 STATE="$STATE_DIR/printers"
+USERS="${{SPOOLCENTER_USERS:-/Users}}"
 LOG="${{SPOOLCENTER_LOGDIR:-/Library/Logs/SpoolCenter}}/{t["log"]}"
 ERRORS=0
 WANTED=" "
@@ -177,6 +186,39 @@ if [ "$CHECK" = 0 ]; then
     fi
     mkdir -p "$STATE" "$(dirname "$LOG")"
 fi
+
+# "Last Printer Used" (System Settings, Printers) wins over every default printer. The value for the
+# whole Mac counts for everybody without an own one. An own one is changed once per default printer.
+last_used_off() {{
+    prefs=org.cups.PrintingPrefs
+    user={msg("last_all")}
+    if [ "$(defaults read "/Library/Preferences/$prefs" UseLastPrinter 2>/dev/null)" != 0 ]; then
+        if out=$(defaults write "/Library/Preferences/$prefs" UseLastPrinter -bool false 2>&1); then
+            log {msg("last_off")}
+        else
+            log {msg("last_fail")}
+        fi
+    fi
+    mkdir -p "$STATE_DIR/default-printer"
+    for home in "$USERS"/*; do
+        [ -d "$home/Library/Preferences" ] && [ ! -L "$home" ] || continue
+        user=$(stat -f %Su "$home" 2>/dev/null) || continue
+        case "$user" in ""|root|.*|*/*) continue ;; esac
+        mark="$STATE_DIR/default-printer/$user"
+        [ "$(cat "$mark" 2>/dev/null)" = "$DEFAULT_PRINTER" ] && continue
+        case "$(sudo -n -H -u "$user" defaults read "$prefs" UseLastPrinter 2>/dev/null </dev/null)" in
+            ""|0) ;;
+            *)
+                if out=$(sudo -n -H -u "$user" defaults write "$prefs" UseLastPrinter -bool false 2>&1 </dev/null); then
+                    log {msg("last_off")}
+                else
+                    log {msg("last_fail")}
+                    continue
+                fi ;;
+        esac
+        printf '%s\\n' "$DEFAULT_PRINTER" > "$mark"
+    done
+}}
 
 lower() {{ printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }}
 
@@ -361,6 +403,7 @@ fi
 if [ "$CHECK" = 0 ] && [ -n "$DEFAULT_PRINTER" ] && lpstat -p "$DEFAULT_PRINTER" >/dev/null 2>&1; then
     if out=$(lpadmin -d "$DEFAULT_PRINTER" 2>&1); then
         log {msg("default")}
+        last_used_off
     else
         ERRORS=$((ERRORS + 1))
         log {msg("default_fail")}

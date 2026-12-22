@@ -6,6 +6,10 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- **Mac script, default printer:** macOS ignores the default printer while "Last Printer Used" is chosen in System
+  Settings. The script now switches this setting off when a default printer is selected, once per user and default
+  printer; whoever switches it on again keeps it. Create the Mac script again to use this.
+
 ## 0.18.0 – 2026-12-22
 
 - **Group Policy agent (version 4) and Windows script:** when a printer gets a new address (for example after switching

@@ -24,6 +24,17 @@ esac
 """,
     "cupsenable": "exit 0\n",
     "cupsaccept": "exit 0\n",
+    # preferences are files: $FAKE/prefs/all for the Mac, $FAKE/prefs/<user> for one user
+    "defaults": """case "$2" in /Library/*) f="$FAKE/prefs/all" ;; *) f="$FAKE/prefs/${AS_USER:-root}" ;; esac
+[ "$3" = UseLastPrinter ] || exit 9
+case "$1" in
+  read) cat "$f" 2>/dev/null ;;
+  write) [ -f "$FAKE/locked" ] && { echo "Could not write" >&2; exit 1; }
+         [ "$4 $5" = "-bool false" ] && echo 0 > "$f" ;;
+esac
+""",
+    "sudo": '[ "$1 $2 $3" = "-n -H -u" ] || exit 9\nAS_USER=$4; export AS_USER; shift 4; exec "$@"\n',
+    "stat": '[ "$1 $2" = "-f %Su" ] && basename "$3"\n',
     "id": 'echo "${FAKE_UID:-0}"\n',
 }
 
@@ -38,11 +49,13 @@ def mac(tmp_path):
     bin_dir, fake = tmp_path / "bin", tmp_path / "fake"
     bin_dir.mkdir()
     (fake / "printers").mkdir(parents=True)
+    (fake / "prefs").mkdir()
     for name, body in STUBS.items():
         (bin_dir / name).write_text("#!/bin/sh\n" + body)
         (bin_dir / name).chmod(0o755)
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "FAKE": str(fake), "SPOOLCENTER_STATE": str(tmp_path / "state"),
-           "SPOOLCENTER_LOGDIR": str(tmp_path / "logs"), "LANG": "C"}
+           "SPOOLCENTER_LOGDIR": str(tmp_path / "logs"),
+           "SPOOLCENTER_USERS": str(tmp_path / "users"), "LANG": "C"}
 
     def run(text: str, **extra: str) -> subprocess.CompletedProcess:
         path = tmp_path / "deploy.sh"
@@ -106,6 +119,45 @@ def test_removes_only_its_own_unlisted_printers_and_sets_the_default(mac):
     assert calls() == ["-x SpoolCenter-ci-hp", "-d SpoolCenter-DRUCKER-SR2"]
     assert sorted(os.listdir(fake / "printers")) == ["Foreign", "SpoolCenter-DRUCKER-SR2", "SpoolCenter-OTHER"]
     assert (fake / "default").read_text() == "SpoolCenter-DRUCKER-SR2\n"
+
+
+def test_default_printer_switches_last_printer_used_off_once_per_user(mac):
+    run, calls, fake, tmp = mac
+    for user in ("anna", "ben ny", "cara"):
+        (tmp / "users" / user / "Library" / "Preferences").mkdir(parents=True)
+    (tmp / "users" / "Shared").mkdir()
+    prefs = fake / "prefs"
+    (prefs / "anna").write_text("1\n")
+    (prefs / "ben ny").write_text("1\n")                                         # cara has no own value
+
+    def state() -> dict[str, str]:
+        return {f.name: f.read_text().strip() for f in prefs.iterdir()}
+    none = run(macscript.script("A", "192.0.2.10", [P1], False, "", "de"))
+    assert none.returncode == 0 and state() == {"anna": "1", "ben ny": "1"}      # no default: nothing touched
+    first = run(macscript.script("A", "192.0.2.10", [P1, P2], False, "ci-hp", "de"))
+    assert first.returncode == 0 and first.stderr == ""
+    assert state() == {"all": "0", "anna": "0", "ben ny": "0"}
+    assert '"Zuletzt verwendeter Drucker" ausgeschaltet für alle Benutzer' in first.stdout
+    assert "ausgeschaltet für ben ny" in first.stdout and "für cara" not in first.stdout
+
+    (prefs / "anna").write_text("1\n")                                           # her own choice afterwards stays
+    (prefs / "cara").write_text("1\n")
+    again = run(macscript.script("A", "192.0.2.10", [P1, P2], False, "ci-hp", "de"))
+    assert "Zuletzt verwendeter" not in again.stdout and state()["anna"] == state()["cara"] == "1"
+    run(macscript.script("A", "192.0.2.10", [P1, P2], False, "DRUCKER-SR2", "de"))  # another default printer
+    assert state()["anna"] == state()["cara"] == "0"
+
+
+def test_last_printer_used_that_cannot_be_changed_is_a_note_and_tried_again(mac):
+    run, calls, fake, tmp = mac
+    (tmp / "users" / "anna" / "Library" / "Preferences").mkdir(parents=True)
+    (fake / "prefs" / "anna").write_text("1\n")
+    (fake / "locked").write_text("")
+    text = macscript.script("A", "192.0.2.10", [P1], False, "DRUCKER-SR2", "en")
+    res = run(text)
+    assert res.returncode == 0 and 'NOTE: could not switch off "Last Printer Used" (anna): Could not write' in res.stdout
+    (fake / "locked").unlink()
+    assert 'Setting "Last Printer Used" switched off for anna' in run(text).stdout
 
 
 def test_foreign_printer_with_the_same_name_is_left_alone(mac):
