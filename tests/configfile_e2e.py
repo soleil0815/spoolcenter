@@ -14,6 +14,7 @@ import ssl
 import subprocess
 import sys
 import time
+import tomllib
 
 DIR, PORT = sys.argv[2], int(sys.argv[3])
 FILE = os.path.join(DIR, "spoolcenter.toml")
@@ -26,6 +27,7 @@ remove_unlisted_printers = true
 [settings]
 public_host = "druck.firma.local"
 encrypted_only = %(only)s
+auto_backup = true
 
 [admin]
 username = "chef"
@@ -196,4 +198,35 @@ call.__defaults__ = (None, TOKEN, None)
 got = wait("new state", lambda: call("GET", "/api/printers")[0] == 200 and list(printers()) == ["buero"] and printers())
 fail(got["buero"]["display"] != "Neu" or file_state()["errors"], got)
 fail(call("GET", "/api/printers", token="a" * 40)[0] != 401, "the old token still works")
+
+print("--> only an address: driver found, the same printer again is not asked, an unknown one is reported")
+sims = [subprocess.Popen([sys.executable, "scripts/ipp_sim.py", "127.0.0.1", str(8711 + i), "Lexmark MB2236adw", "Flur", "50", without])
+        for i, without in enumerate(("", "application/pdf", "media-supported,media-default"))]
+try:
+    for sim in range(3):
+        wait("simulator", lambda: socket.create_connection(("127.0.0.1", 8711 + sim), 1).close() or True)
+    auto = "".join(f'\n[[printers]]\nname = "auto{i}"\naddress = "127.0.0.1:{8711 + i}"\n' for i in range(3))
+    off = '\n[[printers]]\nname = "aus"\naddress = "127.0.0.1:8719"\n'
+    write([("buero", "Neu")], extra=auto + off)
+    got = wait("printers by address", lambda: len(printers()) == 4 and printers())
+    opts = {n: call("GET", f"/api/printers/{n}/options")[1] for n in ("auto0", "auto1", "auto2")}
+    fail(opts["auto0"]["driver"] != "everywhere", opts["auto0"])
+    for n in ("auto1", "auto2"):
+        # PWG raster only (auto1): whether that is enough for "everywhere" depends on the version of CUPS
+        fail(not (n == "auto1" and opts[n]["driver"] == "everywhere") and (opts[n]["driver"] != "model" or not opts[n]["ppd"].startswith("driverless:ipp://127.0.0.1:")), (n, opts[n]["driver"], opts[n]["ppd"]))
+    fail(got["auto1"]["model"] != "Lexmark MB2236adw" or got["auto1"]["location"] != "Flur", got["auto1"])
+    wait("printer that is off reported", lambda: any('"aus"' in e for e in file_state()["errors"]))
+finally:
+    for sim in sims:
+        sim.terminate()
+write([("buero", "Neu")], extra=auto)                 # the printers are off now, but set up already
+wait("no errors", lambda: not file_state()["errors"])
+fail(len(printers()) != 4, printers().keys())
+
+print("--> saved by itself, and the saved file describes the same printers")
+saved = wait("automatic backup", lambda: (lambda b: b["enabled"] and b["saved"] and not b["error"] and b)(
+    call("GET", "/api/settings")[1]["auto_backup"]))
+status, text = call("GET", "/api/backup/config-file")
+fail(status != 200 or TESTWORD in text or TOKEN in text or "PRIVATE KEY" in text, "secret in the file, or none")
+fail({p["name"] for p in tomllib.loads(text)["printers"]} != set(printers()), text)
 print("OK – configuration file")

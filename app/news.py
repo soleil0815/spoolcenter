@@ -9,6 +9,21 @@ from __future__ import annotations
 from typing import Any
 
 NEWS: list[dict[str, Any]] = [
+    {"version": "0.22",
+     "todo": {"en": [], "de": []},
+     "items": {
+         "en": ["Automatic backup: under Settings → Backup and diagnostics you can have the configuration saved after every "
+                "change. It is off until you switch it on.",
+                "The present setup can be downloaded as a configuration file, with which a new server sets itself up. For "
+                "printers in that file, the address alone is enough now.",
+                "Printers that report too little for driverless printing get a driver made from their own answer, also in "
+                "other subnets."],
+         "de": ["Automatische Sicherung: Unter Einstellungen → Sicherung und Diagnose kannst du die Konfiguration nach jeder "
+                "Änderung sichern lassen. Sie ist aus, bis du sie einschaltest.",
+                "Die jetzige Einrichtung gibt es als Konfigurationsdatei zum Herunterladen, mit der sich ein neuer Server "
+                "selbst einrichtet. Für Drucker reicht in dieser Datei jetzt die Adresse.",
+                "Drucker, die für treiberloses Drucken zu wenig melden, bekommen einen Treiber aus ihren eigenen Angaben, "
+                "auch in anderen Subnetzen."]}},
     {"version": "0.21",
      "todo": {"en": [], "de": []},
      "items": {

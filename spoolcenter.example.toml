@@ -17,6 +17,7 @@ remove_unlisted_printers = false
 public_host = "print.company.local"   # address the clients use
 encrypted_only = false                # true: the printing port only accepts encrypted connections (ipps)
 hide_job_names = true
+auto_backup = false                   # true: save the configuration to /data/backup whenever it changes
 
 # The local admin (emergency login). At least 12 characters in the file.
 #[admin]
@@ -51,6 +52,12 @@ hide_job_names = true
 #scope = "read"                       # read or admin
 #token_file = "/run/secrets/spoolcenter_token"
 
+# The easy way: only the address. Spool Center asks the printer (IPP, SNMP) and finds the driver itself.
+#[[printers]]
+#name = "reception"
+#address = "192.0.2.9"
+
+# Or everything by hand:
 #[[printers]]
 #name = "office"                      # queue name: part of the printer's address
 #display = "Office 1st floor"         # name on the computers

@@ -61,12 +61,12 @@ ENV_SHOW = {
     "SPOOLCENTER_VERSION", "TZ", "CLUSTER_SYNC_INTERVAL", "APP_USER", "SPOOLCENTER_DATA",
     "SPOOLCENTER_DATA_ROOT", "CUPS_SOCKET", "SPOOLCENTER_RUN", "CLUSTER_STATE_FILE", "CLUSTER_CAPS_FILE",
     "APP_DIR", "TEMPLATES", "AVAHI_CONF", "SPOOLCENTER_START_LOG", "LANG",
-    "CONFIG_FILE", "SPOOLCENTER_CONFIG",
+    "CONFIG_FILE", "SPOOLCENTER_CONFIG", "SPOOLCENTER_BACKUP",
 }
 ENV_ANON = {"ALLOW_FROM", "LDAP_URL", "LDAP_DOMAIN", "LDAP_BASE_DN", "LDAP_ADMIN_GROUP", "LDAP_CA_FILE",
             "SOURCE_URL", "LDAP_BIND_USER"}
 ENV_MASK = {"CLUSTER_PEER", "CLUSTER_KEY", "CLUSTER_VIP", "LDAP_BIND_PASSWORD"}   # only whether they are set
-SETTINGS_SHOW = {"hide_job_names", "encrypted_only"}
+SETTINGS_SHOW = {"hide_job_names", "encrypted_only", "auto_backup"}
 SETTINGS_ANON = {"public_host"}
 SETTINGS_COUNT = {"group_ous"}   # only how many
 
@@ -93,6 +93,7 @@ TEXTS: dict[str, tuple[str, str]] = {
                          "Nur verschlüsselt drucken ist eingeschaltet, aber der Server hat kein eigenes Zertifikat: "
                          "Windows-Rechner vertrauen ihm nicht und können nicht drucken (Einstellungen → "
                          "HTTPS-Zertifikat)."),
+    "auto_backup": ("The automatic backup does not work: {error}", "Die automatische Sicherung klappt nicht: {error}"),
     "config_file": ("Configuration file: {error}", "Konfigurationsdatei: {error}"),
     "raw_queue": ("{printer}: without driver (raw) – no printer description, so no defaults; Windows "
                   "clients may not be able to set it up.",
@@ -797,6 +798,9 @@ def findings(report: dict[str, Any]) -> list[dict[str, Any]]:
             add("tls_expiring", "warn", days=tls["days_left"])
         if (report.get("settings") or {}).get("encrypted_only") and tls["https"] and not tls.get("own"):
             add("only_self_signed", "warn")
+    saver = report.get("auto_backup") or {}
+    if saver.get("enabled") and saver.get("error"):
+        add("auto_backup", "warn", error=saver["error"])
     for e in (report.get("config_file") or {}).get("errors") or []:
         add("config_file", "error", error=e)
     if isinstance(clus, dict) and clus.get("configured"):
@@ -899,6 +903,7 @@ def collect(m: Any, web: bool = True, with_log: bool = True) -> tuple[dict[str, 
     report["printers"] = _safe(lambda: _printers(m, anon), anon)
     report["jobs"] = _safe(lambda: _jobs(m), anon)
     report["tls"] = _safe(lambda: _tls(m, anon), anon)
+    report["auto_backup"] = _safe(lambda: m.SAVER.view(), anon)
     report["config_file"] = _safe(lambda: m.FILE.view(), anon)
     report["cluster"] = _safe(lambda: _cluster(m, anon, web), anon)
     report["auth"] = _safe(lambda: _auth(m), anon)

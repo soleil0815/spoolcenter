@@ -75,6 +75,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "hide_job_names": True,   # hide document names in jobs and log
     # printing only over https:// / ipps; None: once there is an own certificate (main.encrypted_only)
     "encrypted_only": False,
+    "auto_backup": False,     # save the configuration to the backup folder whenever it changes
     "group_ous": [],          # OUs (DNs) with the AD groups for printers; [] = the whole domain
 }
 

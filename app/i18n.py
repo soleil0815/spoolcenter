@@ -127,6 +127,14 @@ MESSAGES: dict[str, tuple[str, str]] = {
                      "Ungültige Adresse. Bitte IP-Adresse oder Hostnamen eingeben."),
     "port_invalid": ("Invalid port.", "Ungültiger Port."),
     "path_invalid": ("Invalid path.", "Ungültiger Pfad."),
+    "file_no_driver": ("no driver is installed for exactly this model ({model}). Please enter \"uri\", \"driver\" and "
+                       "\"ppd\" for it, or add it in the web interface.",
+                       "Für genau dieses Modell ({model}) ist kein Treiber vorhanden. Bitte „uri“, „driver“ und „ppd“ "
+                       "eintragen oder den Drucker in der Oberfläche anlegen."),
+    "file_no_model": ("{address} answers on port 9100, but does not say what it is (SNMP switched off?). Please enter "
+                      "\"uri\" and \"driver\" for it.",
+                      "{address} antwortet auf Port 9100, sagt aber nicht, was es ist (SNMP ausgeschaltet?). Bitte "
+                      "„uri“ und „driver“ eintragen."),
     "update_no_answer": ("GitHub does not answer. Does this server have access to the internet?",
                          "GitHub antwortet nicht. Darf dieser Server ins Internet?"),
     "search_net_invalid": ("“{net}” is not a network. Examples: 192.168.20.0/24 or 192.168.20.10-50.",
@@ -241,6 +249,10 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "cluster_not_partner": ("Request not from the partner server.", "Anfrage nicht vom Partner-Server."),
     "cluster_off": ("Redundancy is not set up.", "Redundanz ist nicht eingerichtet."),
     "restore_exists":("already exists, skipped", "gibt es schon, übersprungen"),
+    "restore_ad_password": ("restored – please enter the password of the service account again",
+                            "übernommen – bitte das Passwort des Dienstkontos neu eintragen"),
+    "restore_ad_bad": ("not restored: the values in the file are not valid",
+                       "nicht übernommen: Die Angaben in der Datei sind ungültig"),
     "restore_created": ("created", "angelegt"),
     # --- configuration file, API tokens, OpenID Connect ---
     "managed": ("This comes from the configuration file (CONFIG_FILE); change it there.",

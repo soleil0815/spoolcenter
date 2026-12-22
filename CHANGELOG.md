@@ -6,6 +6,16 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- **Configuration file: only the address of a printer** (`address = "192.0.2.10"`). Spool Center asks the printer itself
+  and takes driverless printing, the driver for exactly this model, or a description the printer provides. Without a sure
+  answer it reports an error instead of guessing. Printers that are set up already are not asked again.
+- **Printers that report too little for driverless printing** (e.g. a small Lexmark with AirPrint switched off) are now set
+  up from their own IPP description by address, also in other subnets and without Bonjour.
+- **Automatic backup** (Settings → Backup and diagnostics, off by default): writes the configuration to `data/backup` after
+  every change and keeps the last 20 versions.
+- **Download as configuration file:** the present setup as `spoolcenter.toml`, with which an empty server sets itself up.
+- Restoring a backup now also restores Active Directory (without the password) if none is set up yet.
+
 ## 0.21.0 – 2026-12-22
 
 - **Notice about new versions:** Spool Center looks at GitHub once a day and shows in the side bar when there is a newer

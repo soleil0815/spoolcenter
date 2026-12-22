@@ -29,10 +29,10 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import (addir, cluster, config, configfile, device, diagnose, discover, gpo, hostnames, ipp, macscript, news,
-               oidc, snmp, tls, updates, winscript)
+from . import (addir, autobackup, cluster, config, configfile, device, diagnose, discover, gpo, hostnames, ipp,
+               macscript, news, oidc, snmp, tls, updates, winscript)
 from .auth import SETUP_CODE_FILE, Auth, Session
-from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, search_drivers
+from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, driver_for, search_drivers
 from .db import Database
 from .i18n import AppError, pick_lang, tr
 
@@ -45,6 +45,8 @@ AUTH = Auth(DB, CFG)
 CUPS = Cups(CFG.cups_socket)
 OIDC = oidc.Flows()
 SEARCH = discover.Search()
+SAVER = autobackup.Saver(sys.modules[__name__], os.environ.get("SPOOLCENTER_BACKUP")
+                         or os.path.join(os.path.dirname(CFG.data_dir.rstrip("/")), "backup"))
 UPDATES = updates.Checker(DB, config.VERSION, CFG.source_url)
 
 
@@ -165,6 +167,7 @@ async def lifespan(_app: FastAPI):
         log.warning("Also stored in %s/%s", CFG.data_dir, SETUP_CODE_FILE)
         log.warning("=" * 60)
     threading.Thread(target=_poller, name="poller", daemon=True).start()
+    threading.Thread(target=SAVER.run, args=(_stop,), name="backup", daemon=True).start()
     threading.Thread(target=UPDATES.run, args=(_stop,), name="updates", daemon=True).start()
     threading.Thread(target=_warm_drivers, name="drivers", daemon=True).start()
     threading.Thread(target=_complete_device_ids, name="device-ids", daemon=True).start()
@@ -772,10 +775,32 @@ class ProbeIn(BaseModel):
 @app.post("/api/probe")
 def probe(body: ProbeIn, s: Session = Depends(session)) -> dict:
     try:
-        info = device.probe(body.host)
+        info = look_at(body.host)
     except device.DeviceError as exc:
         exc.status = 422
         raise
+    found = suggested_driver(info)
+    return {**info, "suggested": {"driver": found[0], "ppd": found[1], "name": found[2]} if found else None}
+
+
+def suggested_driver(info: dict[str, Any]) -> tuple[str, str, str] | None:
+    """(driver, ppd, name) for a printer that was asked with look_at; None if there is no sure answer."""
+    if info["driverless"]:
+        return "everywhere", "", ""
+    try:
+        made = driver_for(CUPS.drivers(), info["model"])
+    except CupsError:
+        made = None
+    if made:
+        return "model", made[0], made[1]
+    if info["kind"] == "ipp":
+        return "model", "driverless:" + info["uri"], f"{info['model'] or 'IPP'}, driverless, cups-filters"
+    return None
+
+
+def look_at(host: str) -> dict[str, Any]:
+    """device.probe, and for a printer without IPP also model and location by SNMP."""
+    info = device.probe(host)
     if info["kind"] == "socket" and info["port"] == 9100:
         # raw printing tells nothing about the printer; SNMP usually knows its model
         try:
@@ -1211,6 +1236,7 @@ def get_settings(request: Request, s: Session = Depends(session)) -> dict:
             "ldap": {"enabled": ad_conf().login_enabled, "url": ", ".join(ad_conf().hosts),
                      "group": ad_conf().admin_group},
             "poll_interval": CFG.poll_interval, "source": s.source, "file": FILE.view(),
+            "auto_backup": SAVER.view(),
             "own_certificate": bool(tls.CERTS and tls.CERTS.own)}
 
 
@@ -1710,6 +1736,33 @@ def _mirror_ad(ad: Any, key: bytes | None) -> None:
                 pass
 
 
+def config_file_text(snapshot: dict[str, Any]) -> str:
+    return autobackup.config_file(snapshot, AUTH.oidc_conf(), AUTH.tokens(), bool(tls.CERTS and tls.CERTS.own))
+
+
+@app.get("/api/backup/config-file")
+def backup_config_file(s: Session = Depends(session)) -> Response:
+    """The configuration as a file that sets up a new server (CONFIG_FILE)."""
+    return Response(config_file_text(config_snapshot()), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="spoolcenter.toml"', "Cache-Control": "no-store"})
+
+
+class AutoBackupIn(BaseModel):
+    enabled: bool
+
+
+@app.put("/api/backup/auto")
+def backup_auto(body: AutoBackupIn, s: Session = Depends(writable)) -> dict:
+    FILE.free_settings({"auto_backup": body.enabled})
+    if body.enabled != SAVER.enabled:
+        DB.set_setting("auto_backup", body.enabled)
+        config_changed()
+        log.info("%s: automatic backup switched %s", s.username, "on" if body.enabled else "off")
+    if body.enabled:
+        SAVER.save()        # right away: whether the folder can be written shows now, not one day
+    return SAVER.view()
+
+
 @app.get("/api/backup")
 def backup(s: Session = Depends(session)) -> Response:
     data = config_snapshot()
@@ -1760,6 +1813,7 @@ class RestoreIn(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
     printers: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
     templates: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
+    ad: dict[str, Any] | None = None
 
 
 def _uri_parts(uri: str) -> tuple[str, str, int, str, bool]:
@@ -1779,6 +1833,8 @@ def _apply_settings(st: dict[str, Any]) -> None:
     if isinstance(st.get("encrypted_only"), bool) and st["encrypted_only"] != encrypted_only():
         DB.set_setting("encrypted_only", st["encrypted_only"])
         write_print_conf()
+    if isinstance(st.get("auto_backup"), bool):
+        DB.set_setting("auto_backup", st["auto_backup"])
     if isinstance(st.get("group_ous"), list):
         ous = _clean_ous(st["group_ous"], strict=False)
         if ous != DB.get_settings().get("group_ous"):
@@ -1822,6 +1878,15 @@ def restore(body: RestoreIn, request: Request, s: Session = Depends(writable)) -
             except AppError as exc:
                 report.append({"name": name, "ok": False, "message": exc.text(lg)})
         _apply_settings(body.settings or {})
+        if body.ad and body.ad.get("hosts") and not CFG.ldap_url and "active_directory" not in FILE.sections:
+            name = "Active Directory"
+            if ad_conf().hosts:
+                report.append({"name": name, "ok": False, "message": tr("restore_exists", lg)})
+            else:
+                _mirror_ad({**body.ad, "rev": int(time.time())}, None)
+                done = bool(ad_conf().hosts)
+                key = ("restore_ad_password" if body.ad.get("bind_password_set") else "restore_created") if done else "restore_ad_bad"
+                report.append({"name": name, "ok": done, "message": tr(key, lg)})
         known = {t["name"].strip().lower() for t in DB.templates()}
         for t in body.templates:
             try:

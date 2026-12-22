@@ -296,6 +296,34 @@ def search_drivers(drivers: list[tuple[str, str]], query: str, limit: int = 40) 
     return [{"ppd": name, "name": desc} for *_, desc, name in hits[:limit]]
 
 
+def _plain_model(text: str) -> str:
+    """ "hp LaserJet 1320 series" and "HP LaserJet 1320 Series" are the same model, "1320n" is another one."""
+    text = re.sub(r"\bhewlett[- ]packard\b", "hp", text.lower())
+    words = re.sub(r"[^a-z0-9+]+", " ", text).split()
+    words = [w for i, w in enumerate(words) if w not in ("series", "printer") and (i == 0 or w != words[i - 1])]
+    return " ".join(words)
+
+
+def driver_for(drivers: list[tuple[str, str]], model: str) -> tuple[str, str] | None:
+    """The installed driver (ppd, name) made for exactly this model; None rather than a similar one.
+    Drivers that need a separately installed part ("requires proprietary plugin") would print nothing."""
+    wanted = _plain_model(model)
+    if len(wanted.split()) < 2:             # only a manufacturer, or nothing
+        return None
+    hits = []
+    for name, desc in drivers:
+        if "proprietary plugin" in desc.lower() or name.startswith("driverless"):
+            continue
+        made = _plain_model(re.split(r",| Foomatic/| - CUPS\+| \(recommended\)", desc, maxsplit=1)[0])
+        variant = re.sub(r" (pcl3|ps|postscript|pdf)$", "", made)
+        if wanted in (made, variant):
+            hits.append((made != wanted, _driver_rank(desc), len(desc), desc, name))
+    if not hits:
+        return None
+    *_, desc, name = min(hits)
+    return name, desc
+
+
 class Cups:
     def __init__(self, socket_path: str):
         self.socket = socket_path
@@ -465,6 +493,11 @@ class Cups:
             return GENERIC_PS
         if driver == "raw":
             return "raw"
+        # "driverless:ADDRESS" = the description is made from the printer's own answer (cups-filters); less strict
+        # than "everywhere". Always the queue's own address: the one in the name may be a Bonjour name that this
+        # server does not see, and nothing else may be asked.
+        if (ppd or "").startswith("driverless:") and uri.startswith(("ipp://", "ipps://")):
+            return "driverless:" + uri
         # Only drivers that are actually installed, so nothing arbitrary reaches lpadmin
         if not PPD_NAME_RE.match(ppd or "") or self.driver_name(ppd) is None:
             raise CupsError("driver_not_found")
