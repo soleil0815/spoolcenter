@@ -6,6 +6,11 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- **Printers** shows the printer model for every printer: if the device does not tell it, it is taken from its
+  model driver (e.g. "HP LaserJet 1320 Series"). **Edit** has a field **Printer model** for every printer,
+  whatever its driver; it can be changed by hand, and empty means automatic again. The search field for
+  drivers is now called "Search driver".
+
 ## 0.17.1 – 2026-12-22
 
 - iPhone, iPad and Mac: no more repeated question whether a printer is still "the previously used printer with

@@ -1005,6 +1005,7 @@ async function editPrinterDialog(p) {
   const display = h("input", { type: "text", value: p.display, maxlength: "80" });
   const queue = h("input", { type: "text", value: p.name, maxlength: "63", spellcheck: "false", autocomplete: "off" });
   const location = h("input", { type: "text", value: p.location, maxlength: "120" });
+  const model = h("input", { type: "text", value: p.model || "", maxlength: "120", autocomplete: "off" });
   const shared = sw(p.shared, null, t("pr.shared"));
   const groups = groupsField(p.groups);
   const defs = defaultsFieldset(opts.choices || {}, opts.defaults || {});
@@ -1019,6 +1020,7 @@ async function editPrinterDialog(p) {
         opts.driver_name ? h("div", { class: "small muted" }, t("drvp.current") + ": " + opts.driver_name) : null)),
     field(t("add.display"), display, t("edit.display_hint")),
     field(t("add.queue"), queue, t("edit.queue_hint")),
+    field(t("edit.model"), model, t("edit.model_hint")),
     field(t("add.location"), location), groups.el, picker.el, defs.el, shared.el,
   ], [h("button", { class: "btn", onclick: () => d.close() }, t("common.cancel")), save]);
   save.addEventListener("click", () => busy(save, async () => {
@@ -1033,6 +1035,8 @@ async function editPrinterDialog(p) {
       const res = await api("PUT", `/api/printers/${encodeURIComponent(p.name)}`, {
         name: newName, display: display.value.trim(), location: location.value.trim(), shared: shared.input.checked,
         defaults: defs.values(), driver: changed ? drv.driver : "", ppd: changed ? drv.ppd : "", groups: groups.values(),
+        // only a change made by hand is stored; otherwise the model keeps following printer and driver
+        model: model.value.trim() === (p.model || "") ? null : model.value.trim(),
       });
       toast((res.skipped || []).length ? t("edit.skipped") : t("edit.saved"));
       d.close(); go("printers");

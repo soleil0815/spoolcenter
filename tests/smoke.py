@@ -96,6 +96,26 @@ if opts["defaults"].get("media") != "iso_a4_210x297mm":
     sys.exit(f"FAIL: A4 not applied: {opts['defaults']}")
 call("PUT", "/api/printers/ci-ps", {"display": "CI PS", "location": "", "shared": False,
                                      "defaults": {"sides": "one-sided"}, "driver": "model", "ppd": drivers[0]["ppd"]})
+
+
+def shown_model(name):
+    return next(p for p in call("GET", "/api/printers")["printers"] if p["name"] == name)["model"]
+
+
+# without a model from the device it comes from the driver; one entered by hand wins until it is emptied
+automatic = shown_model("ci-ps")
+if not automatic or "hpcups" in automatic or not drivers[0]["name"].startswith(automatic):
+    sys.exit(f"FAIL: model from the driver: {automatic!r}")
+edit = {"display": "CI PS", "location": "", "shared": False}
+call("PUT", "/api/printers/ci-ps", {**edit, "model": "  Etagen-\nDrucker  7 "})
+call("PUT", "/api/printers/ci-ps", edit)
+if shown_model("ci-ps") != "Etagen- Drucker 7":
+    sys.exit(f"FAIL: model by hand: {shown_model('ci-ps')!r}")
+if call("GET", "/api/printers/ci-ps/options")["driver"] != "model":
+    sys.exit("FAIL: the driver got lost with the model")
+call("PUT", "/api/printers/ci-ps", {**edit, "model": ""})
+if shown_model("ci-ps") != automatic:
+    sys.exit("FAIL: an empty model is not automatic again")
 call("POST", "/api/printers/ci-ps/shared", {"shared": True})
 call("POST", "/api/printers/ci-ps/action", {"action": "pause"})
 call("POST", "/api/printers/ci-ps/action", {"action": "resume"})
@@ -207,7 +227,7 @@ def print_cert_has(name, want, wait=45):
         except OSError:
             pem = ""
         out = subprocess.run(["openssl", "x509", "-noout", "-subject"], input=pem.encode(), capture_output=True)
-        if (name in out.stdout.decode()) == want:
+        if pem and (name in out.stdout.decode()) == want:   # no answer while the files are being replaced
             return True
         time.sleep(0.5)
     return False
@@ -220,7 +240,14 @@ if info["own"] or not info["self_signed"] or "druck.firma.local" in served_cert(
     sys.exit(f"FAIL: back to self-signed: {info}")
 if not print_cert_has("druck.firma.local", False):
     sys.exit("FAIL: printing (ipps) still uses the removed own certificate")
-if ssl.get_server_certificate((host.split(":")[0], cups_port)) != first_print_cert:
+for _ in range(60):
+    try:
+        if ssl.get_server_certificate((host.split(":")[0], cups_port)) == first_print_cert:
+            break
+    except OSError:
+        pass
+    time.sleep(0.5)
+else:
     sys.exit("FAIL: the self-signed certificate for printing changed – iPhones would ask again")
 key_mode = os.stat(os.path.join(DATA, "app", "tls", "server.key")).st_mode & 0o777
 if key_mode != 0o600 or [f for f in os.listdir(os.path.join(DATA, "app", "tls")) if f.startswith(".upload")]:
