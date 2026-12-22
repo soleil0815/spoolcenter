@@ -412,3 +412,6 @@ textarea.code-box { width: 100%; resize: none; word-break: break-all; }
 .kv { display: grid; grid-template-columns: 170px 1fr; gap: 10px; padding: 3px 0; align-items: baseline; }
 .kv .fp { word-break: break-all; font-size: 12px; }
 @media (max-width: 560px) { .kv { grid-template-columns: 1fr; gap: 0; } }
+.foot-info a.update { display: inline-block; margin-bottom: 6px; padding: 3px 8px; border-radius: 4px; font-weight: 600; text-decoration: none; background: var(--accent-soft); color: var(--accent-2); }
+.foot-info a.update.security { background: var(--bad-soft); color: var(--bad); }
+.foot-info a.update:hover { text-decoration: underline; }

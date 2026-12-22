@@ -127,6 +127,8 @@ MESSAGES: dict[str, tuple[str, str]] = {
                      "Ungültige Adresse. Bitte IP-Adresse oder Hostnamen eingeben."),
     "port_invalid": ("Invalid port.", "Ungültiger Port."),
     "path_invalid": ("Invalid path.", "Ungültiger Pfad."),
+    "update_no_answer": ("GitHub does not answer. Does this server have access to the internet?",
+                         "GitHub antwortet nicht. Darf dieser Server ins Internet?"),
     "search_net_invalid": ("“{net}” is not a network. Examples: 192.168.20.0/24 or 192.168.20.10-50.",
                            "„{net}“ ist kein Netz. Beispiele: 192.168.20.0/24 oder 192.168.20.10-50."),
     "search_net_missing": ("Please enter a network, e.g. 192.168.20.0/24.",

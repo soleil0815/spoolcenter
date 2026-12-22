@@ -201,6 +201,9 @@ bewusst. Für diesen Zweck gibt es außerdem die
 [Einrichtung aus einer Datei](spoolcenter.example.toml), API-Token, die Anmeldung mit OpenID Connect und den Schalter
 **Nur verschlüsselt drucken** – siehe Handbuch.
 
+Spool Center schaut einmal am Tag bei GitHub nach und zeigt an, wenn es eine neuere Version gibt; installiert wird nichts von
+selbst, und über den Server wird nichts übertragen.
+
 Neue Versionen werden von Hand veröffentlicht (Release-Workflow). Einmal im Monat, am **Patchday** (zweiter
 Dienstag), wird das Image des neuesten Releases mit den aktuellen Debian- und Python-Paketen neu gebaut,
 getestet und als `<version>-s<n>` veröffentlicht – nur wenn sich tatsächlich etwas geändert hat. Das

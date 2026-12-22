@@ -9,6 +9,14 @@ from __future__ import annotations
 from typing import Any
 
 NEWS: list[dict[str, Any]] = [
+    {"version": "0.21",
+     "todo": {"en": [], "de": []},
+     "items": {
+         "en": ["Spool Center now tells you when there is a newer version: at the bottom next to the version number, and under "
+                "Settings → General. It looks at GitHub once a day for that; nothing about your server is sent."],
+         "de": ["Spool Center sagt jetzt Bescheid, wenn es eine neuere Version gibt: unten neben der Versionsnummer und unter "
+                "Einstellungen → Allgemein. Dafür schaut es einmal am Tag bei GitHub nach; über deinen Server wird nichts "
+                "übertragen."]}},
     {"version": "0.20",
      "todo": {"en": [], "de": []},
      "items": {
