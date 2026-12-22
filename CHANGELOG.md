@@ -6,6 +6,11 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- README: the section on Group Policy deployment gets pictures of the settings (drawn from the shipped
+  template by `scripts/gpo_figures.py`, neutral example values), a table of examples – all printers for
+  all, per floor, several groups, several departments or tenants, laptops with VPN, default printer per
+  user group, assignment from Spool Center – and the common pitfalls.
+
 ## 0.15.0 – 2026-12-22
 
 - Windows: removing a printer now removes it completely. Windows 11 creates an IPP device ("queue @ server",
