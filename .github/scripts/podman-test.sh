@@ -91,5 +91,6 @@ wait_web "web interface not reachable over the published port"
 curl -fs http://127.0.0.1:631/ >/dev/null || fail "printing port not reachable"
 [ "$(podman inspect --format '{{.State.Running}}' "$name")" = true ] || fail "container stopped"
 podman exec "$name" /opt/spoolcenter/docker/cluster-check.sh 8631 || fail "health check"
-print_job "$(hostname -I | cut -d' ' -f1)"
+# the address of this machine means the container itself there; Podman has a name for the host
+print_job host.containers.internal
 echo "::notice title=Podman::rootless Podman $(podman version --format '{{.Client.Version}}') works: systemd service and published ports"
