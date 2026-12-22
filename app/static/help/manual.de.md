@@ -345,7 +345,7 @@ Ist der Schlüssel bzw. die `.pfx`-Datei mit einem **Passwort** geschützt, trä
 
 Das Zertifikat sollte alle Namen und Adressen enthalten, unter denen die Oberfläche aufgerufen wird (z. B. `druck.firma.local` und die IP-Adresse). Ein eigenes Zertifikat erneuert Spool Center nicht selbst – rechtzeitig ein neues hinterlegen.
 
-**Auch fürs Drucken:** Ein eigenes Zertifikat gilt zugleich für verschlüsseltes Drucken (`ipps`, `https://`) auf dem Druckport 631 – ein zweites Zertifikat ist nicht nötig. Das Startskript gibt es CUPS innerhalb weniger Sekunden weiter, unter allen Namen, nach denen CUPS sucht (Rechnername, die Namen im Zertifikat, die Namen der eigenen Adressen); das Containerprotokoll meldet „Printing (ipps): own certificate used for …“. Ohne eigenes Zertifikat nimmt CUPS sein eigenes, selbst signiertes. Verschlüsselt drucken die Clients nur, wenn das in der **Verteilung** eingeschaltet ist.
+**Auch fürs Drucken:** Ein eigenes Zertifikat gilt zugleich für verschlüsseltes Drucken (`ipps`, `https://`) auf dem Druckport 631 – ein zweites Zertifikat ist nicht nötig. Das Startskript gibt es CUPS innerhalb weniger Sekunden weiter, unter allen Namen, nach denen CUPS sucht (Rechnername, die Namen im Zertifikat, die Namen der eigenen Adressen); das Containerprotokoll meldet „Printing (ipps): own certificate used for …“. Ohne eigenes Zertifikat gilt fürs Drucken ein selbst signiertes, das bei Neustarts und Updates gleich bleibt. Verschlüsselt drucken die Clients nur, wenn das in der **Verteilung** eingeschaltet ist.
 
 ### Ein Zertifikat für beide Server (Redundanz)
 
@@ -561,6 +561,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Problem | Lösung |
 |---|---|
 | Der Container startet nicht, Port 631 belegt | CUPS des Servers vollständig entfernen (siehe Installation). |
+| iPhone oder iPad fragt, ob das noch der zuvor benutzte Drucker ist | Das Zertifikat des Servers hat sich geändert. Das ist normal nach dem Hinterlegen oder Erneuern eines eigenen Zertifikats und einmalig nach dem Update von 0.17.0 oder älter: **Fortfahren** tippen. Bei Redundanz auf beiden Servern dasselbe Zertifikat hinterlegen. Kommt die Frage ohne solchen Anlass, erst prüfen, ob wirklich dein Server antwortet. |
 | Macs und iPhones finden keine Drucker | Drucker freigegeben? Gleiches Subnetz? UDP 5353 offen? Läuft auf dem Server ein eigener avahi-daemon, `BONJOUR=host` setzen. |
 | „Der Drucker liefert nicht alle Angaben für den treiberlosen Betrieb“ | AirPrint in der Weboberfläche des Druckers einschalten (manche Drucker liefern die Angaben nur damit) – oder „PostScript“ bzw. einen Treiber nach Modell wählen. |
 | „Der Drucker antwortet weder per IPP noch per Rohdruck“ | Adresse prüfen, Drucker eingeschaltet? Firewall zwischen Server und Drucker (TCP 631, 9100)? |
