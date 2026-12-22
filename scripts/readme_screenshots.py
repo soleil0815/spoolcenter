@@ -252,16 +252,19 @@ async def shoot(url: str, password: str, lang: str, browser: str) -> None:
         await page.screenshot(path=str(OUT / f"log-{lang}.png"))
 
         await page.click("nav button[data-page=deploy]")
-        await page.wait_for_selector(".checklist")
-        boxes = page.locator(".checklist input[type=checkbox]")
+        await page.wait_for_selector("#dep-windows .picktable")
+        form = page.locator("#dep-windows")
+        boxes = form.locator(".picktable tbody input[type=checkbox]")
         for i in range(3):
             await boxes.nth(i).check()
-        await page.locator(".split select").last.select_option(PRINTERS[lang][0][0])
-        title = page.locator(".split input[type=text]").first
+        await form.locator("select").last.select_option(PRINTERS[lang][0][0])
+        title = form.locator("input[type=text]").first
         await title.fill(TEMPLATE[lang])
-        await page.click(".split .btn.primary")
+        await form.locator(".btn.primary").first.click()
         await page.wait_for_selector("pre.code")
         await page.wait_for_timeout(800)
+        await page.evaluate("window.scrollTo(0, 0)")     # the picker, not the script below
+        await page.wait_for_timeout(300)
         await page.screenshot(path=str(OUT / f"deploy-{lang}.png"))
         await b.close()
 

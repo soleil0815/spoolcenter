@@ -6,6 +6,14 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- More compact for many printers. **Deployment** shows one way at a time in tabs – Windows: script, Windows: Group
+  Policy, Mac – and remembers the last one. The printers are a table with one line each (queue, location, AD
+  groups) that scrolls by itself; the box in its head ticks all shown. Rarely needed options are folded away,
+  with what is switched on visible in the heading; the script appears below. The set-up steps for Group
+  Policy can be folded, and its queue table has a filter.
+- **Printers** opens as a list from six printers on, as cards below that; a choice made by hand still wins.
+  The list has one line per printer on wide screens.
+
 - README: the section on Group Policy deployment gets pictures of the settings (drawn from the shipped
   template by `scripts/gpo_figures.py`, neutral example values), a table of examples – all printers for
   all, per floor, several groups, several departments or tenants, laptops with VPN, default printer per

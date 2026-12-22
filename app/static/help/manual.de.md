@@ -79,7 +79,7 @@ docker compose logs spoolcenter | grep "setup code"
 
 **AD-Gruppen:** Beim Anlegen und unter **Bearbeiten …** lassen sich einem Drucker AD-Gruppen zuordnen. Leer heißt: Der Drucker ist für alle Rechner. Sonst richten ihn die Skripte unter **Verteilung** nur auf Rechnern ein, die in einer dieser Gruppen sind – siehe *Drucker nach AD-Gruppen verteilen*. Der Gruppenrichtlinien-Agent nutzt sie nur, wenn in der GPO **Zuordnung aus Spool Center** eingeschaltet ist; sonst zählt die Liste in der GPO (siehe *Verteilung per Gruppenrichtlinie*). Ist ein Dienstkonto eingerichtet (*Active Directory*), suchst du die Gruppen aus dem Verzeichnis aus, statt sie zu tippen.
 
-**Suchen und Ansicht:** Über der Übersicht steht ein Suchfeld. Es sucht in Name, Warteschlange, Modell, Treiber, Standort, Adresse und AD-Gruppen; mehrere Wörter müssen alle vorkommen. Daneben wechselst du zwischen **Kacheln** und der kompakten **Liste** (eine Zeile je Drucker, mit Freigabe-Schalter und Menü); der Browser merkt sich die Wahl. Bei mehr als 48 Kacheln bzw. 100 Zeilen wird geblättert.
+**Suchen und Ansicht:** Über der Übersicht steht ein Suchfeld. Es sucht in Name, Warteschlange, Modell, Treiber, Standort, Adresse und AD-Gruppen; mehrere Wörter müssen alle vorkommen. Daneben wechselst du zwischen **Kacheln** und der kompakten **Liste** (eine Zeile je Drucker, mit Freigabe-Schalter und Menü); der Browser merkt sich die Wahl. Ohne eigene Wahl zeigt Spool Center bis fünf Drucker Kacheln, ab sechs die Liste. Bei mehr als 48 Kacheln bzw. 100 Zeilen wird geblättert.
 
 **Weitere Aktionen** je Drucker: **Bearbeiten …** (Anzeigename, Warteschlangenname, Standort, AD-Gruppen, Standardwerte, Treiber), **Testseite drucken**, **Anhalten** und **Fortsetzen**, **Keine Aufträge mehr annehmen**, **Füllstände jetzt abfragen**, **Drucker neu einlesen …**, alle Aufträge umleiten oder abbrechen, **Löschen …**. Ändert sich der Name eines Druckers, richtet das Windows-Skript ihn beim nächsten Lauf unter dem neuen Namen ein.
 
@@ -144,7 +144,7 @@ Das **Protokoll** zeigt abgeschlossene Aufträge: Zeit, Benutzer, Rechner (Name 
 
 Die Druckerverteilung der Gruppenrichtlinien kennt keine IPP-Drucker. Spool Center erzeugt deshalb PowerShell-Skripte:
 
-1. Unter **Verteilung** die Drucker ankreuzen, optional einen **Standarddrucker** wählen und **Nicht mehr enthaltene Drucker entfernen** einschalten.
+1. Unter **Verteilung → Windows: Skript** die Drucker ankreuzen, optional einen **Standarddrucker** wählen und unter **Weitere Optionen** **Nicht mehr enthaltene Drucker entfernen** einschalten.
 2. **Skript erzeugen** klicken, das Skript herunterladen.
 3. **Hauptskript (Computer):** als *Computer-Startskript* in die Gruppenrichtlinie (läuft als SYSTEM) oder als Intune-Plattformskript im Systemkontext – nicht als Anmeldeskript, es braucht Administratorrechte.
 4. **Standarddrucker (Benutzer):** Der Standarddrucker ist unter Windows eine Einstellung pro Benutzer. Dieses zweite kleine Skript gehört als Anmeldeskript in die Benutzerkonfiguration. Der Drucker muss vorher vom Hauptskript eingerichtet sein.
@@ -179,7 +179,7 @@ Mit vielen Druckern will man nicht für jede Abteilung ein eigenes Skript und ei
 
 1. **Gruppen anlegen:** in Active Directory Sicherheitsgruppen für Computer, z. B. eine je Abteilung (`GG-Drucker-Labor`) oder eine je Drucker nach eurem Namensschema (`G93DD001`). Die Rechner – nicht die Benutzer – werden Mitglied; verschachtelte Gruppen zählen mit.
 2. **Beim Drucker eintragen:** unter **Bearbeiten …** im Feld **AD-Gruppen**, mehrere durch Kommas. Gemeint ist der Gruppenname ohne Domäne (*Prä-Windows-2000-Name*). Leer bleibt der Drucker für alle Rechner.
-3. **Ein Skript für alle:** unter **Verteilung** alle Drucker ankreuzen (bei vielen Druckern hilft das Filterfeld mit **Alle angezeigten anhaken**), Skript erzeugen und **eine** Gruppenrichtlinie damit, z. B. an der Domäne oder der Rechner-OU – ohne Sicherheitsfilterung. Wer welche Drucker bekommt, regelt ab dann nur noch die Gruppenmitgliedschaft.
+3. **Ein Skript für alle:** unter **Verteilung** alle Drucker ankreuzen (das Kästchen im Tabellenkopf hakt alle angezeigten auf einmal an; mit dem Filterfeld lässt sich die Liste vorher eingrenzen), Skript erzeugen und **eine** Gruppenrichtlinie damit, z. B. an der Domäne oder der Rechner-OU – ohne Sicherheitsfilterung. Wer welche Drucker bekommt, regelt ab dann nur noch die Gruppenmitgliedschaft.
 
 **Was das Skript bei jedem Lauf tut:**
 
