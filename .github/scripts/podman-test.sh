@@ -31,12 +31,12 @@ fail() {
   exit 1
 }
 
-# A printer on port 9100 that stores what it gets; the queue prints to it through CUPS
+# A printer on port 9109 (the smoke test leaves a queue for 9100 behind) that stores what it gets; the queue prints to it through CUPS
 print_job() {
   rm -f "$HOME/printed"
   python3 -c 'import socket, sys
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("0.0.0.0", 9100)); s.listen(1); s.settimeout(120)
+s.bind(("0.0.0.0", 9109)); s.listen(1); s.settimeout(120)
 c, _ = s.accept(); data = b""
 while True:
     part = c.recv(65536)
@@ -44,7 +44,7 @@ while True:
     data += part
 open(sys.argv[1], "wb").write(data)' "$HOME/printed" &
   printer=$!
-  podman exec "$name" sh -c "lpadmin -p podman-test -E -v socket://$1:9100 -m raw && echo 'hello printer' | lp -d podman-test -o raw" \
+  podman exec -u spool "$name" sh -c "lpadmin -p podman-test -E -v socket://$1:9109 -m raw && echo 'hello printer' | lp -d podman-test -o raw" \
     || fail "the print job was not accepted"
   wait "$printer" || fail "nothing arrived at the printer"
   printer=""
