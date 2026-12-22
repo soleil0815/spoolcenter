@@ -49,6 +49,7 @@ const ICONS = {
   share: "M4 17v3h16v-3M12 3v13M7 11l5 5 5-5",
   settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
   plus: "M12 5v14M5 12h14",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5",
   dots: "M12 6h.01M12 12h.01M12 18h.01",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   help: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01",
@@ -918,9 +919,28 @@ function addPrinterDialog(fromPrinter) {
   const createBtn = h("button", { class: "btn primary", disabled: true }, t("add.create"));
   const form = h("form", { class: "row", style: "align-items:flex-end;margin-bottom:16px" },
     h("div", { class: "grow" }, field(t("add.address"), host)), h("div", { style: "margin-bottom:14px" }, probeBtn));
-  const d = dialog(t(fromPrinter ? "add.title_more" : "add.title"), [form, result],
-    [h("button", { class: "btn", onclick: () => d.close() }, t("common.cancel")), createBtn]);
+  let created = false;
+  let picked = false;     // from the search, not typed
+  const search = fromPrinter ? null : searchBox(address => {
+    host.value = address;
+    picked = true;
+    probe();
+  });
+  const showSearch = () => {
+    collect = null;
+    picked = false;
+    createBtn.disabled = true;
+    result.replaceChildren();
+    host.value = "";
+    back.classList.add("hidden");
+    search.el.classList.remove("hidden");
+    search.refresh();
+  };
+  const back = h("button", { class: "btn hidden", type: "button", onclick: showSearch }, t("find.back"));
+  const d = dialog(t(fromPrinter ? "add.title_more" : "add.title"), [form, result, search && search.el],
+    [search && back, h("button", { class: "btn", onclick: () => d.close() }, t("common.close")), createBtn]);
   let collect = null;
+  d.addEventListener("close", () => { if (search) search.end(); if (created) go("printers"); });
 
   const probe = async () => {
     result.replaceChildren();
@@ -930,11 +950,13 @@ function addPrinterDialog(fromPrinter) {
     try { info = await busy(probeBtn, () => api("POST", "/api/probe", { host: host.value.trim() })); }
     catch (e) { result.replaceChildren(h("div", { class: "note bad" }, e.message)); return; }
     collect = buildAddForm(result, info, fromPrinter);
+    if (search) { search.el.classList.add("hidden"); back.classList.remove("hidden"); }
     createBtn.disabled = false;
   };
   form.addEventListener("submit", ev => { ev.preventDefault(); probe(); });
   // "Create" uses what the query found: after changing the address, query again first
   host.addEventListener("input", () => {
+    picked = false;
     if (!collect) return;
     collect = null;
     createBtn.disabled = true;
@@ -947,15 +969,85 @@ function addPrinterDialog(fromPrinter) {
     try {
       const res = await api("POST", "/api/printers", body);
       toast(t("add.created", { name: body.display }) + skippedText(res.skipped));
-      d.close();
-      go("printers");
+      created = true;
+      // picked from the search: back to the list, the next printer is waiting there
+      if (picked) showSearch(); else d.close();
     } catch (e) { toast(e.message, true); }
-  }));
+  }).finally(() => { createBtn.disabled = !collect; }));
 
   if (fromPrinter) {
     const m = /^ipps?:\/\/(\[[^\]]+\]|[^:/]+)(?::(\d+))?/.exec(fromPrinter.device_uri);
     if (m) { host.value = m[1].replace(/^\[|\]$/g, "") + (m[2] && m[2] !== "631" ? ":" + m[2] : ""); probe(); }
   } else host.focus();
+}
+
+/* "Search the network": the server looks for printers, this shows what it has found so far. */
+function searchBox(pick) {
+  const nets = h("input", { type: "text", maxlength: "500", placeholder: "192.168.20.0/24", autocomplete: "off", spellcheck: "false" });
+  const start = h("button", { class: "btn", type: "submit" }, icon("search"), t("find.start"));
+  const stop = h("button", { class: "btn hidden", type: "button" }, t("find.stop"));
+  const status = h("div", { class: "small muted", role: "status" });
+  const bar = h("progress", { class: "hidden", max: "1", value: "0", "aria-label": t("find.title") });
+  const list = h("div", { class: "findlist" });
+  let timer = null;
+  let over = false;
+  let shown = "";
+  let first = true;
+
+  const row = f => h("div", { class: "findrow" },
+    h("div", { class: "grow" },
+      h("strong", {}, f.model || t(f.sure ? "add.unknown_model" : "find.unsure")),
+      h("div", { class: "small muted" }, [f.host, f.name, f.location].filter(Boolean).join(" · ")),
+      h("div", { class: "tags" },
+        f.driverless ? h("span", { class: "pill ok" }, t("add.driverless")) : null,
+        f.kind === "socket" ? h("span", { class: "pill warn" }, t("add.raw_only")) : null,
+        f.color ? h("span", { class: "pill plain" }, t("add.color")) : null,
+        f.duplex ? h("span", { class: "pill plain" }, t("add.duplex")) : null)),
+    h("button", { class: "btn", type: "button", "aria-label": t("find.pick_name", { name: f.model || f.host }), onclick: () => pick(f.host) }, t("find.pick")));
+
+  const refresh = async () => {
+    clearTimeout(timer);
+    let s;
+    try { s = await api("GET", "/api/search"); }
+    catch (e) { if (!over) status.textContent = e.message; return; }
+    if (over) return;
+    if (first && !nets.value) nets.value = s.networks;
+    first = false;
+    start.classList.toggle("hidden", s.running);
+    stop.classList.toggle("hidden", !s.running);
+    bar.classList.toggle("hidden", !s.running);
+    bar.max = s.total || 1;
+    bar.value = s.done;
+    const texts = [];
+    if (s.running) texts.push(t("find.running", { done: s.done, total: s.total, n: s.found.length }));
+    else if (s.total) {
+      texts.push(t(s.stopped ? "find.stopped" : "find.done", { n: s.found.length, nets: s.networks }));
+      if (!s.found.length && !s.stopped) texts.push(t("find.none"));
+    }
+    if (s.known && s.total) texts.push(t("find.known", { n: s.known }));
+    status.textContent = texts.join(" ");
+    const now = JSON.stringify(s.found);
+    if (now !== shown) { shown = now; list.replaceChildren(...s.found.map(row)); }   // keeps the focus otherwise
+    if (s.running) timer = setTimeout(refresh, 1000);
+  };
+  stop.addEventListener("click", async () => {
+    try { await api("DELETE", "/api/search"); } catch (e) { toast(e.message, true); }
+    refresh();
+  });
+  const form = h("form", { class: "row", style: "align-items:flex-end" },
+    h("div", { class: "grow" }, field(t("find.nets"), nets)), h("div", { style: "margin-bottom:14px" }, start, stop));
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    try { await busy(start, () => api("POST", "/api/search", { networks: nets.value.trim() })); }
+    catch (e) { toast(e.message, true); return; }
+    refresh();
+  });
+  refresh();
+  return {
+    el: h("fieldset", { class: "find" }, h("legend", {}, t("find.title")), form,
+      h("small", { class: "muted", style: "display:block;margin:-6px 0 12px" }, t("find.hint")), bar, status, list),
+    refresh, end: () => { over = true; clearTimeout(timer); },
+  };
 }
 
 function buildAddForm(target, info, fromPrinter) {

@@ -102,6 +102,9 @@ Alles Weitere im Handbuch: [Verteilung per Gruppenrichtlinie](app/static/help/ma
 
 - **Drucker abfragen:** IP oder Hostname eingeben, Spool Center liest Modell,
   Papierfächer, Formate, Duplex, Farbe und Status per IPP aus.
+- **Im Netzwerk suchen:** findet Drucker im eigenen Netz und in anderen Subnetzen
+  (z. B. einem eigenen Druckernetz), mit Modell und Standort; schon eingerichtete
+  werden übersprungen. Geprüft werden nur die Druckports 631 und 9100.
 - **Ohne Treiber:** Warteschlangen per IPP Everywhere, keine Herstellertreiber nötig.
 - **Treiber nach Modell:** Für ältere Drucker (z. B. am Port 9100 eines Routers)
   lassen sich die installierten Treiber nach Modell durchsuchen – inklusive des

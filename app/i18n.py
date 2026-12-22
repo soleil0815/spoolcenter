@@ -127,6 +127,19 @@ MESSAGES: dict[str, tuple[str, str]] = {
                      "Ungültige Adresse. Bitte IP-Adresse oder Hostnamen eingeben."),
     "port_invalid": ("Invalid port.", "Ungültiger Port."),
     "path_invalid": ("Invalid path.", "Ungültiger Pfad."),
+    "search_net_invalid": ("“{net}” is not a network. Examples: 192.168.20.0/24 or 192.168.20.10-50.",
+                           "„{net}“ ist kein Netz. Beispiele: 192.168.20.0/24 oder 192.168.20.10-50."),
+    "search_net_missing": ("Please enter a network, e.g. 192.168.20.0/24.",
+                           "Bitte ein Netz eintragen, z. B. 192.168.20.0/24."),
+    "search_net_foreign": ("{net} is not a private network and does not belong to this server. Only your own "
+                           "networks can be searched; a single printer there can be added by its address.",
+                           "{net} ist kein privates Netz und gehört nicht zu diesem Server. Durchsuchen lassen "
+                           "sich nur eigene Netze; ein einzelner Drucker dort lässt sich über seine Adresse anlegen."),
+    "search_too_big": ("That is too much at once: at most {max} addresses (a /20 network). Please enter smaller "
+                       "networks one after the other.",
+                       "Das ist zu viel auf einmal: höchstens {max} Adressen (ein /20-Netz). Bitte kleinere Netze "
+                       "nacheinander durchsuchen."),
+    "search_running": ("A search is already running.", "Es läuft schon eine Suche."),
     "uri_unsupported": ("Address {uri} is not supported.", "Adresse {uri} wird nicht unterstützt."),
     "mac_raw_only": ("The selected printers are raw queues; Macs cannot set them up driverless. Give the "
                      "queue a driver (Edit printer) or add the printer on the Mac directly.",

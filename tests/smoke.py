@@ -131,6 +131,19 @@ call("POST", "/api/printers/ci-raw/action", {"action": "test"}, expect=400)   # 
 
 step("script, backup, delete, restore")
 script = call("POST", "/api/script", {"title": "CI", "printers": ["ci-hp"], "default": "ci-hp"})
+found = call("GET", "/api/search")
+if found["running"] or found["found"]:
+    sys.exit(f"FAIL: search before anybody started one: {found}")
+call("POST", "/api/search", {"networks": "8.8.8.0/24"}, expect=400)
+call("POST", "/api/search", {"networks": "192.0.2.1-3"})
+for _ in range(30):
+    found = call("GET", "/api/search")
+    if not found["running"]:
+        break
+    time.sleep(1)
+if found["running"] or found["done"] != 3 or found["found"]:
+    sys.exit(f"FAIL: search: {found}")
+
 if "AddByAdaptivePort" not in script["machine"] or "Invoke-CimMethod -MethodName SetDefaultPrinter" not in script["user"]:
     sys.exit("FAIL: script incomplete")
 mac = call("POST", "/api/macscript", {"title": "CI", "printers": ["ci-hp"], "default": "ci-hp"})["script"]

@@ -6,6 +6,13 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- **Search the network for printers** (Add printer): in the server's own networks and in other subnets, e.g. one only for
+  printers. Shows model, location and what the printer can do; one click takes it into the usual form. Printers that are
+  already set up are skipped. Only the printing ports 631 and 9100 are checked, only in private networks and the server's
+  own ones, and nothing is ever sent to port 9100.
+- Printers without IPP (port 9100) tell their model and location by SNMP, so a fitting driver is suggested.
+- "What's new" shows everything since 0.18 to somebody who updates from an older version, not only the newest entry.
+
 ## 0.18.1 – 2026-12-22
 
 - **Mac script, default printer:** macOS ignores the default printer while "Last Printer Used" is chosen in System

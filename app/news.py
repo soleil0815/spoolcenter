@@ -9,6 +9,15 @@ from __future__ import annotations
 from typing import Any
 
 NEWS: list[dict[str, Any]] = [
+    {"version": "0.19",
+     "todo": {"en": [], "de": []},
+     "items": {
+         "en": ["Add printer → Search the network: finds printers in your own network and in other subnets, with model "
+                "and location. Printers that are already set up are left out.",
+                "Older printers without IPP now tell their model by SNMP, so the right driver is suggested."],
+         "de": ["Drucker hinzufügen → Im Netzwerk suchen: findet Drucker im eigenen Netz und in anderen Subnetzen, mit "
+                "Modell und Standort. Schon eingerichtete Drucker werden ausgelassen.",
+                "Ältere Drucker ohne IPP verraten ihr Modell jetzt per SNMP, der passende Treiber wird vorgeschlagen."]}},
     {"version": "0.18",
      "todo": {
          "en": ["If you deploy by Group Policy: download the package under Deployment again and replace "
@@ -50,7 +59,7 @@ def latest() -> str:
 
 def view(seen: str | None, lang: str) -> dict[str, Any]:
     """All entries in one language; "unseen": how many to show now. Somebody of whom nothing is known
-    (updated from a version without this) sees the newest entry, not the whole history."""
-    n = 1 if seen is None else sum(1 for e in NEWS if _key(e["version"]) > _key(seen))
+    has updated from a version before the first entry: everything here is new."""
+    n = len(NEWS) if seen is None else sum(1 for e in NEWS if _key(e["version"]) > _key(seen))
     return {"unseen": n, "news": [{"version": e["version"], "todo": e["todo"][lang], "items": e["items"][lang]}
                                   for e in NEWS]}

@@ -89,6 +89,18 @@ podman logs spoolcenter 2>&1 | grep "setup code"
 3. Spool Center queries the printer via IPP and shows model, colour, duplex and paper sources. If it only answers on port 9100 (raw printing, e.g. a printer on a router), you pick a driver by model.
 4. Enter the **display name** (what clients call the printer), the **queue name** (part of the address, no spaces) and the **location**, choose the defaults and click **Create**.
 
+**Searching the network:** You do not know the address, or there are many printers? Let Spool Center search – in the same window under **Search the network**.
+
+1. **Networks** already contains the network the server is in. For another subnet, e.g. one only for printers, enter it there: `192.168.20.0/24`, a range such as `192.168.20.10-50`, or several separated by commas.
+2. Click **Search**. Printers appear as soon as they are found, with model, address and location. A usual network (`/24`) takes about a quarter of a minute.
+3. Click **Select** at the printer you want, check the details, **Create**. Then you are back in the list and can take the next one.
+
+- **Printers that are already set up** are skipped; the number is shown.
+- **Only the printing ports are checked:** 631 (IPP) and 9100 (raw printing). Only if one of them is open does Spool Center ask the device for its model and location, by IPP or SNMP (community `public`, read only). Nothing is ever sent to port 9100, so no paper comes out.
+- **"Unknown device (port 9100 open)"** means: the device does not tell what it is. It may be a printer with SNMP switched off, but also a server with a monitoring program.
+- **Other subnets:** router and firewall must let the server in: TCP 631 and 9100, for the model of older printers also UDP 161.
+- **Limits:** at most 4096 addresses at once (a `/20`), only private networks and the server's own ones, IPv4 only. Printers in deep sleep or switched off are not found.
+
 **Without a driver (IPP Everywhere):** Modern printers need no manufacturer driver. Spool Center then chooses "driverless" – the best choice when the printer supports it. Some printers only report the details needed for it with **AirPrint** switched on (e.g. smaller Lexmark models such as the MB2236adw; larger ones like the XC9235 also without). If Spool Center says "The printer does not provide everything needed for driverless printing", switch AirPrint on in the printer's web interface – or choose the entry "…, driverless, cups-filters" under **Driver by model**, or **PostScript**, which almost all laser printers support (see **Experience with printer models**).
 
 **Driver by model:** For older printers the installed drivers can be searched by model, including the HP driver hpcups for practically all HP printers. You can change the driver later without creating the queue again.
