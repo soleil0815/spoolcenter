@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.18.1 – 2026-12-22
+
 - **Mac script, default printer:** macOS ignores the default printer while "Last Printer Used" is chosen in System
   Settings. The script now switches this setting off when a default printer is selected, once per user and default
   printer; whoever switches it on again keeps it. Create the Mac script again to use this.
