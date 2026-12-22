@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs an image with rootless Podman, once as a systemd service from podman/spoolcenter.container
-# (Quadlet, host network) and once with published ports, each with tests/smoke.py and a real print job.
+# (Quadlet, host network) with tests/smoke.py, Bonjour and a restart, and once with published ports;
+# both with a real print job.
 # Used by CI on a throwaway runner; needs sudo for the port setting only.
 #   podman-test.sh <image>
 set -eu
@@ -52,9 +53,11 @@ open(sys.argv[1], "wb").write(data)' "$HOME/printed" &
   echo "--> print job arrived at the printer"
 }
 
-check() {
-  sudo python3 tests/smoke.py https://127.0.0.1:8631 "$work/data" || fail "smoke test ($1)"
-  print_job "$2"
+wait_web() {
+  i=0
+  until curl -fsk https://127.0.0.1:8631/healthz >/dev/null 2>&1; do
+    i=$((i + 1)); [ "$i" -lt 60 ] || fail "$1"; sleep 1
+  done
 }
 
 podman --version
@@ -68,14 +71,12 @@ mkdir -p "$work/data" "$units"
 sed -e "s|^Image=.*|Image=$img|" -e '/^AutoUpdate=/d' podman/spoolcenter.container > "$units/spoolcenter.container"
 systemctl --user daemon-reload
 systemctl --user start spoolcenter || fail "the service did not start"
-check "Quadlet" 127.0.0.1
+sudo python3 tests/smoke.py https://127.0.0.1:8631 "$work/data" || fail "smoke test"
+print_job 127.0.0.1
 podman exec "$name" avahi-daemon -c || fail "avahi (Bonjour) is not running"
 echo "--> Bonjour announcements run"
 systemctl --user restart spoolcenter || fail "restart"
-i=0
-until curl -fsk https://127.0.0.1:8631/healthz >/dev/null 2>&1; do
-  i=$((i + 1)); [ "$i" -lt 60 ] || fail "not back after a restart"; sleep 1
-done
+wait_web "not back after a restart"
 podman exec "$name" lpstat -p podman-test >/dev/null || fail "queues are gone after a restart"
 echo "--> restart keeps the queues"
 systemctl --user stop spoolcenter
@@ -85,5 +86,10 @@ echo "=== published ports, own network ==="
 mkdir -p "$work/data"
 podman run -d --name "$name" --init --security-opt no-new-privileges -e BONJOUR=false \
   -p 631:631 -p 8631:8631 -v "$work/data:/data" "$img" >/dev/null || fail "podman run"
-check "published ports" "$(hostname -I | cut -d' ' -f1)"
+# not the smoke test: it checks what only applies when 127.0.0.1 really is this machine
+wait_web "web interface not reachable over the published port"
+curl -fs http://127.0.0.1:631/ >/dev/null || fail "printing port not reachable"
+[ "$(podman inspect --format '{{.State.Running}}' "$name")" = true ] || fail "container stopped"
+podman exec "$name" /opt/spoolcenter/docker/cluster-check.sh 8631 || fail "health check"
+print_job "$(hostname -I | cut -d' ' -f1)"
 echo "::notice title=Podman::rootless Podman $(podman version --format '{{.Client.Version}}') works: systemd service and published ports"

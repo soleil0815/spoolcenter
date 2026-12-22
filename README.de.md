@@ -161,6 +161,27 @@ ungültig, sobald der Admin angelegt ist.
 Updates: `docker compose pull && docker compose up -d` (oder per Dockhand/Watchtower).
 Die Images gibt es für `linux/amd64` und `linux/arm64`.
 
+### Mit Podman, ohne Root
+
+Spool Center läuft auch mit Podman **ohne Root** als systemd-Dienst (Quadlet). Die CI prüft das bei jeder Änderung.
+
+```sh
+# einmal als root: Druckport 631 für normale Benutzer öffnen, Dienst ohne Anmeldung laufen lassen
+echo 'net.ipv4.ip_unprivileged_port_start=631' | sudo tee /etc/sysctl.d/90-spoolcenter.conf
+sudo sysctl --system
+sudo loginctl enable-linger "$USER"
+
+mkdir -p ~/spoolcenter/data ~/.config/containers/systemd
+curl -fsSL -o ~/.config/containers/systemd/spoolcenter.container \
+  https://raw.githubusercontent.com/soleil0815/spoolcenter/main/podman/spoolcenter.container
+systemctl --user daemon-reload
+systemctl --user start spoolcenter
+podman logs spoolcenter 2>&1 | grep "setup code"
+```
+
+Updates: `podman auto-update`. Nicht möglich ist so die Redundanz mit zwei Servern – die gemeinsame Adresse
+braucht Root an der Netzwerkkarte des Servers.
+
 ### Versionen und Sicherheitsupdates
 
 | Tag | Bedeutung |
@@ -178,7 +199,7 @@ veröffentlichte Image wird täglich auf bekannte Schwachstellen geprüft. Ände
 
 ### Voraussetzungen
 
-- Linux-Server oder NAS mit Docker (Host-Netzwerk ist nötig), beliebiger
+- Linux-Server oder NAS mit Docker oder Podman (Host-Netzwerk ist nötig), beliebiger
   64-Bit-Prozessor (x86-64 oder ARM64).
 - Rund 50 MB Arbeitsspeicher im Betrieb – 256 MB einplanen, besser 512 MB, weil
   das Umwandeln großer Druckaufträge kurzzeitig mehr braucht. Festplatte: rund

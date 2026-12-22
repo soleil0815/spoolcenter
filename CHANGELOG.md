@@ -6,6 +6,10 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- **Podman without root:** `podman/spoolcenter.container` runs Spool Center as a systemd service of a normal user
+  (Quadlet). README and manual describe it; the CI runs the smoke test, a real print job, Bonjour and a restart
+  with rootless Podman on every change. Redundancy still needs Docker.
+
 ## 0.16.0 – 2026-12-22
 
 - More compact for many printers. **Deployment** shows one way at a time in tabs – Windows: script, Windows: Group

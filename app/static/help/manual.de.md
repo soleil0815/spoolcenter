@@ -56,6 +56,30 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Versionen:** `latest` ist die neueste Version mit ihrem neuesten Sicherheitsupdate (empfohlen). `0.3` bleibt bei einer Minor-Version, `0.3.1` bei genau einem Release. Am Patchday (zweiter Dienstag im Monat) wird das neueste Release mit aktuellen Debian- und Python-Paketen neu gebaut und als `0.3.1-s1`, `-s2` … veröffentlicht – nur wenn sich etwas geändert hat. Änderungen stehen in der Datei `CHANGELOG.md` im Projekt.
 
+### Mit Podman, ohne Root
+
+Statt mit Docker läuft Spool Center auch mit Podman unter einem normalen Benutzer, als systemd-Dienst (Quadlet). Root im Container ist dann auf dem Server nur dieser Benutzer. Nötig ist Podman ab Version 4.4; geprüft wird mit Podman 5.
+
+```sh
+# einmal als root: Druckport 631 für normale Benutzer öffnen, Dienst ohne Anmeldung laufen lassen
+echo 'net.ipv4.ip_unprivileged_port_start=631' | sudo tee /etc/sysctl.d/90-spoolcenter.conf
+sudo sysctl --system
+sudo loginctl enable-linger "$USER"
+
+mkdir -p ~/spoolcenter/data ~/.config/containers/systemd
+curl -fsSL -o ~/.config/containers/systemd/spoolcenter.container \
+  https://raw.githubusercontent.com/soleil0815/spoolcenter/main/podman/spoolcenter.container
+systemctl --user daemon-reload
+systemctl --user start spoolcenter
+podman logs spoolcenter 2>&1 | grep "setup code"
+```
+
+- **Port 631:** Normale Benutzer dürfen sonst nur Ports ab 1024 öffnen. Die Einstellung gilt für alle Benutzer des Servers und für alle Ports ab 631.
+- **Einstellungen:** in der Datei `spoolcenter.container` unter `[Container]` als Zeilen wie `Environment=TZ=Europe/Berlin`, mit denselben Namen wie in der `.env`. Danach `systemctl --user daemon-reload` und `systemctl --user restart spoolcenter`.
+- **Updates:** `podman auto-update`, oder täglich von selbst mit `systemctl --user enable --now podman-auto-update.timer`.
+- **Redundanz** geht so nicht: Die gemeinsame Adresse braucht Root an der Netzwerkkarte des Servers. Dafür Docker nehmen.
+- **Ohne Host-Netzwerk** (`-p 631:631 -p 8631:8631`) laufen Drucken und Weboberfläche auch, aber Macs, iPhones und iPads finden die Drucker nicht von selbst.
+
 ## Drucker hinzufügen
 
 ![Drucker hinzufügen – Adresse eingeben, den Rest liest Spool Center aus](img/add-de.jpg)

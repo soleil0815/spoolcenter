@@ -56,6 +56,30 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Versions:** `latest` is the newest version with its newest security update (recommended). `0.3` stays on one minor version, `0.3.1` on exactly one release. On patch day (second Tuesday of the month) the newest release is rebuilt with current Debian and Python packages and published as `0.3.1-s1`, `-s2` … – only if something changed. Changes are listed in the file `CHANGELOG.md` in the project.
 
+### With Podman, without root
+
+Instead of Docker, Spool Center also runs with Podman under a normal user, as a systemd service (Quadlet). Root in the container is then only this user on the server. It needs Podman 4.4 or later; it is tested with Podman 5.
+
+```sh
+# once as root: open the printing port 631 for normal users, keep the service running without a login
+echo 'net.ipv4.ip_unprivileged_port_start=631' | sudo tee /etc/sysctl.d/90-spoolcenter.conf
+sudo sysctl --system
+sudo loginctl enable-linger "$USER"
+
+mkdir -p ~/spoolcenter/data ~/.config/containers/systemd
+curl -fsSL -o ~/.config/containers/systemd/spoolcenter.container \
+  https://raw.githubusercontent.com/soleil0815/spoolcenter/main/podman/spoolcenter.container
+systemctl --user daemon-reload
+systemctl --user start spoolcenter
+podman logs spoolcenter 2>&1 | grep "setup code"
+```
+
+- **Port 631:** normal users may otherwise only open ports from 1024 on. The setting applies to all users of the server and to all ports from 631 on.
+- **Settings:** in the file `spoolcenter.container` under `[Container]` as lines such as `Environment=TZ=Europe/Berlin`, with the same names as in `.env`. Then `systemctl --user daemon-reload` and `systemctl --user restart spoolcenter`.
+- **Updates:** `podman auto-update`, or daily by itself with `systemctl --user enable --now podman-auto-update.timer`.
+- **Redundancy** does not work this way: the shared address needs root on the server's network card. Use Docker for that.
+- **Without the host network** (`-p 631:631 -p 8631:8631`), printing and the web interface work too, but Macs, iPhones and iPads do not find the printers by themselves.
+
 ## Adding printers
 
 ![Add printer – enter the address, Spool Center reads the rest](img/add-en.jpg)

@@ -12,7 +12,8 @@
 #   Web interface: https://SERVER-IP:8631
 #   Setup code:    podman logs spoolcenter
 #
-# Settings: Environment= lines below, or EnvironmentFile=%h/spoolcenter/.env (see default.env.example).
+# Settings: add lines such as Environment=TZ=Europe/Berlin under [Container] (names as in .env.example).
+# Updates:  podman auto-update, or daily: systemctl --user enable --now podman-auto-update.timer
 # Redundancy (shared address) needs root on the server's network card and does not work this way.
 
 [Unit]
