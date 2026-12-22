@@ -1367,7 +1367,6 @@ function gpoSection(printers) {
   return h("section", { class: "deploy-section" },
     h("p", { class: "muted small section-sub" }, t("gpo.text"), " ",
       h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("gpo"); } }, t("gpo.manual"))),
-    state.encryptedOnly ? h("div", { class: "note warn", style: "margin-bottom:14px" }, t("gpo.only")) : null,
     h("div", { class: "stack" },
       h("div", { class: "card pad" }, h("div", { class: "row" }, dl, h("span", { class: "small muted" }, t("gpo.once"))), steps),
       table));
