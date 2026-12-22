@@ -164,7 +164,7 @@ Das **Protokoll** zeigt abgeschlossene Aufträge: Zeit, Benutzer, Rechner (Name 
 
 ## Verteilung für Windows
 
-![Verteilung – Drucker ankreuzen, Skript für Gruppenrichtlinie oder Intune erhalten](img/deploy-de.jpg)
+![Verteilung – Drucker ankreuzen, Skript für Windows erhalten](img/deploy-de.jpg)
 
 Die Druckerverteilung der Gruppenrichtlinien kennt keine IPP-Drucker. Spool Center erzeugt deshalb PowerShell-Skripte:
 
@@ -187,7 +187,7 @@ Die Druckerverteilung der Gruppenrichtlinien kennt keine IPP-Drucker. Spool Cent
 
 ## Verteilung für den Mac
 
-Unter **Verteilung → Mac** funktioniert alles wie bei Windows: Vorlage laden oder Drucker ankreuzen, optional **Standarddrucker**, **Nicht mehr enthaltene Drucker entfernen** und **Verschlüsselt (IPPS)**, dann **Skript erzeugen** und herunterladen (`spoolcenter-NAME.sh`). Vorlagen gelten für Windows und Mac gemeinsam.
+Unter **Verteilung → Mac: Skript** funktioniert alles wie bei Windows: Vorlage laden oder Drucker ankreuzen, optional **Standarddrucker**, **Nicht mehr enthaltene Drucker entfernen** und **Verschlüsselt (IPPS)**, dann **Skript erzeugen** und herunterladen (`spoolcenter-NAME.sh`). Vorlagen gelten für Windows und Mac gemeinsam.
 
 - **Starten:** im Terminal `sudo sh spoolcenter-NAME.sh` – oder als Skript in der MDM-Lösung (Jamf, Intune, Mosyle …), dort läuft es als root. Es ist in POSIX sh geschrieben und läuft auf jedem macOS.
 - **Was es tut:** Es richtet die Drucker für alle Benutzer des Macs ein, mit `lpadmin -m everywhere`. Der Mac fragt dabei die Warteschlange in Spool Center, was sie kann – Duplex, Fächer, Formate – genau wie beim Hinzufügen über den IP-Reiter mit AirPrint. So bekommt auch ein Drucker mit Treiber nach Modell (z. B. der HP LaserJet 1320) am Mac beidseitigen Druck, ohne Umweg über den allgemeinen PostScript-Treiber.
@@ -229,6 +229,8 @@ sh spoolcenter-NAME.sh --check                      # Mac
 ## Verteilung per Gruppenrichtlinie
 
 Wie früher die Druckerverteilung der Gruppenrichtlinien-Einstellungen, nur für IPP-Drucker: Du lädst **einmal** eine administrative Vorlage (ADMX) und einen festen **Agenten** herunter. Danach pflegst du nur noch Drucker in Spool Center und Zuweisungen in der Gruppenrichtlinie – kein Skript muss neu erzeugt oder verteilt werden, wenn Drucker dazukommen oder wegfallen.
+
+![Verteilung → Windows: Gruppenrichtlinie – Vorlage und Agent, Warteschlangennamen für die GPO](img/gpo-page-de.jpg)
 
 **Einmal einrichten:**
 
@@ -289,6 +291,19 @@ Ist der Haken gesetzt, wird die Liste **nicht** verwendet (das Protokoll des Age
 Ist der Agent einmal gelaufen, legt er seine eigene Aufgabe an (alle 30 Minuten) und arbeitet weiter, auch wenn der Rechner die Domäne gerade nicht erreicht. `-ExecutionPolicy Bypass` braucht es, weil Windows-Clients unsignierte Skripte sonst nicht starten. Legt eine Gruppenrichtlinie die Ausführungsrichtlinie fest (etwa `AllSigned`), gilt sie trotzdem – dann den Agenten signieren.
 
 **Prüfen:** `gpupdate /force`, dann in der Aufgabenplanung nachsehen, ob unter **Spool Center** die Aufgabe **Printers** angelegt ist, und ins Protokoll schauen. Kommt kein Drucker, den Agenten mit `-Check` starten (siehe oben).
+
+### Rechner nur in Entra ID (Intune, ohne Active Directory)
+
+- **Hybrid** – die Rechner sind im Active Directory **und** in Entra ID: Alles geht wie oben beschrieben, mit GPO und NETLOGON.
+- **Nur Entra ID:** Es gibt keine Gruppenrichtlinien, kein SYSVOL und kein NETLOGON. Der einfache Weg ist das **Skript** unter **Verteilung → Windows: Skript** als Intune-Plattformskript (siehe *Verteilung für Windows*).
+
+Auch der Agent müsste sich über Intune nutzen lassen. **Dieser Weg ist noch nicht getestet** – bitte zuerst an einem einzelnen Rechner ausprobieren:
+
+1. Die Vorlage in Intune importieren: **Geräte → Konfiguration → ADMX importieren**, `SpoolCenter.admx` und dazu `SpoolCenter.adml` aus dem Ordner `en-US`. Danach ein Profil mit der Vorlage anlegen und **Spool-Center-Server** und **Drucker** ausfüllen.
+2. `spoolcenter-agent.ps1` als Plattformskript zuweisen: *Skript mit den Anmeldeinformationen des angemeldeten Benutzers ausführen* = **Nein** (dann läuft es als SYSTEM), *Skript in 64-Bit-PowerShell-Host ausführen* = **Ja**. Es läuft einmal, richtet sich ein und legt seine eigene Aufgabe an; ab dann läuft der Agent von selbst. Eine neue Agent-Version lädst du in Intune als geändertes Skript hoch.
+3. In der Liste **Drucker** die rechte Seite **leer** lassen: Diese Rechner haben keine AD-Gruppen, Drucker mit AD-Gruppe bekommen sie nicht. Wer welchen Drucker bekommt, steuerst du über die Zuweisung des Profils an Gruppen in Entra ID.
+
+Das Skript nicht von einer Freigabe starten: Als SYSTEM kommt ein Rechner, der nur in Entra ID ist, in der Regel nicht darauf. Der Server mit Spool Center muss nicht in Entra ID sein – die Rechner müssen ihn nur im Netz oder per VPN erreichen (Ports 631 und 8631).
 
 ## Einstellungen
 

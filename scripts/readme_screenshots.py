@@ -1,4 +1,4 @@
-"""Screenshots for the README (.github/readme/*-en.png / *-de.png).
+"""Screenshots for the README (.github/readme/*-en.png / *-de.png) and the manual (app/static/help/img/*.jpg).
 
 Sets up neutral example printers in a running, freshly set-up Spool Center, prints a few example jobs
 from several "computers" and photographs the printers, the add dialog, the log and the Windows script
@@ -27,7 +27,7 @@ addresses. Remove the addresses afterwards with "ip addr del 192.0.2.$n/32 dev l
     python3 scripts/readme_screenshots.py --password ADMIN-PASSWORD [--url https://127.0.0.1:8631]
                                           [--cups-port 631]
 
-Needs Playwright with Chromium and the HP drivers (hpcups) in the Spool Center under test. Example
+Needs Playwright with Chromium, Pillow and the HP drivers (hpcups) in the Spool Center under test. Example
 printers and templates are removed and created again; use an instance without real printers.
 Run it whenever the interface changes visibly, so the GitHub page shows the current program.
 """
@@ -45,6 +45,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / ".github" / "readme"
+MANUAL = ROOT / "app" / "static" / "help" / "img"
 sys.path.insert(0, str(ROOT))
 from app import ipp  # noqa: E402
 
@@ -252,7 +253,10 @@ async def shoot(url: str, password: str, lang: str, browser: str) -> None:
         await page.screenshot(path=str(OUT / f"log-{lang}.png"))
 
         await page.click("nav button[data-page=deploy]")
-        await page.wait_for_selector("#dep-windows .picktable")
+        await page.wait_for_selector("#dep-gpo .picktable")
+        await page.wait_for_timeout(500)
+        await page.screenshot(path=str(OUT / f"gpo-page-{lang}.png"))
+        await page.click(".tabs [aria-controls=dep-windows]")
         form = page.locator("#dep-windows")
         boxes = form.locator(".picktable tbody input[type=checkbox]")
         for i in range(3):
@@ -267,6 +271,14 @@ async def shoot(url: str, password: str, lang: str, browser: str) -> None:
         await page.wait_for_timeout(300)
         await page.screenshot(path=str(OUT / f"deploy-{lang}.png"))
         await b.close()
+
+
+def manual_images(lang: str) -> None:
+    """The same pictures for the manual: smaller JPEG files, they are part of the image."""
+    from PIL import Image
+    for name in ("printers", "add", "log", "deploy", "gpo-page"):
+        with Image.open(OUT / f"{name}-{lang}.png") as im:
+            im.convert("RGB").resize((1600, 965), Image.Resampling.LANCZOS).save(MANUAL / f"{name}-{lang}.jpg", quality=82, optimize=True)
 
 
 def main() -> None:
@@ -287,6 +299,7 @@ def main() -> None:
             time.sleep(3)   # supply levels are read in the background
             print_jobs(api, lang, args.cups_port)
             asyncio.run(shoot(args.url, args.password, lang, args.browser))
+            manual_images(lang)
             reset(api)
         finally:
             stop_devices(procs, servers)

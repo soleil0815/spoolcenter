@@ -57,6 +57,8 @@ added or removed.
 
 ### What it looks like
 
+<img src=".github/readme/gpo-page-en.png" alt="Deployment → Windows: Group Policy in Spool Center: download template and agent, below the queue names" width="100%">
+
 One GPO for the computers with the server, the printer list and, for the users, the default printer
 (settings report of Group Policy Management, example values):
 

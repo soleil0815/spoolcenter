@@ -187,7 +187,7 @@ Group Policy printer deployment does not know IPP printers. Spool Center therefo
 
 ## Deployment for the Mac
 
-Under **Deployment → Mac** everything works as for Windows: load a template or tick printers, optionally **default printer**, **Remove printers that are no longer included** and **Encrypted (IPPS)**, then **Generate script** and download it (`spoolcenter-NAME.sh`). Templates are shared by Windows and Mac.
+Under **Deployment → Mac: script** everything works as for Windows: load a template or tick printers, optionally **default printer**, **Remove printers that are no longer included** and **Encrypted (IPPS)**, then **Generate script** and download it (`spoolcenter-NAME.sh`). Templates are shared by Windows and Mac.
 
 - **Running it:** in Terminal `sudo sh spoolcenter-NAME.sh` – or as a script in your MDM solution (Jamf, Intune, Mosyle …), where it runs as root. It is written in POSIX sh and runs on every macOS.
 - **What it does:** It sets the printers up for all users of the Mac, with `lpadmin -m everywhere`. The Mac asks the queue in Spool Center what it can – duplex, trays, paper sizes – just like adding it in the IP tab with AirPrint. So a printer with a driver by model (e.g. the HP LaserJet 1320) also gets two-sided printing on the Mac, without the detour via the generic PostScript driver.
@@ -229,6 +229,8 @@ sh spoolcenter-NAME.sh --check                      # Mac
 ## Deployment by Group Policy
 
 Like the printer deployment of Group Policy Preferences used to be, just for IPP printers: you download an administrative template (ADMX) and a fixed **agent** **once**. After that you only maintain printers in Spool Center and assignments in Group Policy – no script has to be created or distributed again when printers are added or removed.
+
+![Deployment → Windows: Group Policy – template and agent, queue names for the GPO](img/gpo-page-en.jpg)
 
 **Set up once:**
 
@@ -289,6 +291,19 @@ With the box ticked, the list is **not** used (the agent's log says so); with it
 Once the agent has run, it creates its own task (every 30 minutes) and keeps working even when the computer cannot reach the domain. `-ExecutionPolicy Bypass` is needed because Windows clients do not start unsigned scripts otherwise. If a Group Policy sets the execution policy (e.g. `AllSigned`), that still applies – then sign the agent.
 
 **Check:** `gpupdate /force`, then look in Task Scheduler whether the task **Printers** exists under **Spool Center**, and look at the log. If no printer arrives, start the agent with `-Check` (see above).
+
+### Computers in Entra ID only (Intune, no Active Directory)
+
+- **Hybrid** – the computers are in Active Directory **and** in Entra ID: everything works as described above, with GPO and NETLOGON.
+- **Entra ID only:** there are no Group Policies, no SYSVOL and no NETLOGON. The simple way is the **script** under **Deployment → Windows: script** as an Intune platform script (see *Deployment for Windows*).
+
+The agent should be usable through Intune as well. **This way has not been tested yet** – please try it on a single computer first:
+
+1. Import the template into Intune: **Devices → Configuration → Import ADMX**, `SpoolCenter.admx` with `SpoolCenter.adml` from the folder `en-US`. Then create a profile with the template and fill in **Spool Center server** and **Printers**.
+2. Assign `spoolcenter-agent.ps1` as a platform script: *Run this script using the logged on credentials* = **No** (it then runs as SYSTEM), *Run script in 64 bit PowerShell host* = **Yes**. It runs once, installs itself and creates its own task; from then on the agent runs by itself. Upload a new agent version to Intune as a changed script.
+3. Leave the right side of the list **Printers** **empty**: these computers have no AD groups and do not get printers with an AD group. Who gets which printer, you decide by assigning the profile to groups in Entra ID.
+
+Do not start the script from a share: running as SYSTEM, a computer that is only in Entra ID usually cannot reach it. The server with Spool Center need not be in Entra ID – the computers only have to reach it in the network or via VPN (ports 631 and 8631).
 
 ## Settings
 

@@ -6,6 +6,9 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Deployment: **Windows: Group Policy** is the first tab, highlighted and marked as recommended; then Windows: script
+  and Mac: script. Manual: a section on computers that are only in Entra ID (Intune), and up-to-date pictures –
+  the screenshot script now makes them too.
 - **Podman without root:** `podman/spoolcenter.container` runs Spool Center as a systemd service of a normal user
   (Quadlet). README and manual describe it; the CI runs the smoke test, a real print job, Bonjour and a restart
   with rootless Podman on every change. Redundancy still needs Docker.

@@ -60,6 +60,8 @@ Drucker dazukommen oder wegfallen.
 
 ### So sieht das aus
 
+<img src=".github/readme/gpo-page-de.png" alt="Verteilung → Windows: Gruppenrichtlinie in Spool Center: Vorlage und Agent herunterladen, darunter die Warteschlangennamen" width="100%">
+
 Eine GPO für die Rechner, darin der Server, die Druckerliste und für die Benutzer der Standarddrucker
 (Einstellungsbericht der Gruppenrichtlinienverwaltung, Beispielwerte):
 
