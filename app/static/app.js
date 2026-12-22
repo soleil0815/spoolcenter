@@ -356,7 +356,16 @@ function renderLogin(app, st) {
   const err = h("div", { class: "note bad hidden" });
   const btn = h("button", { class: "btn primary", type: "submit" }, t("login.submit"));
   const form = h("form", {}, field(t("login.user"), user, st.ldap ? t("login.user_ldap") : null), field(t("login.pw"), pw), err,
-    h("div", { class: "row end" }, btn));
+    h("div", { class: "row end" }, btn),
+    st.oidc ? h("div", { class: "or" }, h("a", { class: "btn", href: "/api/oidc/login" },
+      st.oidc.label ? t("login.oidc_label", { name: st.oidc.label }) : t("login.oidc"))) : null);
+  // coming back from the sign-in service without success: show why, once
+  const failed = new URLSearchParams(window.location.search).get("signin");
+  if (failed) {
+    err.textContent = I18N.en["signin." + failed] ? t("signin." + failed) : t("signin.other");
+    err.classList.remove("hidden");
+    window.history.replaceState(null, "", "/");
+  }
   form.addEventListener("submit", async ev => {
     ev.preventDefault();
     err.classList.add("hidden");
@@ -466,6 +475,7 @@ function pageHead(title, sub, ...actions) {
 async function loadPrinters() {
   const data = await api("GET", "/api/printers");
   state.adDirectory = !!data.ad_directory;
+  state.encryptedOnly = !!data.encrypted_only;
   state.publicHost = data.public_host || "";
   state.printers = data.printers;
   return data;
@@ -572,7 +582,7 @@ function printerCard(p) {
       p.shared = on;
       toast(t(on ? "pr.now_shared" : "pr.unshared", { name: p.display }));
     } catch (e) { input.checked = !on; toast(e.message, true); }
-  }, t("pr.shared"), readOnly());
+  }, t("pr.shared"), readOnly() || p.managed);
   const menuBtn = h("button", { class: "btn icon", "aria-label": t("pr.more"), "aria-haspopup": "menu", "aria-expanded": "false",
     "data-fk": "menu:" + p.name }, icon("dots"));
   share.input.setAttribute("data-fk", "share:" + p.name);
@@ -609,7 +619,7 @@ function printerRow(p) {
       p.shared = on;
       toast(t(on ? "pr.now_shared" : "pr.unshared", { name: p.display }));
     } catch (e) { input.checked = !on; toast(e.message, true); }
-  }, t("pr.shared_short"), readOnly());
+  }, t("pr.shared_short"), readOnly() || p.managed);
   share.input.setAttribute("data-fk", "share:" + p.name);
   const menuBtn = h("button", { class: "btn icon", "aria-label": t("pr.more"), "aria-haspopup": "menu", "aria-expanded": "false",
     "data-fk": "menu:" + p.name }, icon("dots"));
@@ -718,7 +728,7 @@ function openMenu(menu, p) {
   const act = (text, fn, cls) => h("button", { class: cls || null, role: "menuitem", onclick: ev => { ev.stopPropagation(); closeMenus(); fn(); } }, text);
   const paused = p.state === "stopped";
   const pop = h("div", { class: "pop", role: "menu" },
-    act(t("menu.edit"), () => editPrinterDialog(p)),
+    p.managed ? h("div", { class: "small muted", style: "padding:6px 12px;max-width:230px" }, t("file.printer")) : act(t("menu.edit"), () => editPrinterDialog(p)),
     p.driver === "raw" ? null : act(t("menu.test"), () => testPage(p)),   // raw: CUPS's page would print as garbage
     act(t(paused ? "menu.resume" : "menu.pause"), () => printerAction(p, paused ? "resume" : "pause", t(paused ? "msg.resumed" : "msg.paused"))),
     act(t(p.accepting ? "menu.reject" : "menu.accept"), () => printerAction(p, p.accepting ? "reject" : "accept", t("common.done"))),
@@ -731,8 +741,7 @@ function openMenu(menu, p) {
       }
     }) : null,
     p.device_uri.startsWith("ipp") ? act(t("menu.another"), () => addPrinterDialog(p)) : null,
-    h("hr"),
-    act(t("menu.delete"), () => deletePrinter(p), "danger"));
+    p.managed ? null : [h("hr"), act(t("menu.delete"), () => deletePrinter(p), "danger")]);
   menu.append(pop);
   const opener = menu.querySelector("[aria-haspopup]");
   if (opener) opener.setAttribute("aria-expanded", "true");
@@ -1245,6 +1254,7 @@ function gpoSection(printers) {
   return h("section", { class: "deploy-section" },
     h("p", { class: "muted small section-sub" }, t("gpo.text"), " ",
       h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("gpo"); } }, t("gpo.manual"))),
+    state.encryptedOnly ? h("div", { class: "note warn", style: "margin-bottom:14px" }, t("gpo.only")) : null,
     h("div", { class: "stack" },
       h("div", { class: "card pad" }, h("div", { class: "row" }, dl, h("span", { class: "small muted" }, t("gpo.once"))), steps),
       table));
@@ -1313,7 +1323,8 @@ function deploySection(kind, printers, templates) {
   filter();
   const title = h("input", { type: "text", value: state.lang === "de" ? "Drucker" : "Printers", maxlength: "60" });
   const remove = sw(false, null, t("dep.remove"));
-  const tls = sw(false, null, t("dep.tls"));
+  const only = state.encryptedOnly;   // "only encrypted" in the settings: nothing to choose here
+  const tls = sw(only, null, t("dep.tls"), only);
   const outside = sw(false, null, t("dep.outside_all"));
   const tplSel = select([["", t("dep.load")]].concat(templates.map(x => [String(x.id), x.name])), "");
   const out = h("div", { class: "dep-out" });
@@ -1327,7 +1338,7 @@ function deploySection(kind, printers, templates) {
     filter();
     def.value = tp.default || "";
     remove.input.checked = !!tp.remove_unlisted;
-    tls.input.checked = !!tp.tls;
+    tls.input.checked = only || !!tp.tls;
     outside.input.checked = !!tp.outside_all;
     updOptions();
     const missing = (tp.printers || []).filter(n => !checks[n]);
@@ -1438,19 +1449,33 @@ async function pageSettings(main) {
 
   const host = h("input", { type: "text", value: s.public_host, placeholder: s.detected_host ? t("set.host_auto", { host: s.detected_host }) : "" });
   const hide = sw(s.hide_job_names, null, t("set.hide"));
+  const only = sw(s.encrypted_only, null, t("set.only"));
+  const fixed = (s.file && s.file.settings) || [];     // set by the configuration file
+  host.disabled = fixed.includes("public_host");
+  hide.input.disabled = fixed.includes("hide_job_names");
+  only.input.disabled = fixed.includes("encrypted_only");
   const save = h("button", { class: "btn primary", disabled: readOnly() }, t("common.save"));
-  save.addEventListener("click", () => busy(save, async () => {
-    try { await api("PUT", "/api/settings", { public_host: host.value.trim(), hide_job_names: hide.input.checked }); toast(t("set.saved")); }
-    catch (e) { toast(e.message, true); }
-  }));
+  save.addEventListener("click", async () => {
+    if (only.input.checked && !s.encrypted_only &&
+      !await confirmBox(t("set.only_t"), t(s.own_certificate ? "set.only_q" : "set.only_q_self"), t("set.only_ok"))) return;
+    await busy(save, async () => {
+      try {
+        await api("PUT", "/api/settings", { public_host: host.value.trim(), hide_job_names: hide.input.checked, encrypted_only: only.input.checked });
+        s.encrypted_only = only.input.checked;
+        toast(t("set.saved"));
+      } catch (e) { toast(e.message, true); }
+    });
+  });
   const general = h("div", { class: "card pad" }, h("h2", { style: "margin-bottom:14px" }, t("set.general")),
     field(t("set.host"), host, t("set.host_hint")),
     h("div", { style: "margin-bottom:6px" }, hide.el),
     h("small", { class: "muted", style: "display:block;margin-bottom:16px" }, t("set.hide_hint")),
+    h("div", { style: "margin-bottom:6px" }, only.el),
+    h("small", { class: "muted", style: "display:block;margin-bottom:16px" }, t("set.only_hint")),
     h("div", { class: "row end" }, save));
 
   let pwCard = null;
-  if (s.source === "local") {
+  if (s.source === "local" && !(s.file && s.file.sections.includes("admin"))) {
     const cur = h("input", { type: "password", autocomplete: "current-password" });
     const n1 = h("input", { type: "password", autocomplete: "new-password" });
     const n2 = h("input", { type: "password", autocomplete: "new-password" });
@@ -1502,8 +1527,116 @@ async function pageSettings(main) {
       row(t("set.ad"), s.ldap.enabled ? t("set.ad_on", { url: s.ldap.url, group: s.ldap.group }) : t("set.ad_off"))));
 
   main.replaceChildren(pageHead(t("set.title"), null),
-    h("div", { class: "stack", style: "max-width:760px" }, await clusterCard(row), general, await adCard(), await tlsCard(row),
-      pwCard, backup, diagCard(), info));
+    h("div", { class: "stack", style: "max-width:760px" }, fileCard(s.file), await clusterCard(row), general, await adCard(s.file),
+      await oidcCard(s.file), await tlsCard(row, s.file), pwCard, await tokensCard(), backup, diagCard(), info));
+}
+
+/* The configuration file: what it sets, and what is wrong with it */
+function fileCard(f) {
+  if (!f) return null;
+  return h("div", { class: "card pad" }, h("h2", { style: "margin-bottom:6px" }, t("file.title")),
+    h("p", { class: "muted small", style: "margin:0" }, t("file.text"), " ",
+      h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("configfile"); } }, t("help.link_configfile"))),
+    f.applied ? h("p", { class: "small", style: "margin:10px 0 0" }, t("file.applied", { time: fmtTime(f.applied), n: f.printers })) : null,
+    f.errors.length ? h("div", { class: "note bad", style: "margin-top:10px" }, h("strong", {}, t("file.errors")),
+      h("ul", { style: "margin:6px 0 0;padding-left:20px" }, f.errors.map(e => h("li", {}, e)))) : null);
+}
+
+const fromFile = (f, section) => !!(f && f.sections.includes(section));
+const fileNote = () => h("div", { class: "note info", style: "margin-bottom:12px" }, t("file.section"));
+
+/* Sign-in with OpenID Connect */
+async function oidcCard(file) {
+  let c;
+  try { c = await api("GET", "/api/oidc"); } catch (e) { return h("div", { class: "card pad note bad" }, e.message); }
+  const managed = fromFile(file, "oidc"), ro = managed;
+  const text = (value, ph) => h("input", { type: "text", value: value || "", placeholder: ph || "", disabled: ro, spellcheck: "false", autocomplete: "off" });
+  const issuer = text(c.issuer, "https://auth.firma.local"), client = text(c.client_id, "spoolcenter");
+  const secret = h("input", { type: "password", placeholder: c.client_secret_set ? t("ad.pw_stored") : "", disabled: ro, autocomplete: "new-password" });
+  const group = text(c.admin_group, "druck-admins"), label = text(c.label, "Authelia");
+  const claim = text(c.groups_claim), userClaim = text(c.username_claim), scopes = text(c.scopes);
+  let ca = null;
+  const caFile = h("input", { type: "file", accept: ".pem,.crt,.cer", class: "hidden" });
+  const caNote = h("small", { class: "muted" }, t(c.ca ? "ad.ca_stored" : "oidc.ca_none"));
+  const caBtn = h("button", { class: "btn small", type: "button", disabled: ro, onclick: () => caFile.click() }, t(c.ca ? "ad.ca_replace" : "ad.ca_upload"));
+  caFile.addEventListener("change", async () => {
+    const f = caFile.files[0]; caFile.value = "";
+    if (!f) return;
+    ca = await f.text(); caNote.textContent = t("oidc.ca_chosen", { name: f.name });
+  });
+  const save = h("button", { class: "btn primary", disabled: ro }, t("oidc.save"));
+  save.addEventListener("click", () => busy(save, async () => {
+    try {
+      await api("PUT", "/api/oidc", { issuer: issuer.value.trim(), client_id: client.value.trim(), client_secret: secret.value ? secret.value : null,
+        admin_group: group.value.trim(), label: label.value.trim(), groups_claim: claim.value.trim(), username_claim: userClaim.value.trim(),
+        scopes: scopes.value.trim(), ca_pem: ca });
+      toast(t("oidc.saved")); go("settings");
+    } catch (e) { toast(e.message, true); }
+  }));
+  const del = h("button", { class: "btn danger", disabled: ro || !c.enabled }, t("oidc.off"));
+  del.addEventListener("click", async () => {
+    if (!await confirmBox(t("oidc.off"), t("oidc.off_q"), t("oidc.off"), true)) return;
+    try { await api("DELETE", "/api/oidc"); toast(t("common.done")); go("settings"); } catch (e) { toast(e.message, true); }
+  });
+  return h("div", { class: "card pad", id: "oidc" }, h("details", { class: "fold", open: c.enabled },
+    h("summary", {}, h("h2", { style: "display:inline" }, t("oidc.title")), " ",
+      h("span", { class: "pill " + (c.enabled ? "ok" : "plain") }, t(c.enabled ? "oidc.on" : "oidc.is_off"))),
+    h("p", { class: "muted small" }, t("oidc.text"), " ",
+      h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("oidc"); } }, t("help.link_oidc"))),
+    managed ? fileNote() : null,
+    field(t("oidc.redirect"), h("div", { class: "copyline" }, h("code", {}, c.redirect_uri),
+      h("button", { class: "btn icon small", type: "button", "aria-label": t("oidc.redirect_copy"), onclick: () => copy(c.redirect_uri) }, icon("copy"))), t("oidc.redirect_hint")),
+    field(t("oidc.issuer"), issuer, t("oidc.issuer_hint")),
+    h("div", { class: "grid2" }, field(t("oidc.client"), client), field(t("oidc.secret"), secret, t("oidc.secret_hint"))),
+    h("div", { class: "grid2" }, field(t("oidc.group"), group, t("oidc.group_hint")), field(t("oidc.label"), label, t("oidc.label_hint"))),
+    h("div", { class: "row", style: "gap:10px;align-items:center;margin:6px 0 14px" }, caBtn, caNote, caFile),
+    h("details", { class: "fold", style: "margin-bottom:14px" }, h("summary", {}, t("oidc.more")),
+      h("div", { class: "grid2", style: "margin-top:10px" }, field(t("oidc.claim"), claim), field(t("oidc.user_claim"), userClaim)),
+      field(t("oidc.scopes"), scopes)),
+    h("div", { class: "row" }, save, del)));
+}
+
+/* API tokens for other programs */
+async function tokensCard() {
+  let list;
+  try { list = (await api("GET", "/api/tokens")).tokens; } catch (e) { return h("div", { class: "card pad note bad" }, e.message); }
+  const now = Date.now() / 1000;
+  const rows = list.map(k => h("tr", {}, h("td", {}, k.name),
+    h("td", {}, h("span", { class: "pill " + (k.scope === "admin" ? "warn" : "plain") }, t("tok." + k.scope))),
+    h("td", {}, k.expires ? (k.expires < now ? h("span", { class: "pill bad" }, t("tok.expired")) : fmtTime(k.expires)) : t("tok.never")),
+    h("td", {}, k.last_used ? fmtTime(k.last_used) : t("tok.unused")),
+    h("td", {}, k.from_file ? h("small", { class: "muted" }, t("tok.file")) :
+      h("button", { class: "btn small danger", onclick: async () => {
+        if (!await confirmBox(t("tok.del"), t("tok.del_q", { name: k.name }), t("tok.del"), true)) return;
+        try { await api("DELETE", "/api/tokens/" + k.id); toast(t("msg.deleted")); go("settings"); } catch (e) { toast(e.message, true); }
+      } }, t("tok.del")))));
+  const create = () => {
+    const name = h("input", { type: "text", maxlength: "40", placeholder: "havora", autocomplete: "off", spellcheck: "false" });
+    const scope = select([["read", t("tok.read_long")], ["admin", t("tok.admin_long")]], "read");
+    const days = select([["90", t("tok.days", { n: 90 })], ["365", t("tok.days", { n: 365 })], ["0", t("tok.never")]], "365");
+    const ok = h("button", { class: "btn primary" }, t("tok.create"));
+    const d = dialog(t("tok.new"), [field(t("tok.name"), name, t("tok.name_hint")), field(t("tok.scope"), scope), field(t("tok.expires"), days)],
+      [h("button", { class: "btn", onclick: () => d.close() }, t("common.cancel")), ok]);
+    ok.addEventListener("click", () => busy(ok, async () => {
+      let r;
+      try { r = await api("POST", "/api/tokens", { name: name.value.trim(), scope: scope.value, days: Number(days.value) }); }
+      catch (e) { fieldError(name, e.message); return; }
+      d.close();
+      const shown = dialog(t("tok.created"), [h("p", { style: "margin-top:0" }, t("tok.once")),
+        h("div", { class: "copyline" }, h("code", { style: "word-break:break-all;white-space:normal" }, r.token),
+          h("button", { class: "btn icon small", "aria-label": t("tok.copy"), onclick: () => copy(r.token) }, icon("copy"))),
+        h("p", { class: "small muted" }, "Authorization: Bearer …")],
+        [h("button", { class: "btn primary", onclick: () => shown.close() }, t("common.ok"))]);
+      shown.addEventListener("close", () => go("settings"));
+    }));
+  };
+  return h("div", { class: "card pad", id: "tokens" }, h("details", { class: "fold", open: list.length > 0 },
+    h("summary", {}, h("h2", { style: "display:inline" }, t("tok.title")), " ", h("span", { class: "pill plain" }, String(list.length))),
+    h("p", { class: "muted small" }, t("tok.text"), " ",
+      h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("api"); } }, t("help.link_api"))),
+    rows.length ? h("div", { class: "tablewrap", style: "margin-bottom:12px" }, h("table", {}, h("thead", {}, h("tr", {},
+      ["tok.name", "tok.scope", "tok.expires", "tok.used"].map(k => h("th", {}, t(k))), h("th", {}, ""))), h("tbody", {}, rows))) : null,
+    h("div", { class: "row" }, h("button", { class: "btn", onclick: create }, icon("plus"), t("tok.new")))));
 }
 
 /* Active Directory: connection (web interface or .env), service account, OUs with printer groups */
@@ -1532,12 +1665,12 @@ function caConfirm(r) {
   });
 }
 
-async function adCard() {
+async function adCard(file) {
   let ad;
   try { ad = await api("GET", "/api/ad"); } catch (e) { return h("div", { class: "card pad note bad" }, e.message); }
   const card = h("div", { class: "card pad" });
   const fromEnv = ad.source === "env";
-  const ro = readOnly() || fromEnv;
+  const ro = readOnly() || fromEnv || fromFile(file, "active_directory");
   const hosts = h("input", { type: "text", value: (ad.hosts || []).join(", "), placeholder: "dc1.firma.local, dc2.firma.local", disabled: ro, spellcheck: "false" });
   const mode = select([["ldaps", t("ad.mode_ldaps")], ["starttls", t("ad.mode_starttls")], ["kerberos", t("ad.mode_kerberos")]], ad.mode || "ldaps");
   mode.disabled = ro;
@@ -1606,6 +1739,7 @@ async function adCard() {
     h("p", { class: "muted small", style: "margin-top:0" }, t("ad.text"), " ",
       h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("ad"); } }, t("ad.manual"))),
     fromEnv ? h("div", { class: "note info" }, t("ad.from_env")) : null,
+    fromFile(file, "active_directory") ? fileNote() : null,
     field(t("ad.hosts"), hosts, t("ad.hosts_hint")),
     h("div", { class: "grid2" }, field(t("ad.mode"), mode, t("ad.mode_hint")), field(t("ad.domain"), domain)),
     field(t("ad.base"), base, t("ad.base_hint")),
@@ -1705,7 +1839,7 @@ function diagCard() {
 }
 
 /* HTTPS certificate of this server (not copied to a redundancy partner: each server has its own key) */
-async function tlsCard(row) {
+async function tlsCard(row, file) {
   const card = (...children) => h("div", { class: "card pad", id: "tls" }, h("h2", { style: "margin-bottom:10px" }, t("tls.title")), ...children);
   let c;
   try { c = await api("GET", "/api/tls"); }
@@ -1762,6 +1896,7 @@ async function tlsCard(row) {
       catch (err) { toast(err.message, true); }
     });
   }
+  if (fromFile(file, "tls")) return card(fileNote(), grid);
   return card(note, grid, form, back ? h("div", { class: "row", style: "margin-top:12px" }, back) : null);
 }
 
@@ -1896,7 +2031,10 @@ const HELP_TOPICS = { redundancy: { de: "redundanz-zwei-server", en: "redundancy
   diagnose: { de: "diagnose", en: "diagnostics" },
   groups: { de: "drucker-nach-ad-gruppen-verteilen", en: "deploying-printers-by-ad-group" },
   ad: { de: "active-directory", en: "active-directory" },
-  gpo: { de: "verteilung-per-gruppenrichtlinie", en: "deployment-by-group-policy" } };
+  gpo: { de: "verteilung-per-gruppenrichtlinie", en: "deployment-by-group-policy" },
+  configfile: { de: "einrichtung-aus-einer-datei", en: "setting-up-from-a-file" },
+  oidc: { de: "anmeldung-mit-openid-connect", en: "sign-in-with-openid-connect" },
+  api: { de: "zugang-für-programme-api-token", en: "access-for-programs-api-tokens" } };
 const HELP_PDF = { de: "SpoolCenter-Handbuch.pdf", en: "SpoolCenter-Manual.pdf" };
 
 function assetVersion() {

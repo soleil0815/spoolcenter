@@ -1,0 +1,10 @@
+#!/bin/sh
+# Spool Center – checks a configuration file without changing anything (POSIX sh)
+#   docker exec spoolcenter spoolcenter-config-check [FILE]     default: CONFIG_FILE
+#   docker run --rm -v ./config:/config:ro --entrypoint spoolcenter-config-check IMAGE /config/spoolcenter.toml
+# Exit code 0: valid.
+set -eu
+FILE="${1:-${CONFIG_FILE:-}}"
+[ -n "$FILE" ] || { echo "usage: spoolcenter-config-check FILE" >&2; exit 2; }
+cd "${APP_DIR:-/opt/spoolcenter}"
+exec python3 -m app.configfile check "$FILE"

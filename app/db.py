@@ -44,6 +44,16 @@ CREATE TABLE IF NOT EXISTS templates (
     name TEXT NOT NULL UNIQUE,
     data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    token_hash TEXT NOT NULL UNIQUE,
+    scope TEXT NOT NULL,
+    from_file INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL,
+    expires INTEGER NOT NULL DEFAULT 0,
+    last_used INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS internal (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -63,6 +73,7 @@ _MIGRATIONS = [
 DEFAULT_SETTINGS: dict[str, Any] = {
     "public_host": "",        # address clients use to reach this server
     "hide_job_names": True,   # hide document names in jobs and log
+    "encrypted_only": False,  # printing only over https:// / ipps (see main.write_print_conf)
     "group_ous": [],          # OUs (DNs) with the AD groups for printers; [] = the whole domain
 }
 

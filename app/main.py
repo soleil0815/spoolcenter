@@ -13,21 +13,24 @@ import secrets
 import shutil
 import socket
 import ssl
+import sys
 import threading
 import time
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import addir, cluster, config, device, diagnose, gpo, hostnames, ipp, macscript, tls, winscript
+from . import (addir, cluster, config, configfile, device, diagnose, gpo, hostnames, ipp, macscript, oidc, tls,
+               winscript)
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, search_drivers
 from .db import Database
@@ -40,6 +43,7 @@ CFG = config.load()
 DB = Database(os.path.join(CFG.data_dir, "spoolcenter.db"))
 AUTH = Auth(DB, CFG)
 CUPS = Cups(CFG.cups_socket)
+OIDC = oidc.Flows()
 
 
 def _sync_interval() -> int:
@@ -57,12 +61,17 @@ SYNC = cluster.SyncStatus()
 MIRROR_LOCK = threading.Lock()
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 COOKIE = "sc_session"
+OIDC_COOKIE = "sc_oidc"
 
 # --- polling supply levels in the background ---------------------------------
 
 _markers: dict[str, dict[str, Any]] = {}
 _markers_lock = threading.Lock()
 _stop = threading.Event()
+
+
+# The configuration file (CONFIG_FILE), read and checked by the start script; "" = none
+FILE = configfile.Applier(sys.modules[__name__], os.environ.get("SPOOLCENTER_CONFIG", ""))
 
 
 def refresh_markers(names: list[str] | None = None) -> None:
@@ -144,6 +153,8 @@ def _complete_device_ids() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    write_print_conf()
+    FILE.start()
     code = AUTH.ensure_setup_code()
     if code:
         log.warning("=" * 60)
@@ -279,7 +290,25 @@ def require_json(request: Request) -> None:
         raise AppError("json_required", status=415)
 
 
+def token_session(request: Request) -> Session | None:
+    """The API token of a request, None without an Authorization header. A browser never adds that header
+    by itself, so no other web page can use a token: neither origin nor CSRF token are needed."""
+    header = request.headers.get("authorization", "")
+    if not header:
+        return None
+    scheme, _, value = header.partition(" ")
+    s = AUTH.token_session(value.strip()) if scheme.lower() == "bearer" else None
+    if not s:
+        raise AppError("token_invalid", status=401)
+    if s.read_only and request.method not in ("GET", "HEAD"):
+        raise AppError("token_read_only", status=403)
+    return s
+
+
 def session(request: Request) -> Session:
+    t = token_session(request)
+    if t:
+        return t
     s = AUTH.get_session(request.cookies.get(COOKIE))
     if not s:
         raise AppError("login_required", status=401)
@@ -287,6 +316,13 @@ def session(request: Request) -> Session:
         check_origin(request)
         if not hmac.compare_digest(request.headers.get("x-csrf-token", "").encode(), s.csrf.encode()):
             raise AppError("csrf", status=403)
+    return s
+
+
+def person(s: Session = Depends(session)) -> Session:
+    """Somebody at the web interface: a token must not create tokens or change how people sign in."""
+    if s.source == "token":
+        raise AppError("token_not_here", status=403)
     return s
 
 
@@ -382,12 +418,14 @@ def state(request: Request) -> dict[str, Any]:
     s = AUTH.get_session(request.cookies.get(COOKIE))
     return {
         "version": config.VERSION,
-        "setup_required": AUTH.setup_required(),
+        # signing in with OpenID Connect works without a local admin
+        "setup_required": AUTH.setup_required() and not AUTH.oidc_conf(),
         "authenticated": bool(s),
         "user": s.username if s else None,
         "source": s.source if s else None,
         "csrf": s.csrf if s else None,
         "ldap": ad_conf().login_enabled,
+        "oidc": {"label": (AUTH.oidc_conf() or {}).get("label", "")} if AUTH.oidc_conf() else None,
         "license": "AGPL-3.0-or-later",
         "source_url": CFG.source_url,
         "cluster": _cluster_brief() if s else None,
@@ -455,6 +493,7 @@ def logout(request: Request, s: Session = Depends(session)) -> JSONResponse:
 def change_password(body: PasswordIn, request: Request, s: Session = Depends(session)) -> dict:
     if s.source != "local":
         raise AppError("password_ad")
+    FILE.free("admin")
     ip = client_ip(request)
     wait = AUTH.limiter.attempt(f"pw:{ip}")
     if wait:
@@ -463,6 +502,136 @@ def change_password(body: PasswordIn, request: Request, s: Session = Depends(ses
     AUTH.limiter.success(f"pw:{ip}")
     AUTH.destroy_other_sessions(request.cookies.get(COOKIE, ""))
     log.info("Password changed for %s", s.username)
+    return {"ok": True}
+
+
+# --- OpenID Connect ------------------------------------------------------------------
+
+def _own_url(request: Request) -> str:
+    """https://name:port as the browser sees this server (the provider only accepts registered ones)."""
+    host = (request.headers.get("x-forwarded-host") if CFG.trust_proxy else None) or request.headers.get("host", "")
+    if not re.fullmatch(r"(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?", host):
+        raise AppError("oidc_url_invalid")
+    return f"{'https' if is_https(request) else 'http'}://{host}"
+
+
+def _redirect_uri(request: Request) -> str:
+    return _own_url(request) + "/api/oidc/callback"
+
+
+# Errors the sign-in page may show after coming back from the provider (nothing else is echoed)
+def _oidc_failed(key: str) -> RedirectResponse:
+    r = RedirectResponse("/?signin=" + urllib.parse.quote(key), status_code=303)
+    r.delete_cookie(OIDC_COOKIE, path="/api/oidc")
+    return r
+
+
+@app.get("/api/oidc/login", include_in_schema=False)
+def oidc_login(request: Request) -> Response:
+    conf = AUTH.oidc_conf()
+    if not conf:
+        raise AppError("not_found", status=404)
+    try:
+        target, browser = OIDC.start(conf, _redirect_uri(request))
+    except oidc.OidcError as exc:
+        log.warning("OpenID Connect: %s %s", exc, exc.detail)
+        return _oidc_failed(exc.key)
+    r = RedirectResponse(target, status_code=303)
+    # "lax": the browser comes back from another site; the session cookie itself stays "strict"
+    r.set_cookie(OIDC_COOKIE, browser, httponly=True, samesite="lax", secure=is_https(request),
+                 max_age=oidc.FLOW_SECONDS, path="/api/oidc")
+    return r
+
+
+@app.get("/api/oidc/callback", include_in_schema=False)
+def oidc_callback(request: Request, state: str = "", code: str = "", error: str = "") -> Response:
+    if not AUTH.oidc_conf():
+        raise AppError("not_found", status=404)
+    try:
+        user = OIDC.finish(state[:200], "" if error else code, request.cookies.get(OIDC_COOKIE, "")[:200])
+    except oidc.OidcError as exc:
+        log.warning("OpenID Connect sign-in from %s refused: %s %s", client_ip(request), exc, exc.detail)
+        return _oidc_failed(exc.key)
+    log.info("Login %s (oidc) from %s", user, client_ip(request))
+    token, _ = AUTH.create_session(user, "oidc")
+    r = RedirectResponse("/", status_code=303)
+    r.delete_cookie(OIDC_COOKIE, path="/api/oidc")
+    _set_cookie(r, request, token)
+    return r
+
+
+def _oidc_view(request: Request) -> dict[str, Any]:
+    return {**oidc.public(AUTH.oidc_conf()), "redirect_uri": _redirect_uri(request), "https": is_https(request)}
+
+
+@app.get("/api/oidc")
+def get_oidc(request: Request, s: Session = Depends(session)) -> dict:
+    return _oidc_view(request)
+
+
+class OidcIn(BaseModel):
+    issuer: str = Field(max_length=500)
+    client_id: str = Field(max_length=255)
+    client_secret: str | None = Field(default=None, max_length=1000)   # None = keep the stored one
+    admin_group: str = Field(max_length=500)
+    groups_claim: str = Field(default="", max_length=100)
+    username_claim: str = Field(default="", max_length=100)
+    scopes: str = Field(default="", max_length=500)
+    label: str = Field(default="", max_length=40)
+    ca_pem: str | None = Field(default=None, max_length=200_000)       # None = keep the stored one
+
+
+@app.put("/api/oidc")
+def put_oidc(body: OidcIn, request: Request, s: Session = Depends(person)) -> dict:
+    """Stored only if the provider answers: a typo must not end in a sign-in button that goes nowhere."""
+    FILE.free("oidc")
+    old = AUTH.oidc_conf() or {}
+    data = body.model_dump()
+    if data["ca_pem"] is None:
+        data["ca_pem"] = old.get("ca_pem", "")
+    conf = oidc.clean(data, keep_secret=old.get("client_secret", ""))
+    try:
+        oidc.discover(conf)
+    except oidc.OidcError as exc:
+        log.warning("OpenID Connect: %s %s", exc, exc.detail)
+        raise
+    DB.set_internal("oidc", conf)
+    log.info("%s: OpenID Connect set up (%s)", s.username, conf["issuer"])
+    return _oidc_view(request)
+
+
+@app.delete("/api/oidc")
+def delete_oidc(request: Request, s: Session = Depends(person)) -> dict:
+    FILE.free("oidc")
+    DB.set_internal("oidc", None)
+    log.info("%s: OpenID Connect switched off", s.username)
+    return _oidc_view(request)
+
+
+# --- API tokens ------------------------------------------------------------------------
+
+class TokenIn(BaseModel):
+    name: str = Field(max_length=40)
+    scope: str = Field(max_length=10)
+    days: int = Field(default=0, ge=0, le=3650)    # 0 = does not expire
+
+
+@app.get("/api/tokens")
+def list_tokens(s: Session = Depends(person)) -> dict:
+    return {"tokens": AUTH.tokens()}
+
+
+@app.post("/api/tokens")
+def create_token(body: TokenIn, s: Session = Depends(person)) -> dict:
+    token = AUTH.create_token(body.name, body.scope, body.days)
+    log.info("%s: API token %s created (%s)", s.username, body.name.strip(), body.scope)
+    return {"token": token}
+
+
+@app.delete("/api/tokens/{tid}")
+def delete_token(tid: int, s: Session = Depends(person)) -> dict:
+    name = AUTH.delete_token(tid)
+    log.info("%s: API token %s deleted", s.username, name)
     return {"ok": True}
 
 
@@ -524,7 +693,7 @@ def queue_defaults(name: str) -> dict[str, str]:
 
 
 def _enrich(printers: list[dict[str, Any]], request: Request) -> list[dict[str, Any]]:
-    host = public_host(request)
+    host, only_tls = public_host(request), encrypted_only()
     with _markers_lock:
         cache = dict(_markers)
     for p in printers:
@@ -540,7 +709,8 @@ def _enrich(printers: list[dict[str, Any]], request: Request) -> list[dict[str, 
             p["model"] = ""  # only the driver's name is known, shown separately
         elif p["driver"] == "model":
             p["model"] = model_from_driver(p["model"])
-        p["client_url"] = winscript.client_url(host, CFG.cups_port, p["name"])
+        p["client_url"] = winscript.client_url(host, CFG.cups_port, p["name"], only_tls)
+        p["managed"] = p["name"] in FILE.printers
         p["groups"] = DB.queue_groups(p["name"])
         p["device"] = cache.get(p["name"])
         p["defaults"] = {} if p["driver"] == "raw" else queue_defaults(p["name"])
@@ -558,7 +728,8 @@ def _find(name: str) -> dict[str, Any]:
 def list_printers(request: Request, s: Session = Depends(session)) -> dict:
     printers = CUPS.printers()
     return {"printers": _enrich(printers, request), "public_host": public_host(request),
-            "cups_port": CFG.cups_port, "ad_directory": ad_conf().directory_enabled}
+            "cups_port": CFG.cups_port, "ad_directory": ad_conf().directory_enabled,
+            "encrypted_only": encrypted_only()}
 
 
 class ProbeIn(BaseModel):
@@ -652,6 +823,8 @@ def _clean_defaults(d: dict[str, str], driver: str = "") -> dict[str, str]:
 def add_printer(body: PrinterIn, s: Session = Depends(writable)) -> dict:
     if body.driver not in DRIVERS:
         raise AppError("driver_unknown")
+    if FILE.exact:
+        raise AppError("managed", status=409)    # the next look at the file would remove it again
     groups = clean_groups(body.groups)   # before anything is created
     uri = build_uri(body.host, body.kind, body.port, body.path, body.tls)
     ppd = body.ppd if body.driver == "model" else ""
@@ -681,6 +854,7 @@ class PrinterUpdate(BaseModel):
 @app.put("/api/printers/{name}")
 def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(writable)) -> dict:
     current = _find(name)
+    FILE.free_printer(name)
     CUPS.check_defaults(body.defaults)  # before anything changes: a bad value must not leave half a change
     groups = clean_groups(body.groups) if body.groups is not None else None
     new_name = body.name.strip() or name
@@ -784,6 +958,7 @@ class SharedIn(BaseModel):
 @app.post("/api/printers/{name}/shared")
 def set_shared(name: str, body: SharedIn, s: Session = Depends(writable)) -> dict:
     _find(name)
+    FILE.free_printer(name)
     CUPS.set_shared(name, body.shared)
     config_changed()
     log.info("%s: %s %s", s.username, name, "shared" if body.shared else "unshared")
@@ -793,6 +968,7 @@ def set_shared(name: str, body: SharedIn, s: Session = Depends(writable)) -> dic
 @app.delete("/api/printers/{name}")
 def delete_printer(name: str, s: Session = Depends(writable)) -> dict:
     _find(name)
+    FILE.free_printer(name)
     CUPS.delete(name)
     DB.delete_queue(name)
     DB.remove_from_templates(name)
@@ -902,6 +1078,30 @@ def log_csv(request: Request, s: Session = Depends(session)) -> Response:
 class SettingsIn(BaseModel):
     public_host: str = Field(default="", max_length=255)
     hide_job_names: bool = True
+    encrypted_only: bool | None = None    # None = keep (programs written for an older version)
+
+
+def encrypted_only() -> bool:
+    return DB.get_settings().get("encrypted_only") is True
+
+
+def write_print_conf() -> None:
+    """Tells the start script, which owns the CUPS configuration, whether clients have to encrypt."""
+    path = os.path.join(CFG.data_dir, "print.conf")
+    text = "ENCRYPTION=required\n" if encrypted_only() else ""
+    try:
+        with open(path, encoding="ascii") as f:
+            have = f.read()
+    except OSError:
+        have = ""
+    if text == have:
+        return
+    if text:
+        with open(path + ".tmp", "w", encoding="ascii") as f:
+            f.write(text)
+        os.replace(path + ".tmp", path)
+    else:
+        os.remove(path)
 
 
 @app.get("/api/settings")
@@ -911,7 +1111,8 @@ def get_settings(request: Request, s: Session = Depends(session)) -> dict:
             "cups_port": CFG.cups_port, "web_port": CFG.web_port, "version": config.VERSION,
             "ldap": {"enabled": ad_conf().login_enabled, "url": ", ".join(ad_conf().hosts),
                      "group": ad_conf().admin_group},
-            "poll_interval": CFG.poll_interval, "source": s.source}
+            "poll_interval": CFG.poll_interval, "source": s.source, "file": FILE.view(),
+            "own_certificate": bool(tls.CERTS and tls.CERTS.own)}
 
 
 # --- Active Directory: connection (web interface or .env), OUs with printer groups, group search ---
@@ -957,6 +1158,7 @@ def _store_ad(data: dict[str, Any] | None) -> None:
 def put_ad(body: AdIn, s: Session = Depends(writable)) -> dict:
     if CFG.ldap_url:
         raise AppError("ad_env", status=409)
+    FILE.free("active_directory")
     old = DB.get_internal("ad") if isinstance(DB.get_internal("ad"), dict) else {}
     data = addir.clean(body.model_dump(), keep_password=str(old.get("bind_password") or ""))
     _store_ad(data)
@@ -968,6 +1170,7 @@ def put_ad(body: AdIn, s: Session = Depends(writable)) -> dict:
 def delete_ad(s: Session = Depends(writable)) -> dict:
     if CFG.ldap_url:
         raise AppError("ad_env", status=409)
+    FILE.free("active_directory")
     _store_ad(None)
     try:
         os.remove(os.path.join(CFG.data_dir, "ad-ca.pem"))
@@ -986,8 +1189,15 @@ def put_ad_ca(body: AdCaIn, s: Session = Depends(writable)) -> dict:
     """Certificate of the own certificate authority, to check the domain controllers' certificates."""
     if CFG.ldap_url:
         raise AppError("ad_env", status=409)
-    pem = body.pem.strip()
-    blocks = re.findall(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----", pem)
+    FILE.free("active_directory")
+    _write_ad_ca(_ca_blocks(body.pem))
+    _store_ad(DB.get_internal("ad") if isinstance(DB.get_internal("ad"), dict) and DB.get_internal("ad").get("hosts") else None)
+    log.info("%s: certificate authority for the Active Directory stored", s.username)
+    return _ad_view()
+
+
+def _ca_blocks(pem: str) -> str:
+    blocks = re.findall(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----", pem or "")
     if not blocks or len(blocks) > 20:
         raise AppError("ad_ca_invalid")
     text = "\n".join(blocks) + "\n"
@@ -995,14 +1205,15 @@ def put_ad_ca(body: AdCaIn, s: Session = Depends(writable)) -> dict:
         ssl.create_default_context(cadata=text)
     except (ssl.SSLError, ValueError) as exc:
         raise AppError("ad_ca_invalid") from exc
+    return text
+
+
+def _write_ad_ca(text: str) -> None:
     path = os.path.join(CFG.data_dir, "ad-ca.pem")
     with open(path + ".tmp", "w", encoding="ascii") as f:
         f.write(text)
     os.chmod(path + ".tmp", 0o644)
     os.replace(path + ".tmp", path)
-    _store_ad(DB.get_internal("ad") if isinstance(DB.get_internal("ad"), dict) and DB.get_internal("ad").get("hosts") else None)
-    log.info("%s: certificate authority for the Active Directory stored", s.username)
-    return _ad_view()
 
 
 class AdFetchIn(BaseModel):
@@ -1065,6 +1276,7 @@ def _clean_ous(ous: list[Any], strict: bool = True) -> list[str]:
 
 @app.put("/api/ad/ous")
 def put_group_ous(body: GroupOusIn, s: Session = Depends(writable)) -> dict:
+    FILE.free_settings({"group_ous": _clean_ous(body.ous)})
     ous = _clean_ous(body.ous)
     DB.set_setting("group_ous", ous)
     config_changed()
@@ -1095,6 +1307,7 @@ def tls_status(s: Session = Depends(session)) -> dict:
 
 @app.post("/api/tls")
 def tls_install(body: TlsIn, s: Session = Depends(session)) -> dict:
+    FILE.free("tls")
     info = _certs().install(body.cert, body.key, body.password)
     log.info("%s: own HTTPS certificate stored (%s, valid until %s)", s.username, info.get("subject", ""),
              info.get("not_after", ""))
@@ -1103,6 +1316,7 @@ def tls_install(body: TlsIn, s: Session = Depends(session)) -> dict:
 
 @app.delete("/api/tls")
 def tls_remove(s: Session = Depends(session)) -> dict:
+    FILE.free("tls")
     info = _certs().remove_own()
     log.info("%s: HTTPS back to a self-signed certificate", s.username)
     return {"https": True, **info}
@@ -1113,8 +1327,14 @@ def put_settings(body: SettingsIn, s: Session = Depends(writable)) -> dict:
     host = body.public_host.strip()
     if host:
         host = device.normalize_host(host)
+    only = encrypted_only() if body.encrypted_only is None else body.encrypted_only
+    FILE.free_settings({"public_host": host, "hide_job_names": body.hide_job_names, "encrypted_only": only})
     DB.set_setting("public_host", host)
     DB.set_setting("hide_job_names", body.hide_job_names)
+    if only != encrypted_only():
+        DB.set_setting("encrypted_only", only)
+        log.info("%s: printing %s", s.username, "only encrypted" if only else "also without encryption")
+        write_print_conf()
     config_changed()
     log.info("%s: settings changed", s.username)
     return {"ok": True}
@@ -1134,6 +1354,7 @@ def deploy_printers() -> JSONResponse:
         out.append({"queue": p["name"], "display": p["display"], "location": p["location"],
                     "generation": DB.queue_generation(p["name"]), "groups": DB.queue_groups(p["name"])})
     body = {"format": "spoolcenter-printers", "version": 1, "agent_version": gpo.AGENT_VERSION,
+            "encrypted_only": encrypted_only(),
             "printers": sorted(out, key=lambda x: x["queue"].lower())}
     return JSONResponse(body, headers={"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"})
 
@@ -1163,6 +1384,7 @@ class ScriptIn(BaseModel):
 def make_script(body: ScriptIn, request: Request, s: Session = Depends(session)) -> dict:
     printers = {p["name"]: p for p in CUPS.printers()}
     host = public_host(request)
+    use_tls = body.tls or encrypted_only()
     lg = lang(request)
     chosen = []
     seen: dict[str, str] = {}
@@ -1175,7 +1397,7 @@ def make_script(body: ScriptIn, request: Request, s: Session = Depends(session))
         other = seen.setdefault(p["display"].lower(), name)
         if other != name:
             raise AppError("display_duplicate", display=p["display"], first=other, second=name)
-        chosen.append({"name": p["display"], "url": winscript.client_url(host, CFG.cups_port, name, body.tls),
+        chosen.append({"name": p["display"], "url": winscript.client_url(host, CFG.cups_port, name, use_tls),
                        "location": p["location"], "shared": p["shared"],
                        "generation": DB.queue_generation(name), "groups": DB.queue_groups(name)})
     if not chosen:
@@ -1197,6 +1419,7 @@ def make_mac_script(body: ScriptIn, request: Request, s: Session = Depends(sessi
     """Shell script that sets the printers up on Macs (see macscript.py)."""
     printers = {p["name"]: p for p in CUPS.printers()}
     host = public_host(request)
+    use_tls = body.tls or encrypted_only()
     chosen, raw = [], []
     for name in dict.fromkeys(body.printers):
         p = printers.get(name)
@@ -1208,7 +1431,7 @@ def make_mac_script(body: ScriptIn, request: Request, s: Session = Depends(sessi
             raw.append(p["display"])
             continue
         chosen.append({"queue": name, "display": p["display"], "location": p["location"], "shared": p["shared"],
-                       "url": macscript.client_url(host, CFG.cups_port, name, body.tls),
+                       "url": macscript.client_url(host, CFG.cups_port, name, use_tls),
                        "generation": DB.queue_generation(name), "groups": DB.queue_groups(name)})
     if not chosen:
         raise AppError("mac_raw_only" if raw else "pick_printer")
@@ -1452,6 +1675,9 @@ def _uri_parts(uri: str) -> tuple[str, str, int, str, bool]:
 def _apply_settings(st: dict[str, Any]) -> None:
     if isinstance(st.get("hide_job_names"), bool):
         DB.set_setting("hide_job_names", st["hide_job_names"])
+    if isinstance(st.get("encrypted_only"), bool) and st["encrypted_only"] != encrypted_only():
+        DB.set_setting("encrypted_only", st["encrypted_only"])
+        write_print_conf()
     if isinstance(st.get("group_ous"), list):
         ous = _clean_ous(st["group_ous"], strict=False)
         if ous != DB.get_settings().get("group_ous"):
@@ -1507,6 +1733,7 @@ def restore(body: RestoreIn, request: Request, s: Session = Depends(writable)) -
                 known.add(tname.lower())  # a backup naming a template twice keeps the first
     finally:
         config_changed()  # the printers created so far count even if something above failed
+        FILE.kick()       # what the configuration file sets wins over the backup
     threading.Thread(target=refresh_markers, daemon=True).start()   # status of the new queues
     log.info("%s: backup restored (%d printers)", s.username, len(body.printers))
     return {"report": report}

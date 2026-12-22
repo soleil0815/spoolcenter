@@ -6,6 +6,19 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- **Group Policy agent (version 4) and Windows script:** when a printer gets a new address (for example after switching
+  on "Encrypted"), Windows 11 could report "The specified printer already exists" and name the new printer
+  "QUEUE @ SERVER". Such a printer now gets its right name. The computer also checks first whether it can use the new
+  address; if not (e.g. a certificate it does not trust), the working printer stays and the log says why. If renewing
+  fails all the same, the old printer comes back. **Replace the agent on the share** with the one from Deployment.
+- **Only encrypted printing (IPPS)**, off by default: the printing port then refuses connections without encryption;
+  scripts and the agent use https:// by themselves.
+- **Setting up from a file** (`CONFIG_FILE`, TOML or JSON): settings, admin, certificate, Active Directory, OpenID
+  Connect, API tokens and printers. Changes are taken over without a restart, mistakes change nothing;
+  `spoolcenter-config-check` checks a file beforehand. Template: `spoolcenter.example.toml`.
+- **Sign-in with OpenID Connect** (Authelia, Keycloak, Entra ID …) for members of an admin group, with PKCE.
+- **API tokens** for other programs, with the right to read or to manage.
+
 - **Printers** shows the printer model for every printer: if the device does not tell it, it is taken from its
   model driver (e.g. "HP LaserJet 1320 Series"). **Edit** has a field **Printer model** for every printer,
   whatever its driver; it can be changed by hand, and empty means automatic again. The search field for

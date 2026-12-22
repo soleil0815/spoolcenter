@@ -61,11 +61,12 @@ ENV_SHOW = {
     "SPOOLCENTER_VERSION", "TZ", "CLUSTER_SYNC_INTERVAL", "APP_USER", "SPOOLCENTER_DATA",
     "SPOOLCENTER_DATA_ROOT", "CUPS_SOCKET", "SPOOLCENTER_RUN", "CLUSTER_STATE_FILE", "CLUSTER_CAPS_FILE",
     "APP_DIR", "TEMPLATES", "AVAHI_CONF", "SPOOLCENTER_START_LOG", "LANG",
+    "CONFIG_FILE", "SPOOLCENTER_CONFIG",
 }
 ENV_ANON = {"ALLOW_FROM", "LDAP_URL", "LDAP_DOMAIN", "LDAP_BASE_DN", "LDAP_ADMIN_GROUP", "LDAP_CA_FILE",
             "SOURCE_URL", "LDAP_BIND_USER"}
 ENV_MASK = {"CLUSTER_PEER", "CLUSTER_KEY", "CLUSTER_VIP", "LDAP_BIND_PASSWORD"}   # only whether they are set
-SETTINGS_SHOW = {"hide_job_names"}
+SETTINGS_SHOW = {"hide_job_names", "encrypted_only"}
 SETTINGS_ANON = {"public_host"}
 SETTINGS_COUNT = {"group_ous"}   # only how many
 
@@ -87,6 +88,12 @@ TEXTS: dict[str, tuple[str, str]] = {
                   "up (\"The printer already exists\"). Read the printer again.",
                   "{printer}: Der Gerätekennung fehlen Hersteller oder Modell – Windows kann den Drucker "
                   "nicht einrichten („Der angegebene Drucker ist bereits vorhanden“). Drucker neu einlesen."),
+    "only_self_signed": ("Only encrypted printing is on, but the server has no own certificate: Windows computers do "
+                         "not trust it and cannot print (Settings → HTTPS certificate).",
+                         "Nur verschlüsselt drucken ist eingeschaltet, aber der Server hat kein eigenes Zertifikat: "
+                         "Windows-Rechner vertrauen ihm nicht und können nicht drucken (Einstellungen → "
+                         "HTTPS-Zertifikat)."),
+    "config_file": ("Configuration file: {error}", "Konfigurationsdatei: {error}"),
     "raw_queue": ("{printer}: without driver (raw) – no printer description, so no defaults; Windows "
                   "clients may not be able to set it up.",
                   "{printer}: ohne Treiber (raw) – keine Druckerbeschreibung, daher keine Standardwerte; "
@@ -629,7 +636,8 @@ def _auth(m: Any) -> dict[str, Any]:
     return {"local_admin": bool(admin), "active_directory": conf.login_enabled, "ad_source": conf.source,
             "ad_mode": conf.mode if conf.source else "", "ad_service_account": conf.directory_enabled,
             "ad_tls_verify": conf.verify, "ad_ca": bool(conf.ca_file), "ad_dcs": len(conf.hosts),
-            "sessions_24h": int(sessions["n"]) if sessions else 0}
+            "sessions_24h": int(sessions["n"]) if sessions else 0,
+            "oidc": bool(m.AUTH.oidc_conf()), "api_tokens": len(m.AUTH.tokens())}
 
 
 def _storage(m: Any) -> dict[str, Any]:
@@ -787,6 +795,10 @@ def findings(report: dict[str, Any]) -> list[dict[str, Any]]:
             add("tls_expired", "error")
         elif tls.get("own") and tls["days_left"] < 30:
             add("tls_expiring", "warn", days=tls["days_left"])
+        if (report.get("settings") or {}).get("encrypted_only") and tls["https"] and not tls.get("own"):
+            add("only_self_signed", "warn")
+    for e in (report.get("config_file") or {}).get("errors") or []:
+        add("config_file", "error", error=e)
     if isinstance(clus, dict) and clus.get("configured"):
         state = clus.get("local_state")
         if state == "nocap" or (clus.get("enabled") and not clus.get("net_admin")):
@@ -854,6 +866,11 @@ def collect(m: Any, web: bool = True, with_log: bool = True) -> tuple[dict[str, 
         pass
     anon.add("host", m.DB.get_settings().get("public_host", ""))
     try:
+        import urllib.parse
+        anon.add("host", urllib.parse.urlsplit((m.AUTH.oidc_conf() or {}).get("issuer", "")).hostname or "")
+    except Exception:
+        pass
+    try:
         row = m.DB.one("SELECT username FROM admin WHERE id = 1")
         if row:
             anon.add("user", row["username"])
@@ -882,10 +899,11 @@ def collect(m: Any, web: bool = True, with_log: bool = True) -> tuple[dict[str, 
     report["printers"] = _safe(lambda: _printers(m, anon), anon)
     report["jobs"] = _safe(lambda: _jobs(m), anon)
     report["tls"] = _safe(lambda: _tls(m, anon), anon)
+    report["config_file"] = _safe(lambda: m.FILE.view(), anon)
     report["cluster"] = _safe(lambda: _cluster(m, anon, web), anon)
     report["auth"] = _safe(lambda: _auth(m), anon)
     report["setup_open"] = isinstance(report["auth"], dict) and report["auth"].get("local_admin") is False \
-        and not report["auth"].get("active_directory")
+        and not report["auth"].get("active_directory") and not report["auth"].get("oidc")
     report["database"] = _safe(lambda: _database(m), anon)
     report["templates"] = _safe(lambda: _templates(m, {p["name"] for p in printers_raw}), anon)
     report["storage"] = _safe(lambda: _storage(m), anon)

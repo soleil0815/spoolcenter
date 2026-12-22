@@ -74,7 +74,7 @@ systemctl --user start spoolcenter
 podman logs spoolcenter 2>&1 | grep "setup code"
 ```
 
-- **Port 631:** Normale Benutzer dürfen sonst nur Ports ab 1024 öffnen. Die Einstellung gilt für alle Benutzer des Servers und für alle Ports ab 631.
+- **Port 631:** Normale Benutzer dürfen sonst nur Ports ab 1024 öffnen. Die Einstellung gilt für alle Benutzer des Servers und für alle Ports ab 631. Wer das nicht möchte, setzt `CUPS_PORT` auf einen Port ab 1024 (z. B. 6310) und leitet 631 in der Firewall des Servers dorthin um, z. B. mit nftables: `nft add rule ip nat prerouting tcp dport 631 redirect to :6310` (Tabelle `nat` mit Kette `prerouting` vorausgesetzt, auch für `ip6`). Beide Ports müssen offen sein: Bonjour und die Weboberfläche nennen dann 6310. In der Gruppenrichtlinie den **Druckport** passend eintragen.
 - **Einstellungen:** in der Datei `spoolcenter.container` unter `[Container]` als Zeilen wie `Environment=TZ=Europe/Berlin`, mit denselben Namen wie in der `.env`. Danach `systemctl --user daemon-reload` und `systemctl --user restart spoolcenter`.
 - **Updates:** `podman auto-update`, oder täglich von selbst mit `systemctl --user enable --now podman-auto-update.timer`.
 - **Redundanz** geht so nicht: Die gemeinsame Adresse braucht Root an der Netzwerkkarte des Servers. Dafür Docker nehmen.
@@ -270,7 +270,7 @@ Ist der Haken gesetzt, wird die Liste **nicht** verwendet (das Protokoll des Age
 - Drucker, die schon das Skript aus *Verteilung für Windows* eingerichtet hat, **übernimmt** er; andere Drucker mit gleichem Namen fasst er nie an.
 - Protokoll: `%SystemRoot%\Logs\SpoolCenter\agent.log`. Testen ohne Änderungen, in einer PowerShell als Administrator: `powershell -ExecutionPolicy Bypass -File \\firma.local\NETLOGON\SpoolCenter\spoolcenter-agent.ps1 -Check` – zeigt die Richtlinie, die Drucker auf dem Server, die AD-Gruppen des Rechners und was er tun würde. Sofort richtig ausführen: in der Aufgabenplanung unter **Spool Center** die Aufgabe **Printers** mit rechts anklicken → **Ausführen**. Alles wieder entfernen (Drucker des Agenten, Aufgaben, Dateien): `-Uninstall` als Administrator.
 
-**Weitere Einstellungen in Spool-Center-Server:** **Druckport** (meist 631), **Verschlüsselt (IPPS)** – braucht ein Zertifikat, dem die Rechner vertrauen –, **Adresse der Druckerliste**, falls Spool Center nicht unter `http://SERVER:8631` erreichbar ist (z. B. hinter einem Reverse Proxy).
+**Weitere Einstellungen in Spool-Center-Server:** **Druckport** (meist 631), **Verschlüsselt (IPPS)** – braucht ein Zertifikat, dem die Rechner vertrauen; der Agent prüft das ab Version 4 vor dem Umstellen und lässt den alten Drucker sonst stehen –, **Adresse der Druckerliste**, falls Spool Center nicht unter `http://SERVER:8631` erreichbar ist (z. B. hinter einem Reverse Proxy).
 
 **Die Druckerliste** ist ohne Anmeldung und auch über unverschlüsseltes HTTP abrufbar, damit die Rechner sie auch mit einem selbst signierten Zertifikat lesen. Sie enthält nur freigegebene Drucker – dieselben, die CUPS ohnehin im Netz zeigt – und deren AD-Gruppen. Die Adresse eines Druckers baut der Agent aus der Richtlinie zusammen, die Liste kann ihn also nicht auf einen fremden Server umleiten. Über diese unverschlüsselte Verbindung beantwortet Spool Center nichts anderes.
 
@@ -313,6 +313,8 @@ Das Skript nicht von einer Freigabe starten: Als SYSTEM kommt ein Rechner, der n
 
 **Dokumentnamen in Aufträgen und Protokoll ausblenden:** blendet Dokumentnamen in Aufträgen und Protokoll aus (Standard: an).
 
+**Nur verschlüsselt drucken (IPPS):** Standard ist aus – Rechner dürfen mit oder ohne Verschlüsselung drucken. Eingeschaltet weist der Druckport 631 alles Unverschlüsselte ab. So gehst du vor: Zuerst ein eigenes Zertifikat hinterlegen, dem die Rechner vertrauen (*HTTPS-Zertifikat*). Dann den Schalter einschalten. Rechner mit dem Gruppenrichtlinien-Agenten ab Version 4 stellen sich beim nächsten Lauf selbst um; bis dahin drucken sie nicht. Für ältere Agenten in der Richtlinie **Verschlüsselt (IPPS)** einschalten, Skripte für Windows und Mac neu erzeugen und verteilen. iPhones, iPads und Macs, die den Drucker über Bonjour gefunden haben, drucken ohnehin verschlüsselt.
+
 **Lokales Admin-Passwort:** Das lokale Admin-Konto gibt es immer, auch mit Active Directory – als Notfallzugang. Nach einer Passwortänderung werden alle anderen Sitzungen abgemeldet.
 
 **HTTPS-Zertifikat:** siehe unten. **Sicherung** und **Redundanz** haben eigene Kapitel. Unter **System** stehen Version, Ports, Abfrageintervall und der Zustand von Active Directory.
@@ -330,6 +332,7 @@ Das Skript nicht von einer Freigabe starten: Als SYSTEM kommt ein Rechner, der n
 | `POLL_INTERVAL` | 300 | Abfrage der Füllstände in Sekunden |
 | `WEB_HTTPS` | true | HTTPS auf dem Webport; `false` nur hinter einem Reverse Proxy, der TLS macht |
 | `TRUST_PROXY` | false | hinter einem Reverse Proxy auf `true` setzen |
+| `CONFIG_FILE` | leer | Konfigurationsdatei, siehe *Einrichtung aus einer Datei* |
 | `LDAP_*` | leer | Active Directory, siehe unten |
 
 ## HTTPS-Zertifikat
@@ -406,6 +409,60 @@ LDAP_BIND_PASSWORD=…
 ```
 
 Ohne Zertifikat: `LDAP_URL=ldap://dc1.firma.local` und `LDAP_KERBEROS=true`. Mit StartTLS: `LDAP_STARTTLS=true`. Eigene Zertifizierungsstelle: CA-Datei nach `data/` legen und `LDAP_CA_FILE=/data/firma-ca.pem` setzen. Unverschlüsseltes `ldap://` ohne StartTLS oder Kerberos lehnt Spool Center ab.
+
+## Einrichtung aus einer Datei
+
+Statt alles anzuklicken, kannst du Spool Center auch aus einer Datei einrichten – praktisch, wenn ein anderes System (Ansible, eine Serverlösung) den Druckserver aufsetzt. Du brauchst das nicht: Ohne die Einstellung `CONFIG_FILE` ändert sich nichts.
+
+1. Die Vorlage [`spoolcenter.example.toml`](https://github.com/soleil0815/spoolcenter/blob/main/spoolcenter.example.toml) als `config/spoolcenter.toml` neben die `docker-compose.yml` legen und anpassen. JSON geht genauso (`.json`).
+2. In der `docker-compose.yml` unter `volumes` die Zeile `- ./config:/config:ro` ergänzen und in der `.env` `CONFIG_FILE=/config/spoolcenter.toml` eintragen.
+3. `docker compose up -d`. Unter **Einstellungen** erscheint oben die Karte **Konfigurationsdatei** – mit dem Zeitpunkt der letzten Übernahme und allen Fehlern.
+
+**Was die Datei kann:** Einstellungen, lokaler Admin, HTTPS-Zertifikat, Active Directory, OpenID Connect, API-Token und Drucker. Ein Abschnitt, der fehlt, bleibt, wie er ist, und lässt sich weiter in der Oberfläche ändern. Was in der Datei steht, ist in der Oberfläche gesperrt. Anhalten, Fortsetzen und Testseite gehen immer.
+
+**Drucker:** Neue legt Spool Center an, vorhandene mit gleichem Warteschlangennamen passt es an. Drucker, die nicht in der Datei stehen, bleiben – außer mit `remove_unlisted_printers = true`, dann werden sie gelöscht. Ist ein treiberloser Drucker beim Anlegen ausgeschaltet, versucht es Spool Center jede Minute wieder.
+
+**Passwörter** stehen nie in der Datei, sondern in eigenen Dateien, auf die sie zeigt (`password_file`, `client_secret_file` …), z. B. Docker- oder Podman-Secrets. Sie dürfen root gehören.
+
+**Änderungen** an der Datei oder an einem Secret übernimmt Spool Center innerhalb weniger Sekunden ohne Neustart. Ist die Datei fehlerhaft, ändert sich gar nichts: Gedruckt wird mit dem letzten gültigen Stand weiter, der Fehler steht im Containerprotokoll und in den Einstellungen. Vorher prüfen: `docker exec spoolcenter spoolcenter-config-check /config/spoolcenter.toml`.
+
+**Abschnitt entfernt:** Was er gesetzt hat, bleibt bestehen und wird wieder änderbar. Nur API-Token aus der Datei gelten dann nicht mehr. **Redundanz:** dieselbe Datei auf beiden Servern hinterlegen; Einstellungen, Active Directory und Drucker übernimmt nur der aktive.
+
+## Anmeldung mit OpenID Connect
+
+Gibt es bei euch eine zentrale Anmeldung (Authelia, Keycloak, Entra ID …), können sich Admins damit an Spool Center anmelden. Der lokale Admin bleibt als Notzugang.
+
+1. **Einstellungen → Anmeldung mit OpenID Connect** öffnen und die **Rückkehr-Adresse** kopieren.
+2. Beim Anmeldedienst einen Client anlegen: Typ vertraulich mit Geheimnis (oder öffentlich mit PKCE), Ablauf „Authorization Code“, die Rückkehr-Adresse genau so eintragen, Scopes `openid profile email groups`.
+3. In Spool Center Adresse, Client-ID, Geheimnis und **Admin-Gruppe** eintragen, **Prüfen und speichern**. Auf der Anmeldeseite steht danach eine zweite Schaltfläche.
+
+- **Nur die Admin-Gruppe darf hinein.** Ohne sie lässt sich die Anmeldung nicht einschalten, sonst käme jeder hinein, den der Dienst kennt.
+- **Rückkehr-Adresse:** Sie richtet sich nach der Adresse im Browser. Wer Spool Center unter mehreren Namen aufruft, trägt sie für jeden Namen ein.
+- **Entra ID** liefert Gruppen als Objekt-ID; diese als Admin-Gruppe eintragen und im App-Token den Gruppen-Claim einschalten. Unter **Weitere Optionen** den Scope `groups` entfernen, den Entra ID nicht kennt.
+- **Eigene Zertifizierungsstelle:** deren Zertifikat (PEM) auf der Karte hinterlegen. Die Verbindung zum Dienst wird immer geprüft.
+- **Abmelden** beendet nur die Sitzung in Spool Center. Eine Sitzung endet spätestens nach 24 Stunden.
+- **Redundanz:** Die Einstellung gilt je Server, also auf beiden eintragen (jeder Server hat seine eigene Rückkehr-Adresse, dazu kommt die gemeinsame).
+
+Geprüft ist das mit einem nachgebauten Dienst in den automatischen Tests, nicht mit jedem der genannten Produkte.
+
+## Zugang für Programme (API-Token)
+
+Programme melden sich mit einem Token an statt mit Benutzername und Passwort: **Einstellungen → API-Token → Neues Token**. Es wird nur einmal angezeigt. **Lesen** darf alles ansehen, **Verwalten** auch ändern – ausgenommen Token und die Anmeldung mit OpenID Connect. Gib Programmen, die nur überwachen, das Recht Lesen.
+
+```sh
+curl --cacert ca.pem -H "Authorization: Bearer sc_…" https://druck.firma.local:8631/api/printers
+```
+
+| Aufruf | Zweck |
+|---|---|
+| `GET /api/printers` | Drucker mit Zustand und Füllständen |
+| `POST /api/printers` | Drucker anlegen |
+| `PUT /api/printers/NAME`, `DELETE /api/printers/NAME` | Drucker ändern, löschen |
+| `GET /api/jobs`, `GET /api/jobs?which=completed` | wartende und erledigte Aufträge |
+| `GET /api/settings`, `PUT /api/settings` | Einstellungen |
+| `GET /api/diagnose` | Diagnose |
+
+Gesendet und geantwortet wird JSON. Im Protokoll steht das Token mit seinem Namen (`token:NAME`). Bis Version 1.0 können sich die Aufrufe ändern; Änderungen stehen im Changelog. Token gelten je Server.
 
 ## Sicherung
 
@@ -568,6 +625,8 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | „Der Drucker liefert nicht alle Angaben für den treiberlosen Betrieb“ | AirPrint in der Weboberfläche des Druckers einschalten (manche Drucker liefern die Angaben nur damit) – oder „PostScript“ bzw. einen Treiber nach Modell wählen. |
 | „Der Drucker antwortet weder per IPP noch per Rohdruck“ | Adresse prüfen, Drucker eingeschaltet? Firewall zwischen Server und Drucker (TCP 631, 9100)? |
 | Windows meldet beim Einrichten „Der angegebene Drucker ist bereits vorhanden“, obwohl es den Drucker nicht gibt | Windows braucht Hersteller und Modell in der Gerätekennung des Druckers; dem allgemeinen PostScript-Treiber fehlen sie. Spool Center ergänzt sie selbst – bei bestehenden Druckern einmal beim ersten Start nach dem Update. Danach das Skript einfach noch einmal laufen lassen. |
+| Agent meldet nach einer Umstellung „Der angegebene Drucker ist bereits vorhanden“, und der Drucker heißt „Name @ Server“ | Windows 11 hat den Drucker angelegt, aber unter eigenem Namen. Der Agent ab Version 4 gibt ihm beim nächsten Lauf den richtigen Namen: das aktuelle Paket unter **Verteilung** herunterladen und `spoolcenter-agent.ps1` in der Freigabe ersetzen. |
+| Agent meldet „NOCH NICHT MOEGLICH“ | Der Rechner kann den Server unter der neuen Adresse nicht verwenden, der Grund steht in Klammern. Bei `https://` meist das Zertifikat: Vertraut der Rechner der Zertifizierungsstelle, und steht der Name aus der Richtlinie im Zertifikat? Der bisherige Drucker bleibt so lange erhalten. |
 | Docker oder Dockhand melden den Container als „ungesund“, obwohl alles läuft | Container, die per Watchtower oder Dockhand mit ihren alten Einstellungen neu erstellt werden, behalten den Gesundheitscheck aus der Zeit vor HTTPS. Spool Center beantwortet ihn wieder; sauberer ist es, den Container einmal neu zu erstellen (`docker compose up -d --force-recreate`), dann gilt der aktuelle Check. |
 | Windows-Skript richtet nichts ein | Als Computer-Startskript bzw. im Systemkontext ausführen. Protokoll unter `%ProgramData%\SpoolCenter\` ansehen. |
 | Agent der Gruppenrichtlinie richtet nichts ein | Läuft er unter Computerkonfiguration als SYSTEM? Bei der sofortigen Aufgabe muss `NT-AUTORITÄT\SYSTEM` als Benutzerkonto stehen, nicht `%LogonUser%`. Laptop im Akkubetrieb: Bedingung „nur im Netzbetrieb“ ausschalten. Serveradresse in der Richtlinie prüfen. Dann `gpupdate /force` und den Agenten mit `-Check` starten. Protokoll: `%SystemRoot%\Logs\SpoolCenter\agent.log`. |

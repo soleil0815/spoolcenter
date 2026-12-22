@@ -1,0 +1,68 @@
+# Spool Center – configuration file (example)
+#
+# Mount the folder with this file into the container and name the file in CONFIG_FILE
+# (see "Setting up from a file" in the manual). Check it before use:
+#   docker exec spoolcenter spoolcenter-config-check /config/spoolcenter.toml
+#
+# Everything here is optional except "version". What a section sets is read-only in the web interface;
+# what is not mentioned stays as it is and can be changed there. Secrets are never written here, only
+# the files that contain them ("…_file", absolute paths in the container).
+
+version = 1
+
+# true: printers that are not listed below are removed. false (default): they stay.
+remove_unlisted_printers = false
+
+[settings]
+public_host = "print.company.local"   # address the clients use
+encrypted_only = false                # true: the printing port only accepts encrypted connections (ipps)
+hide_job_names = true
+
+# The local admin (emergency login). At least 12 characters in the file.
+#[admin]
+#username = "admin"
+#password_file = "/run/secrets/spoolcenter_admin"
+
+# Own certificate for the web interface and for encrypted printing
+#[tls]
+#cert_file = "/config/tls/fullchain.pem"
+#key_file = "/run/secrets/spoolcenter_tls_key"
+
+# Sign-in with OpenID Connect (Authelia, Keycloak, Entra ID …)
+#[oidc]
+#issuer = "https://auth.company.local"
+#client_id = "spoolcenter"
+#client_secret_file = "/run/secrets/spoolcenter_oidc"
+#admin_group = "print-admins"
+#label = "Authelia"
+#ca_file = "/config/ca.pem"           # only for an own certificate authority
+
+# Active Directory: AD groups for printers, and sign-in for members of admin_group
+#[active_directory]
+#hosts = ["dc1.company.local"]
+#mode = "kerberos"                    # ldaps, starttls or kerberos
+#domain = "company.local"
+#bind_user = "svc-spoolcenter"
+#bind_password_file = "/run/secrets/spoolcenter_ad"
+
+# API tokens for other programs: 32 to 200 characters in the file, e.g. from: openssl rand -hex 32
+#[[tokens]]
+#name = "monitoring"
+#scope = "read"                       # read or admin
+#token_file = "/run/secrets/spoolcenter_token"
+
+#[[printers]]
+#name = "office"                      # queue name: part of the printer's address
+#display = "Office 1st floor"         # name on the computers
+#location = "Room 1.12"
+#uri = "ipp://192.0.2.10/ipp/print"   # ipp://, ipps:// or socket://
+#driver = "everywhere"                # everywhere (driverless), model, postscript or raw
+#shared = true
+#groups = ["GG-Printer-Office"]       # AD groups; empty: every computer
+#defaults = { sides = "two-sided-long-edge", "print-color-mode" = "monochrome" }
+
+#[[printers]]
+#name = "workshop"
+#uri = "socket://192.0.2.11:9100"
+#driver = "model"                     # with a driver from: docker exec spoolcenter lpinfo -m
+#ppd = "drv:///hpcups.drv/hp-laserjet_1320_series.ppd"

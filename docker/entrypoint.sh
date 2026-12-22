@@ -23,6 +23,7 @@ APP_DIR="${APP_DIR:-/opt/spoolcenter}"
 TEMPLATES="${TEMPLATES:-/opt/spoolcenter/docker}"
 CUPS_SOCKET="${CUPS_SOCKET:-/run/cups/cups.sock}"
 RUNDIR="${SPOOLCENTER_RUN:-/run/spoolcenter}"
+CONFIG_FILE="${CONFIG_FILE:-}"
 AVAHI_CONF="${AVAHI_CONF:-/etc/avahi/avahi-daemon.conf}"
 
 # Messages go to the container log and – once the run folder exists – to start.log, which the
@@ -145,6 +146,7 @@ render() {
         -e "s|@SPOOLDIR@|$SPOOLDIR|g" \
         -e "s|@DOCROOT@|$TEMPLATES/www|g" \
         -e "s|@DNSSDHOST@|$DNSSDHOST|g" \
+        -e "s|@ENCRYPTION@|$ENCRYPTION|g" \
         "$1" > "$2"
     chown root:lp "$2"
     chmod 0640 "$2"
@@ -154,6 +156,17 @@ dnssd_line() {
     if [ "$CLUSTER" = 1 ]; then DNSSDHOST="DNSSDHostName $C_NAME.local"; else DNSSDHOST="# DNSSDHostName: from avahi"; fi
 }
 dnssd_line
+# "Only encrypted" (web interface or configuration file): CUPS refuses clients without TLS. The local
+# socket Spool Center itself uses is not affected.
+PRINT_CONF="$DATA/app/print.conf"
+encryption_line() {
+    if grep -qxF 'ENCRYPTION=required' "$PRINT_CONF" 2>/dev/null; then
+        ENCRYPTION="Encryption Required"
+    else
+        ENCRYPTION="# Encryption: clients may choose"
+    fi
+}
+encryption_line
 render "$TEMPLATES/cupsd.conf.in" "$SERVERROOT/cupsd.conf"
 render "$TEMPLATES/cups-files.conf.in" "$SERVERROOT/cups-files.conf"
 
@@ -528,6 +541,46 @@ apply_cluster() {
     fi
 }
 
+# Follow the setting "only encrypted" while running
+apply_encryption() {
+    encryption_line
+    grep -qxF "  $ENCRYPTION" "$SERVERROOT/cupsd.conf" && return 0
+    render "$TEMPLATES/cupsd.conf.in" "$SERVERROOT/cupsd.conf"
+    if [ -n "$CUPSD" ] && kill -HUP "$CUPSD" 2>/dev/null; then cups_wait_ready; fi
+    case "$ENCRYPTION" in
+        "Encryption Required") say "Printing: only encrypted (ipps, https://)" ;;
+        *) say "Printing: with and without encryption" ;;
+    esac
+}
+
+# The configuration file (CONFIG_FILE) and the secrets it names usually belong to root: read them here
+# and hand them to the web interface in one file only its user can read (see app/configfile.py)
+CONFIG_OUT="$RUNDIR/config.json"
+CONFIG_DEPS="$RUNDIR/config.deps"
+CONFIG_SUM=""
+rm -f "$CONFIG_OUT" "$CONFIG_DEPS"
+config_sum() {
+    {
+        cksum "$CONFIG_FILE" 2>&1
+        if [ -f "$CONFIG_DEPS" ]; then
+            while read -r dep; do [ -f "$dep" ] && cksum "$dep" 2>&1; done < "$CONFIG_DEPS"
+        fi
+    } | cksum
+}
+config_read() {
+    rm -f "$CONFIG_OUT.new" "$CONFIG_DEPS.new"
+    if ! (cd "$APP_DIR" && python3 -m app.configfile resolve "$CONFIG_FILE" "$CONFIG_OUT.new" "$CONFIG_DEPS.new"); then
+        say "ERROR: $CONFIG_FILE could not be read" >&2
+        CONFIG_SUM=$(config_sum)
+        return 0
+    fi
+    if [ -n "$APP_USER" ]; then chown "$APP_USER" "$CONFIG_OUT.new"; fi
+    chmod 0400 "$CONFIG_OUT.new"
+    mv -f "$CONFIG_DEPS.new" "$CONFIG_DEPS"
+    mv -f "$CONFIG_OUT.new" "$CONFIG_OUT"
+    CONFIG_SUM=$(config_sum)
+}
+
 # --- services ---
 PIDS=""
 NAMES=""
@@ -601,6 +654,11 @@ say "CUPS is running, printing on port $CUPS_PORT"
 
 export CUPS_SOCKET CUPS_PORT WEB_PORT WEB_HTTPS
 export SPOOLCENTER_DATA="$DATA/app" SPOOLCENTER_START_LOG="$START_LOG"
+if [ -n "$CONFIG_FILE" ]; then
+    say "Configuration file: $CONFIG_FILE"
+    config_read
+    export SPOOLCENTER_CONFIG="$CONFIG_OUT"
+fi
 export CLUSTER_STATE_FILE="$STATE_FILE" CLUSTER_CAPS_FILE="$RUNDIR/net_admin"
 cd "$APP_DIR"
 if [ -n "$APP_USER" ]; then
@@ -628,6 +686,8 @@ CONF_SUM=$(cksum "$CONF" 2>/dev/null || true)
 RETRY=0
 while :; do
     cups_tls_sync || true
+    apply_encryption
+    if [ -n "$CONFIG_FILE" ] && [ "$(config_sum)" != "$CONFIG_SUM" ]; then config_read; fi
     SUM=$(cksum "$CONF" 2>/dev/null || true)
     if [ "$SUM" != "$CONF_SUM" ]; then
         CONF_SUM=$SUM
