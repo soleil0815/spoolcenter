@@ -155,6 +155,12 @@ info = call("GET", "/api/tls")
 if not info["https"] or info["own"] or not info["self_signed"]:
     sys.exit(f"FAIL: expected a self-signed certificate: {info}")
 
+# the own certificate also serves printing over ipps (the start script copies it for CUPS); CUPS picks
+# it up after a restart, which took longer than 15 s once on the arm64 runner
+cups_port = int(next(p for p in call("GET", "/api/printers")["printers"] if p["name"] == "ci-hp")["client_url"]
+                .split(":")[2].split("/")[0])
+first_print_cert = ssl.get_server_certificate((host.split(":")[0], cups_port))
+
 step("HTTPS: own certificate (PEM with encrypted key, PFX, wrong key or password), used at once, back to self-signed")
 work = tempfile.mkdtemp(prefix="sc-smoke-tls-")
 
@@ -194,12 +200,6 @@ if "druck.firma.local" not in served_cert():
 info = call("POST", "/api/tls", {"cert": b64("srv.pfx"), "key": "", "password": "geheim"})
 if not info["own"]:
     sys.exit(f"FAIL: PFX: {info}")
-# the own certificate also serves printing over ipps (the start script copies it for CUPS); CUPS picks
-# it up after a restart, which took longer than 15 s once on the arm64 runner
-cups_port = int(next(p for p in call("GET", "/api/printers")["printers"] if p["name"] == "ci-hp")["client_url"]
-                .split(":")[2].split("/")[0])
-
-
 def print_cert_has(name, want, wait=45):
     for _ in range(wait * 2):
         try:
@@ -220,6 +220,8 @@ if info["own"] or not info["self_signed"] or "druck.firma.local" in served_cert(
     sys.exit(f"FAIL: back to self-signed: {info}")
 if not print_cert_has("druck.firma.local", False):
     sys.exit("FAIL: printing (ipps) still uses the removed own certificate")
+if ssl.get_server_certificate((host.split(":")[0], cups_port)) != first_print_cert:
+    sys.exit("FAIL: the self-signed certificate for printing changed – iPhones would ask again")
 key_mode = os.stat(os.path.join(DATA, "app", "tls", "server.key")).st_mode & 0o777
 if key_mode != 0o600 or [f for f in os.listdir(os.path.join(DATA, "app", "tls")) if f.startswith(".upload")]:
     sys.exit(f"FAIL: key file mode {oct(key_mode)} or leftovers in data/app/tls")

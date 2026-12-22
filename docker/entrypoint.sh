@@ -302,50 +302,114 @@ stop_keepalived() {
     fi
 }
 
-# An own HTTPS certificate (uploaded in the web interface) also serves printing over ipps on the
-# CUPS port. CUPS picks its certificate per connection from $SERVERROOT/ssl/NAME.crt/.key, NAME being
-# the reverse-DNS name of the address the client connected to, or else the server's host name; it
-# creates a self-signed one for a missing name. So the own certificate is written under every name
-# CUPS may look for: host name, DNS names in the certificate, reverse names of our addresses. Without
-# an own certificate the copies are removed again and CUPS uses its self-signed ones as before.
+# The certificate for encrypted printing (ipps on the CUPS port; iPhones and Macs print that way).
+# CUPS picks its certificate per connection from $SERVERROOT/ssl/NAME.crt/.key, NAME being the
+# reverse-DNS name of the address the client connected to, or else the server's host name, and makes
+# a new self-signed one – with a new key – for a name it does not know yet. So the certificate used
+# to change whenever the name service answered differently (IPv4/IPv6, DNS not reachable for a
+# moment, a new DNS entry), and an iPhone asked whether this is still the same printer.
+# Therefore ONE certificate is kept under every name: the own one from the web interface, otherwise
+# one self-signed certificate that stays the same across restarts and updates. Files are replaced in
+# one step and never removed: a missing file would make CUPS create yet another certificate.
 TLS_SYNCED=""
+TLS_LOOKUP=0
+TLS_NAMES="$RUNDIR/tls-names"
+
+tls_pair_ok() {   # certificate and key belong together, valid for another 30 days
+    [ -f "$1" ] && [ -f "$2" ] || return 1
+    openssl x509 -in "$1" -noout -checkend 2592000 >/dev/null 2>&1 || return 1
+    pub=$(openssl x509 -in "$1" -noout -pubkey 2>/dev/null) && [ -n "$pub" ] || return 1
+    [ "$pub" = "$(openssl pkey -in "$2" -pubout 2>/dev/null </dev/null)" ]
+}
+
+tls_put() {       # certificate key target (without .crt/.key); 1 = was up to date
+    cmp -s "$1" "$3.crt" && cmp -s "$2" "$3.key" && return 1
+    # a fresh file moved into place, never written through what might be in the folder already
+    rm -f "$3.crt.new" "$3.key.new"
+    (umask 077 && cp "$2" "$3.key.new" && cp "$1" "$3.crt.new") || return 1
+    chmod 0600 "$3.key.new" && chmod 0644 "$3.crt.new"
+    mv -f "$3.key.new" "$3.key" && mv -f "$3.crt.new" "$3.crt"
+}
+
+# Names of our own addresses. Asking DNS may take seconds: call it in the background
+tls_lookup() {
+    for ip in $(ip -o addr show 2>/dev/null | awk '$3 ~ /^inet/ {sub("/.*", "", $4); print $4}' | grep -vE '^(127\.|::1$)'); do
+        timeout 3 getent hosts "$ip" 2>/dev/null | awk '{for (i = 2; i <= NF; i++) print $i}'
+    done
+}
+
+# The self-signed certificate: once chosen, it stays. Installations from before this rule keep the
+# one CUPS made for the name clients most likely got, so that they need not ask again.
+tls_self() {
+    self="$SERVERROOT/ssl/.spoolcenter-self"
+    tls_pair_ok "$self.crt" "$self.key" && return 0
+    old="$SERVERROOT/ssl/.spoolcenter-names"    # copies of an own certificate (up to 0.17.0)
+    for n in $(tls_lookup) "$(hostname)"; do
+        case "$n" in ''|.*|*/*) continue ;; esac
+        for f in "$n" "$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]')"; do
+            if [ -f "$old" ] && grep -qxF -- "$f" "$old"; then continue; fi
+            if tls_pair_ok "$SERVERROOT/ssl/$f.crt" "$SERVERROOT/ssl/$f.key"; then
+                tls_put "$SERVERROOT/ssl/$f.crt" "$SERVERROOT/ssl/$f.key" "$self" || true
+                return 0
+            fi
+        done
+    done
+    cn=$(hostname | tr -cd 'A-Za-z0-9.-' | cut -c1-63)
+    [ -n "$cn" ] || cn=spoolcenter
+    rm -f "$self.crt.new" "$self.key.new"
+    (umask 077 && openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 \
+        -keyout "$self.key.new" -out "$self.crt.new" -subj "/CN=$cn/O=Spool Center" \
+        -addext "subjectAltName=DNS:$cn,DNS:${cn%%.*}.local" -addext "basicConstraints=critical,CA:FALSE" \
+        -addext "keyUsage=critical,digitalSignature,keyEncipherment" -addext "extendedKeyUsage=serverAuth" \
+        >/dev/null 2>&1) || return 1
+    chmod 0644 "$self.crt.new"
+    mv -f "$self.key.new" "$self.key" && mv -f "$self.crt.new" "$self.crt"
+}
+
 cups_tls_sync() {
     tls_dir="$DATA/app/tls"
     ssl_dir="$SERVERROOT/ssl"
     if [ -f "$tls_dir/own" ] && [ -f "$tls_dir/server.crt" ] && [ -f "$tls_dir/server.key" ]; then
-        tls_state="own $(cat "$tls_dir/server.crt" "$tls_dir/server.key" | cksum) $(ip -o -4 addr show scope global 2>/dev/null | awk '{print $4}' | tr '\n' ' ')"
+        tls_kind=own; tls_crt="$tls_dir/server.crt"; tls_key="$tls_dir/server.key"
     else
-        tls_state="self"
+        tls_kind=self; tls_crt="$ssl_dir/.spoolcenter-self.crt"; tls_key="$ssl_dir/.spoolcenter-self.key"
+        if [ "${TLS_SYNCED%% *}" != self ] || [ ! -f "$tls_crt" ] || [ ! -f "$tls_key" ]; then
+            if ! tls_self; then
+                [ "$TLS_SYNCED" = failed ] || say "WARNING: no certificate for encrypted printing could be made" >&2
+                TLS_SYNCED=failed
+                return 0
+            fi
+        fi
     fi
-    [ "$tls_state" = "$TLS_SYNCED" ] && return 0
-    if [ -f "$ssl_dir/.spoolcenter-names" ]; then
-        while read -r n; do
-            case "$n" in ''|*/*) continue ;; esac
-            rm -f "$ssl_dir/$n.crt" "$ssl_dir/$n.key"
-        done < "$ssl_dir/.spoolcenter-names"
-        rm -f "$ssl_dir/.spoolcenter-names"
-        [ "$tls_state" = self ] && say "Printing (ipps): own certificate removed – CUPS uses its self-signed one again"
+    # Addresses and names may change while running: ask again now and then (about every 5 minutes)
+    if [ "$TLS_LOOKUP" -le 0 ]; then
+        TLS_LOOKUP=150
+        (tls_lookup > "$TLS_NAMES.new" && mv -f "$TLS_NAMES.new" "$TLS_NAMES") &
     fi
-    if [ "$tls_state" != self ]; then
+    TLS_LOOKUP=$((TLS_LOOKUP - 1))
+    tls_state="$tls_kind $(cat "$tls_crt" "$tls_key" "$TLS_NAMES" 2>/dev/null | cksum)"
+    if [ "$tls_state" != "$TLS_SYNCED" ]; then
         names=$( {
             hostname
-            openssl x509 -in "$tls_dir/server.crt" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^ *DNS://p'
-            for ip in $(ip -o -4 addr show scope global 2>/dev/null | awk '{sub("/.*", "", $4); print $4}'); do
-                timeout 3 getent hosts "$ip" 2>/dev/null | awk '{for (i = 2; i <= NF; i++) print $i}'
-            done
+            printf '%s.local\n' "$(hostname -s 2>/dev/null || hostname)"
+            openssl x509 -in "$tls_crt" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^ *DNS://p'
+            cat "$TLS_NAMES" 2>/dev/null
         } | while read -r n; do printf '%s\n%s\n' "$n" "$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]')"; done \
           | grep -E '^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$' | sort -u)
-        : > "$ssl_dir/.spoolcenter-names"
-        for n in $names; do
-            # write a copy, never follow what might be in the folder already
-            rm -f "$ssl_dir/$n.crt" "$ssl_dir/$n.key"
-            cp "$tls_dir/server.crt" "$ssl_dir/$n.crt" && chmod 0644 "$ssl_dir/$n.crt"
-            (umask 077 && cp "$tls_dir/server.key" "$ssl_dir/$n.key")
-            printf '%s\n' "$n" >> "$ssl_dir/.spoolcenter-names"
-        done
-        say "Printing (ipps): own certificate used for $(printf '%s' "$names" | tr '\n' ' ')"
+        for n in $names; do tls_put "$tls_crt" "$tls_key" "$ssl_dir/$n" || true; done
+        rm -f "$ssl_dir/.spoolcenter-names"
+        if [ "$tls_kind" = own ]; then
+            say "Printing (ipps): own certificate used for $(printf '%s' "$names" | tr '\n' ' ')"
+        elif [ "${TLS_SYNCED%% *}" != self ]; then
+            say "Printing (ipps): one self-signed certificate for all names of this server"
+        fi
+        TLS_SYNCED="$tls_state"
     fi
-    TLS_SYNCED="$tls_state"
+    # A name nobody knew before: CUPS has just made a certificate for it – replace it
+    for f in "$ssl_dir"/*.crt; do
+        [ -f "$f" ] || continue
+        tls_put "$tls_crt" "$tls_key" "${f%.crt}" || true
+    done
 }
 
 # Avahi: the same host name on both servers while redundancy is set up; the default otherwise
@@ -507,6 +571,8 @@ if ! CHECK=$(cupsd -t -c "$SERVERROOT/cupsd.conf" -s "$SERVERROOT/cups-files.con
 fi
 
 rm -f "$CUPS_SOCKET"
+# Before the first client can connect
+cups_tls_sync || true
 # CUPS registers every printer with colord (colour profiles) via D-Bus. colord is not in the image and not
 # needed for a print server, so each start and each printer change logged "CreateDevice failed: …
 # org.freedesktop.ColorManager …". Those lines are dropped; everything else from cupsd is passed on.

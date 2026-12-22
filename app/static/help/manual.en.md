@@ -345,7 +345,7 @@ If the key or the `.pfx` file is protected by a **password**, enter it as well; 
 
 The certificate should contain all names and addresses the interface is opened with (e.g. `printserver.example.local` and the IP address). Spool Center does not renew an own certificate – store a new one in time.
 
-**For printing too:** An own certificate also serves encrypted printing (`ipps`, `https://`) on the printing port 631 – no second certificate is needed. The start script hands it to CUPS within a few seconds, under every name CUPS looks for (host name, the names in the certificate, the names of the own addresses); the container log says "Printing (ipps): own certificate used for …". Without an own certificate CUPS uses its own self-signed one. Clients only print encrypted when that is switched on under **Deployment**.
+**For printing too:** An own certificate also serves encrypted printing (`ipps`, `https://`) on the printing port 631 – no second certificate is needed. The start script hands it to CUPS within a few seconds, under every name CUPS looks for (host name, the names in the certificate, the names of the own addresses); the container log says "Printing (ipps): own certificate used for …". Without an own certificate, printing uses a self-signed one that stays the same across restarts and updates. Clients only print encrypted when that is switched on under **Deployment**.
 
 ### One certificate for both servers (redundancy)
 
@@ -561,6 +561,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Problem | Solution |
 |---|---|
 | The container does not start, port 631 in use | Remove the server's CUPS completely (see Installation). |
+| iPhone or iPad asks whether this is still the previously used printer | The server's certificate has changed. That is normal after storing or renewing an own certificate, and once after the update from 0.17.0 or older: tap **Continue**. With redundancy, store one certificate on both servers. If the question comes without such a reason, first check that it really is your server that answers. |
 | Macs and iPhones find no printers | Printer shared? Same subnet? UDP 5353 open? If the server runs its own avahi-daemon, set `BONJOUR=host`. |
 | "The printer does not provide everything needed for driverless printing" | Switch AirPrint on in the printer's web interface (some printers only report the details with it) – or choose "PostScript" or a driver by model. |
 | "The printer answers neither via IPP nor raw printing" | Check the address; is the printer on? Firewall between server and printer (TCP 631, 9100)? |

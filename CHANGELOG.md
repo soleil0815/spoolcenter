@@ -6,6 +6,13 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- iPhone, iPad and Mac: no more repeated question whether a printer is still "the previously used printer with
+  the same name". CUPS chose the certificate for encrypted printing by the name the network currently gave the
+  server's address, and made another one for each new name (IPv4 or IPv6, DNS not reachable for a moment, a new
+  DNS entry). Now one certificate is kept under every name and stays the same across restarts and updates; an
+  own certificate is no longer missing for some names or for the first seconds after a start. After this update
+  a device may ask one last time.
+
 ## 0.17.0 – 2026-12-22
 
 - Deployment: **Windows: Group Policy** is the first tab, highlighted and marked as recommended; then Windows: script
