@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.21.0 – 2026-12-22
+
 - **Notice about new versions:** Spool Center looks at GitHub once a day and shows in the side bar when there is a newer
   version, in red if a security update was among them. "Check now" under Settings → General. Nothing is installed by
   itself and nothing about the server is sent; without internet access nothing changes.
