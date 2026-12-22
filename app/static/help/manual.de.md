@@ -101,7 +101,7 @@ podman logs spoolcenter 2>&1 | grep "setup code"
 - **Andere Subnetze:** Router und Firewall müssen den Server dorthin lassen: TCP 631 und 9100, für das Modell älterer Drucker auch UDP 161.
 - **Grenzen:** höchstens 4096 Adressen auf einmal (ein `/20`), nur private Netze und die eigenen Netze des Servers, nur IPv4. Drucker, die tief schlafen oder ausgeschaltet sind, findet die Suche nicht.
 
-**Ohne Treiber (IPP Everywhere):** Moderne Drucker brauchen keinen Herstellertreiber. Spool Center wählt dann „treiberlos“ – das ist die beste Wahl, wenn der Drucker es kann. Manche Drucker liefern die dafür nötigen Angaben nur mit eingeschaltetem **AirPrint** (z. B. kleinere Lexmark-Modelle wie der MB2236adw, größere wie der XC9235 auch ohne). Meldet Spool Center „Der Drucker liefert nicht alle Angaben für den treiberlosen Betrieb“, schalte AirPrint in der Weboberfläche des Druckers ein – oder wähle unter **Treiber nach Modell** den Eintrag „…, driverless, cups-filters“ bzw. **PostScript**, das fast alle Laserdrucker können (siehe **Erfahrungen mit Druckermodellen**).
+**Ohne Treiber (IPP Everywhere):** Moderne Drucker brauchen keinen Herstellertreiber. Spool Center wählt dann „treiberlos“ – das ist die beste Wahl, wenn der Drucker es kann. Manche Drucker liefern die dafür nötigen Angaben nur mit eingeschaltetem **AirPrint** (z. B. kleinere Lexmark-Modelle wie der MB2236adw, größere wie der XC9235 auch ohne). Spool Center prüft das schon beim **Abfragen**: Nur wenn dort „Treiberlos möglich“ steht, klappt es auch beim Anlegen; sonst schlägt es gleich einen **Treiber nach Modell** vor. Willst du es trotzdem treiberlos, schalte AirPrint in der Weboberfläche des Druckers ein – oder wähle unter **Treiber nach Modell** den Eintrag „…, driverless, cups-filters“ bzw. **PostScript**, das fast alle Laserdrucker können (siehe **Erfahrungen mit Druckermodellen**).
 
 **Treiber nach Modell:** Für ältere Drucker lassen sich die installierten Treiber nach Modell durchsuchen, auch der HP-Treiber hpcups für praktisch alle HP-Drucker. Den Treiber kannst du später wechseln, ohne die Warteschlange neu anzulegen.
 
@@ -145,7 +145,7 @@ Was sich mit echten Geräten gezeigt hat – nur Erprobtes. Andere Modelle derse
 
 ### Lexmark MB2236adw (Schwarzweiß-Multifunktionsgerät)
 
-- **Treiberlos** klappt nur mit eingeschaltetem AirPrint am Drucker.
+- **Treiberlos** klappt nur mit eingeschaltetem AirPrint am Drucker. Ohne schlägt Spool Center beim Abfragen von selbst den Treiber nach Modell vor.
 - Mit ausgeschaltetem AirPrint: **Treiber nach Modell**, Suche „MB2236“, Eintrag **„Lexmark MB2236adw, driverless, cups-filters“**. Damit gibt es Duplex unter Windows und am Mac.
 - **PostScript** (allgemein) druckt auch, aber nur einseitig und ohne Fächerauswahl.
 
@@ -321,6 +321,8 @@ Das Skript nicht von einer Freigabe starten: Als SYSTEM kommt ein Rechner, der n
 
 ## Einstellungen
 
+Die Einstellungen sind in Reiter aufgeteilt: **Allgemein**, **Anmeldung und API** (Admin-Passwort, OpenID Connect, API-Token), **Active Directory**, **HTTPS-Zertifikat**, **Redundanz** sowie **Sicherung und Diagnose**. Die ersten drei der folgenden Punkte stehen unter **Allgemein**.
+
 **Adresse des Servers für Clients:** Hostname oder IP, unter der Windows-Rechner und Macs diesen Server erreichen. Sie steht in den Druckeradressen und in den Skripten für Windows und Mac. Leer bedeutet: die Adresse aus dem Browser – bzw. mit Redundanz die gemeinsame Adresse.
 
 **Dokumentnamen in Aufträgen und Protokoll ausblenden:** blendet Dokumentnamen in Aufträgen und Protokoll aus (Standard: an).
@@ -446,7 +448,7 @@ Statt alles anzuklicken, kannst du Spool Center auch aus einer Datei einrichten 
 
 Gibt es bei euch eine zentrale Anmeldung (Authelia, Keycloak, Entra ID …), können sich Admins damit an Spool Center anmelden. Der lokale Admin bleibt als Notzugang.
 
-1. **Einstellungen → Anmeldung mit OpenID Connect** öffnen und die **Rückkehr-Adresse** kopieren.
+1. **Einstellungen → Anmeldung und API** öffnen und die **Rückkehr-Adresse** kopieren.
 2. Beim Anmeldedienst einen Client anlegen: Typ vertraulich mit Geheimnis (oder öffentlich mit PKCE), Ablauf „Authorization Code“, die Rückkehr-Adresse genau so eintragen, Scopes `openid profile email groups`.
 3. In Spool Center Adresse, Client-ID, Geheimnis und **Admin-Gruppe** eintragen, **Prüfen und speichern**. Auf der Anmeldeseite steht danach eine zweite Schaltfläche.
 
@@ -461,7 +463,7 @@ Geprüft ist das mit einem nachgebauten Dienst in den automatischen Tests, nicht
 
 ## Zugang für Programme (API-Token)
 
-Programme melden sich mit einem Token an statt mit Benutzername und Passwort: **Einstellungen → API-Token → Neues Token**. Es wird nur einmal angezeigt. **Lesen** darf alles ansehen, **Verwalten** auch ändern – ausgenommen Token und die Anmeldung mit OpenID Connect. Gib Programmen, die nur überwachen, das Recht Lesen.
+Programme melden sich mit einem Token an statt mit Benutzername und Passwort: **Einstellungen → Anmeldung und API → Neues Token**. Es wird nur einmal angezeigt. **Lesen** darf alles ansehen, **Verwalten** auch ändern – ausgenommen Token und die Anmeldung mit OpenID Connect. Gib Programmen, die nur überwachen, das Recht Lesen.
 
 ```sh
 curl --cacert ca.pem -H "Authorization: Bearer sc_…" https://druck.firma.local:8631/api/printers
@@ -480,7 +482,7 @@ Gesendet und geantwortet wird JSON. Im Protokoll steht das Token mit seinem Name
 
 ## Sicherung
 
-Unter **Einstellungen → Sicherung** lädt **Sicherung herunterladen** Drucker (mit ihren AD-Gruppen), Standardwerte, Einstellungen und Vorlagen als JSON-Datei herunter – ohne Passwörter.
+Unter **Einstellungen → Sicherung und Diagnose** lädt **Sicherung herunterladen** Drucker (mit ihren AD-Gruppen), Standardwerte, Einstellungen und Vorlagen als JSON-Datei herunter – ohne Passwörter.
 
 **Sicherung einspielen …** legt fehlende Drucker und Vorlagen an; vorhandene bleiben unverändert. Treiberlose Drucker müssen dabei erreichbar sein, denn Spool Center fragt sie beim Anlegen ab. Das Ergebnis zeigt je Drucker, was passiert ist.
 
@@ -488,7 +490,7 @@ Für eine vollständige Sicherung (mit Admin-Konto und Protokoll) sicherst du de
 
 ## Diagnose
 
-Unter **Einstellungen → Diagnose** prüft Spool Center sich selbst und zeigt, was nicht stimmt – als **Fehler**, **Warnung** oder **Hinweis**: Gesundheitscheck des Containers, CUPS und die übrigen Dienste, Drucker (Gerätekennung für Windows, angehalten, Fehlermeldungen des Druckers, allgemeiner PostScript-Treiber), wartende und fehlgeschlagene Aufträge, HTTPS-Zertifikat, Redundanz, freier Platz, Fehler im Protokoll und Vorlagen mit gelöschten Druckern.
+Unter **Einstellungen → Sicherung und Diagnose** prüft Spool Center sich selbst und zeigt, was nicht stimmt – als **Fehler**, **Warnung** oder **Hinweis**: Gesundheitscheck des Containers, CUPS und die übrigen Dienste, Drucker (Gerätekennung für Windows, angehalten, Fehlermeldungen des Druckers, allgemeiner PostScript-Treiber), wartende und fehlgeschlagene Aufträge, HTTPS-Zertifikat, Redundanz, freier Platz, Fehler im Protokoll und Vorlagen mit gelöschten Druckern.
 
 **Diagnosepaket herunterladen** erzeugt eine ZIP-Datei zum Weitergeben, wenn du Hilfe brauchst:
 
@@ -649,7 +651,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Einrichtungscode verloren | Er steht im Protokoll des Containers (Zeile mit „setup code“) und in `data/app/setup-code.txt`. |
 | Admin-Passwort vergessen | Sicherung herunterladen (falls noch eine Sitzung offen ist), Container stoppen, `data/app/spoolcenter.db` entfernen, Container starten und mit dem neuen Einrichtungscode ein Admin-Konto anlegen. Die Warteschlangen in CUPS bleiben erhalten; Einstellungen und Vorlagen kommen mit „Sicherung einspielen“ zurück. |
 
-Das Protokoll des Containers zeigt Einzelheiten: `docker compose logs -f spoolcenter`. Was Spool Center selbst findet, zeigt **Einstellungen → Diagnose** – bei Problemen das Diagnosepaket mitschicken.
+Das Protokoll des Containers zeigt Einzelheiten: `docker compose logs -f spoolcenter`. Was Spool Center selbst findet, zeigt **Einstellungen → Sicherung und Diagnose** – bei Problemen das Diagnosepaket mitschicken.
 
 ## Daten
 

@@ -101,7 +101,7 @@ podman logs spoolcenter 2>&1 | grep "setup code"
 - **Other subnets:** router and firewall must let the server in: TCP 631 and 9100, for the model of older printers also UDP 161.
 - **Limits:** at most 4096 addresses at once (a `/20`), only private networks and the server's own ones, IPv4 only. Printers in deep sleep or switched off are not found.
 
-**Without a driver (IPP Everywhere):** Modern printers need no manufacturer driver. Spool Center then chooses "driverless" – the best choice when the printer supports it. Some printers only report the details needed for it with **AirPrint** switched on (e.g. smaller Lexmark models such as the MB2236adw; larger ones like the XC9235 also without). If Spool Center says "The printer does not provide everything needed for driverless printing", switch AirPrint on in the printer's web interface – or choose the entry "…, driverless, cups-filters" under **Driver by model**, or **PostScript**, which almost all laser printers support (see **Experience with printer models**).
+**Without a driver (IPP Everywhere):** Modern printers need no manufacturer driver. Spool Center then chooses "driverless" – the best choice when the printer supports it. Some printers only report the details needed for it with **AirPrint** switched on (e.g. smaller Lexmark models such as the MB2236adw; larger ones like the XC9235 also without). Spool Center checks this already when you click **Query**: only if it says "Driverless possible" there will it work when creating the queue; otherwise a **driver by model** is suggested right away. If you want it driverless all the same, switch AirPrint on in the printer's web interface – or choose the entry "…, driverless, cups-filters" under **Driver by model**, or **PostScript**, which almost all laser printers support (see **Experience with printer models**).
 
 **Driver by model:** For older printers the installed drivers can be searched by model, including the HP driver hpcups for practically all HP printers. You can change the driver later without creating the queue again.
 
@@ -145,7 +145,7 @@ What showed up with real devices – only what was tested. Other models of the s
 
 ### Lexmark MB2236adw (black-and-white multifunction device)
 
-- **Driverless** only works with AirPrint switched on on the printer.
+- **Driverless** only works with AirPrint switched on on the printer. Without it, Spool Center suggests the driver by model when querying.
 - With AirPrint off: **driver by model**, search "MB2236", entry **"Lexmark MB2236adw, driverless, cups-filters"**. This gives duplex on Windows and on the Mac.
 - **PostScript** (generic) prints as well, but only one-sided and without tray selection.
 
@@ -321,6 +321,8 @@ Do not start the script from a share: running as SYSTEM, a computer that is only
 
 ## Settings
 
+The settings are divided into tabs: **General**, **Sign-in and API** (admin password, OpenID Connect, API tokens), **Active Directory**, **HTTPS certificate**, **Redundancy** and **Backup and diagnostics**. The first three of the following points are under **General**.
+
 **Server address for clients:** host name or IP under which Windows computers and Macs reach this server. It is used in the printer addresses and in the Windows and Mac scripts. Empty means: the address from the browser – or, with redundancy, the shared address.
 
 **Hide document names in jobs and log:** hides document names in jobs and log (default: on).
@@ -446,7 +448,7 @@ Instead of clicking, you can set Spool Center up from a file – handy when anot
 
 If you have a single sign-on service (Authelia, Keycloak, Entra ID …), admins can use it to sign in to Spool Center. The local admin stays as an emergency login.
 
-1. Open **Settings → Sign-in with OpenID Connect** and copy the **redirect address**.
+1. Open **Settings → Sign-in and API** and copy the **redirect address**.
 2. Create a client at the sign-in service: confidential with a secret (or public with PKCE), flow "authorization code", exactly this redirect address, scopes `openid profile email groups`.
 3. Enter address, client ID, secret and **admin group** in Spool Center, then **Check and save**. The sign-in page now has a second button.
 
@@ -461,7 +463,7 @@ This is tested against a simulated service in the automatic tests, not with each
 
 ## Access for programs (API tokens)
 
-Programs sign in with a token instead of a user name and password: **Settings → API tokens → New token**. It is shown only once. **Read** may look at everything, **Manage** may also change it – except tokens and the sign-in with OpenID Connect. Give programs that only monitor the right Read.
+Programs sign in with a token instead of a user name and password: **Settings → Sign-in and API → New token**. It is shown only once. **Read** may look at everything, **Manage** may also change it – except tokens and the sign-in with OpenID Connect. Give programs that only monitor the right Read.
 
 ```sh
 curl --cacert ca.pem -H "Authorization: Bearer sc_…" https://print.company.local:8631/api/printers
@@ -480,7 +482,7 @@ Requests and answers are JSON. The log shows the token with its name (`token:NAM
 
 ## Backup
 
-Under **Settings → Backup**, **Download backup** saves printers (with their AD groups), defaults, settings and templates as a JSON file – without passwords.
+Under **Settings → Backup and diagnostics**, **Download backup** saves printers (with their AD groups), defaults, settings and templates as a JSON file – without passwords.
 
 **Restore backup …** creates missing printers and templates; existing ones stay unchanged. Driverless printers must be reachable, because Spool Center queries them when creating them. The result shows what happened to each printer.
 
@@ -488,7 +490,7 @@ For a complete backup (with admin account and log), back up the folder `./data` 
 
 ## Diagnostics
 
-Under **Settings → Diagnostics** Spool Center checks itself and shows what is not right – as **Error**, **Warning** or **Note**: the container's health check, CUPS and the other services, printers (device ID for Windows, paused, error messages of the printer, generic PostScript driver), waiting and failed jobs, HTTPS certificate, redundancy, free space, errors in the log and templates with deleted printers.
+Under **Settings → Backup and diagnostics** Spool Center checks itself and shows what is not right – as **Error**, **Warning** or **Note**: the container's health check, CUPS and the other services, printers (device ID for Windows, paused, error messages of the printer, generic PostScript driver), waiting and failed jobs, HTTPS certificate, redundancy, free space, errors in the log and templates with deleted printers.
 
 **Download diagnostic package** creates a ZIP file to pass on when you need help:
 
@@ -649,7 +651,7 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | Setup code lost | It is in the container log (line with "setup code") and in `data/app/setup-code.txt`. |
 | Admin password forgotten | Download a backup (if a session is still open), stop the container, remove `data/app/spoolcenter.db`, start the container and create an admin account with the new setup code. The queues in CUPS stay; settings and templates come back with "Restore backup". |
 
-The container log shows details: `docker compose logs -f spoolcenter`. What Spool Center finds itself is shown under **Settings → Diagnostics** – when asking for help, attach the diagnostic package.
+The container log shows details: `docker compose logs -f spoolcenter`. What Spool Center finds itself is shown under **Settings → Backup and diagnostics** – when asking for help, attach the diagnostic package.
 
 ## Data
 

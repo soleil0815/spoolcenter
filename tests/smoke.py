@@ -6,6 +6,7 @@
 import http.cookiejar
 import json
 import os
+import socket
 import ssl
 import subprocess
 import tempfile
@@ -89,6 +90,31 @@ with open(os.path.join(DATA, "cups", "ppd", "ci-ps.ppd"), encoding="latin-1") as
     ids = [ln.strip() for ln in f if ln.startswith("*1284DeviceID")]
 if ids != ['*1284DeviceID: "MFG:Generic;MDL:PostScript Printer;CMD:PS;"']:
     sys.exit(f"FAIL: device ID not completed: {ids}")
+
+step("\"driverless possible\" is true: what the query says is what CUPS does")
+for i, (without, expected) in enumerate((("", True), ("media-supported,media-default", False),
+                                         ("application/pdf", None),      # PWG raster only: depends on the CUPS version
+                                         ("application/pdf,pwg-raster-document-type-supported", None))):
+    port, name = 8701 + i, f"ci-ipp{i}"
+    sim = subprocess.Popen([sys.executable, "scripts/ipp_sim.py", "127.0.0.1", str(port), f"Test {i}", "CI", "50", without])
+    try:
+        for _ in range(20):
+            time.sleep(0.5)
+            try:
+                socket.create_connection(("127.0.0.1", port), 1).close()
+                break
+            except OSError:
+                pass
+        info = call("POST", "/api/probe", {"host": f"127.0.0.1:{port}"})
+        if expected is not None and info["driverless"] is not expected or info["driverless"] is bool(info.get("incomplete")):
+            sys.exit(f"FAIL: printer without {without!r}: driverless {info['driverless']}, {info.get('incomplete')}")
+        call("POST", "/api/printers", {**base, "kind": "ipp", "port": port, "path": info["path"], "name": name, "shared": False,
+                                       "display": name, "driver": "everywhere"}, expect=200 if info["driverless"] else 400)
+        print(f"    without {without or 'nothing'}: driverless {info['driverless']}")
+        if info["driverless"]:
+            call("DELETE", f"/api/printers/{name}")
+    finally:
+        sim.terminate()
 
 step("defaults, driver change, sharing, pause/resume")
 opts = call("GET", "/api/printers/ci-hp/options")

@@ -8,7 +8,7 @@ import re
 import socket
 from typing import Any
 
-from . import ipp
+from . import everywhere, ipp
 from .i18n import AppError
 
 log = logging.getLogger("spoolcenter")
@@ -220,7 +220,12 @@ def probe(host: str, port: int | None = None) -> dict[str, Any]:
                     if "TLS required" in msg:
                         break  # go straight to TLS
                     continue
-                return _summary(host, p, path, tls, pa)
+                info = _summary(host, p, path, tls, pa)
+                # accepting a driverless format is not all CUPS needs: ask it, so that what is offered
+                # here also works when the queue is created
+                if info["driverless"] and everywhere.can(host, p, path, tls) is False:
+                    info["driverless"], info["incomplete"] = False, True
+                return info
             if timed_out:
                 break
         if port:

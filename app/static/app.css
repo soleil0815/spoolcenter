@@ -272,7 +272,11 @@ legend { font-size: 13px; font-weight: 600; padding: 0 6px; }
 .opts small { display: block; margin-top: 4px; }
 .dep-out:not(:empty) { margin-top: 16px; }
 pre.code { margin: 0; padding: 14px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; overflow: auto; max-height: 420px; font: 12.5px/1.5 var(--mono); white-space: pre; }
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+.settings { max-width: 860px; }
+.settings > .card { margin-bottom: 16px; }
+.settings > .stack[hidden] { display: none; }   /* .stack is a grid, which would win over "hidden" */
+fieldset > .opts { margin-bottom: 14px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
 .tabs button { background: none; border: 0; padding: 9px 12px; font: inherit; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tabs button[aria-selected="true"] { color: var(--accent-2); border-bottom-color: var(--accent); font-weight: 600; }
 /* the recommended way: tinted and with a badge, also while another tab is open */
@@ -294,8 +298,6 @@ pre.code { margin: 0; padding: 14px; background: var(--panel-2); border: 1px sol
 .news .note ul { margin-bottom: 0; }
 .auth .or { border-top: 1px dashed var(--line); margin-top: 16px; padding-top: 16px; }
 .auth .or .btn { width: 100%; justify-content: center; }
-.card > .fold > summary { font-weight: inherit; }
-.card > .fold > summary h2 { margin: 0; }
 .auth .foot-info { border-top: 1px dashed var(--line); padding-top: 12px; margin-top: 18px; }
 /* --- messages --- */
 #toasts, .dtoasts { position: fixed; right: 18px; bottom: 18px; display: grid; gap: 8px; z-index: 100; }

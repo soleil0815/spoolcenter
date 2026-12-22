@@ -1,6 +1,6 @@
 """Diagnostic package: an anonymized ZIP to pass on when something does not work.
 
-    Settings → Diagnostics → Download diagnostic package     (web interface)
+    Settings → Backup and diagnostics → Download diagnostic package     (web interface)
     docker exec spoolcenter spoolcenter-diagnose               (findings as text)
     docker exec spoolcenter spoolcenter-diagnose --zip > spoolcenter-diagnose.zip
 

@@ -9,6 +9,15 @@ from __future__ import annotations
 from typing import Any
 
 NEWS: list[dict[str, Any]] = [
+    {"version": "0.20",
+     "todo": {"en": [], "de": []},
+     "items": {
+         "en": ["The settings are divided into tabs, and options are no longer hidden behind a fold.",
+                "\"Driverless possible\" is now checked with CUPS itself. If a printer does not report enough, a driver by "
+                "model is suggested right away."],
+         "de": ["Die Einstellungen sind in Reiter aufgeteilt, und Optionen sind nicht mehr zugeklappt.",
+                "„Treiberlos möglich“ wird jetzt mit CUPS selbst geprüft. Meldet ein Drucker zu wenig, ist gleich ein "
+                "Treiber nach Modell vorgeschlagen."]}},
     {"version": "0.19",
      "todo": {"en": [], "de": []},
      "items": {

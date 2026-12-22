@@ -335,9 +335,9 @@ def _next_id() -> int:
     return _request_counter
 
 
-def network_request(host: str, port: int, path: str, tls: bool, op: int,
-                    attrs: list[tuple[int, str, Any]], timeout: float = 5.0) -> IppResponse:
-    """IPP request to a device on the network."""
+def network_raw(host: str, port: int, path: str, tls: bool, op: int,
+                attrs: list[tuple[int, str, Any]], timeout: float = 5.0) -> bytes:
+    """IPP request to a device on the network; its answer as it came."""
     if tls:
         conn: http.client.HTTPConnection = http.client.HTTPSConnection(
             host, port, timeout=timeout, context=_insecure_tls_context())
@@ -350,7 +350,12 @@ def network_request(host: str, port: int, path: str, tls: bool, op: int,
         raise IppError("TLS required")
     if status != 200:
         raise IppError(f"HTTP status {status}")
-    return decode_response(data)
+    return data
+
+
+def network_request(host: str, port: int, path: str, tls: bool, op: int,
+                    attrs: list[tuple[int, str, Any]], timeout: float = 5.0) -> IppResponse:
+    return decode_response(network_raw(host, port, path, tls, op, attrs, timeout))
 
 
 def local_request(socket_path: str, resource: str, op: int,
