@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.15.0 – 2026-12-22
+
 - Windows: removing a printer now removes it completely. Windows 11 creates an IPP device ("queue @ server",
   `SWD\IPP\…`) next to the queue; the Group Policy agent and the Windows script only deleted the queue, so
   the printer was still listed in Settings and Windows set it up again from that device at the next start.
