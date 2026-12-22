@@ -194,12 +194,13 @@ if "druck.firma.local" not in served_cert():
 info = call("POST", "/api/tls", {"cert": b64("srv.pfx"), "key": "", "password": "geheim"})
 if not info["own"]:
     sys.exit(f"FAIL: PFX: {info}")
-# the own certificate also serves printing over ipps (the start script copies it for CUPS)
+# the own certificate also serves printing over ipps (the start script copies it for CUPS); CUPS picks
+# it up after a restart, which took longer than 15 s once on the arm64 runner
 cups_port = int(next(p for p in call("GET", "/api/printers")["printers"] if p["name"] == "ci-hp")["client_url"]
                 .split(":")[2].split("/")[0])
 
 
-def print_cert_has(name, want, wait=15):
+def print_cert_has(name, want, wait=45):
     for _ in range(wait * 2):
         try:
             pem = ssl.get_server_certificate((host.split(":")[0], cups_port))

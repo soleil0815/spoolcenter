@@ -55,6 +55,42 @@ added or removed.
   script stays for small sites.
 - **Hardened:** runs in Constrained Language Mode (AppLocker, App Control); dry run with `-Check`.
 
+### What it looks like
+
+One GPO for the computers with the server, the printer list and, for the users, the default printer
+(settings report of Group Policy Management, example values):
+
+<img src=".github/readme/gpo-policy-en.png" alt="Settings report: Spool Center server print.company.local, printer list lab-color → GG-Print-Lab, accounts → GG-Print-Accounts and GG-Print-Management, reception without group; default printer reception" width="100%">
+
+Starting the agent – as a startup script for computers on site and also as an immediate task for
+laptops with VPN (it runs at every Group Policy refresh, so also as soon as the VPN is up):
+
+<img src=".github/readme/gpo-task-en.png" alt="Immediate task as NT AUTHORITY\SYSTEM with highest privileges, powershell.exe with the agent from NETLOGON, not on AC power only, not apply once; plus the startup script" width="100%">
+
+### Examples
+
+| You want … | How |
+|---|---|
+| **all printers on all computers** (small office) | GPO on the computers' OU, enter all queues under **Printers**, leave the right side empty. |
+| **printers per floor or department** | One AD group per printer, e.g. `GG-Print-Lab`. In **Printers**: `lab-color` → `GG-Print-Lab`. Put the computer accounts in the group – nested groups count. When a computer changes group, the printer follows at the next run. |
+| **one printer for several groups** | Separate the groups with commas: `accounts` → `GG-Print-Accounts, GG-Print-Management`. |
+| **several departments or tenants with their own admins** | Set the **Spool Center server** once in a GPO on the domain. Each department gets its own GPO on its OU with only the list **Printers**. The lists add up on the computer. |
+| **laptops working over VPN** | Also start the agent as an **immediate task** (picture above). It sets up the printers as soon as the VPN is up and then runs every 30 minutes by itself. |
+| **a default printer per user group** | In a GPO for the users, **Default printer** with the queue name; limit it to the group with security filtering. |
+| **keep the assignment in Spool Center instead** | In **Spool Center server**, tick "Assignment from Spool Center instead of the list", leave the list empty and set the AD groups at the printer in Spool Center. Never both. |
+
+### Common pitfalls
+
+- **Logon script instead of startup script:** the agent must run under *Computer Configuration* as
+  **SYSTEM**, otherwise it may not set up printers for the whole computer.
+- **Immediate task with `%LogonUser%`:** set the user account to `NT AUTHORITY\SYSTEM`.
+- **"Only on AC power"** under Conditions: switch it off, otherwise it does not run on laptops on battery.
+- **List and "Assignment from Spool Center" at once:** with the box ticked, the list is not used.
+- **IP address instead of name** with encrypted printing: the name must match the certificate – best
+  enter the full name.
+- **Testing without risk:** `spoolcenter-agent.ps1 -Check` in a PowerShell as administrator shows the
+  policy, the computer's groups and what the agent would do, without changing anything.
+
 More in the manual: [Deployment by Group Policy](app/static/help/manual.en.md#deployment-by-group-policy).
 
 ## Features

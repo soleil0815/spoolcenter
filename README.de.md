@@ -58,6 +58,42 @@ Drucker dazukommen oder wegfallen.
 - **Abgesichert:** läuft im eingeschränkten Sprachmodus (AppLocker, App Control); Testlauf ohne
   Änderungen mit `-Check`.
 
+### So sieht das aus
+
+Eine GPO für die Rechner, darin der Server, die Druckerliste und für die Benutzer der Standarddrucker
+(Einstellungsbericht der Gruppenrichtlinienverwaltung, Beispielwerte):
+
+<img src=".github/readme/gpo-policy-de.png" alt="Einstellungsbericht: Spool-Center-Server druck.firma.local, Druckerliste labor-farbe → GG-Drucker-Labor, verwaltung → GG-Drucker-Verwaltung und GG-Drucker-Chef, empfang ohne Gruppe; Standarddrucker empfang" width="100%">
+
+Den Agenten starten – als Startskript für Rechner im Haus und zusätzlich als sofortige Aufgabe für
+Laptops mit VPN (läuft bei jeder Aktualisierung der Gruppenrichtlinie, also auch, sobald das VPN steht):
+
+<img src=".github/readme/gpo-task-de.png" alt="Sofortige Aufgabe als NT-AUTORITÄT\SYSTEM mit höchsten Privilegien, powershell.exe mit dem Agenten aus dem NETLOGON, nicht nur im Netzbetrieb, nicht nur einmal anwenden; dazu das Startskript" width="100%">
+
+### Beispiele
+
+| Du willst … | So geht's |
+|---|---|
+| **alle Drucker an alle Rechner** (kleines Büro) | GPO an der Rechner-OU, unter **Drucker** alle Warteschlangen eintragen, rechte Seite leer lassen. |
+| **Drucker je Etage oder Abteilung** | Je Drucker eine AD-Gruppe, z. B. `GG-Drucker-Labor`. In **Drucker**: `labor-farbe` → `GG-Drucker-Labor`. Rechnerkonten in die Gruppe – verschachtelte Gruppen zählen mit. Wechselt ein Rechner die Gruppe, wandert der Drucker beim nächsten Lauf mit. |
+| **einen Drucker für mehrere Gruppen** | Gruppen mit Komma trennen: `verwaltung` → `GG-Drucker-Verwaltung, GG-Drucker-Chef`. |
+| **mehrere Abteilungen oder Mandanten mit eigenen Admins** | Den **Spool-Center-Server** einmal in einer GPO an der Domäne. Jede Abteilung bekommt eine eigene GPO an ihrer OU, nur mit der Liste **Drucker**. Die Listen werden auf dem Rechner zusammengeführt. |
+| **Laptops, die per VPN arbeiten** | Den Agenten zusätzlich als **sofortige Aufgabe** starten (Bild oben). Er richtet die Drucker ein, sobald das VPN steht, und läuft danach alle 30 Minuten von selbst. |
+| **einen Standarddrucker je Benutzergruppe** | In einer GPO für die Benutzer **Standarddrucker** mit dem Warteschlangennamen; per Sicherheitsfilterung auf die Gruppe beschränken. |
+| **die Zuordnung lieber in Spool Center pflegen** | In **Spool-Center-Server** „Zuordnung aus Spool Center statt der Liste“ anhaken, Liste leer lassen, die AD-Gruppen beim Drucker in Spool Center eintragen. Nie beides. |
+
+### Typische Stolperfallen
+
+- **Anmeldeskript statt Startskript:** Der Agent muss unter *Computerkonfiguration* als **SYSTEM** laufen,
+  sonst darf er keine Drucker für den ganzen Rechner einrichten.
+- **Sofortige Aufgabe mit `%LogonUser%`:** Benutzerkonto auf `NT-AUTORITÄT\SYSTEM` stellen.
+- **„Nur im Netzbetrieb“** in den Bedingungen: ausschalten, sonst läuft sie auf Laptops im Akkubetrieb nicht.
+- **Liste und „Zuordnung aus Spool Center“ zugleich:** Mit Haken wird die Liste nicht verwendet.
+- **IP-Adresse statt Name** bei verschlüsseltem Druck: Der Name muss zum Zertifikat passen – am besten
+  den vollständigen Namen eintragen.
+- **Testen ohne Risiko:** `spoolcenter-agent.ps1 -Check` in einer PowerShell als Administrator zeigt
+  Richtlinie, Gruppen des Rechners und was der Agent tun würde, ohne etwas zu ändern.
+
 Alles Weitere im Handbuch: [Verteilung per Gruppenrichtlinie](app/static/help/manual.de.md#verteilung-per-gruppenrichtlinie).
 
 ## Funktionen
