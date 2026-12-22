@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.17.0 – 2026-12-22
+
 - Deployment: **Windows: Group Policy** is the first tab, highlighted and marked as recommended; then Windows: script
   and Mac: script. Manual: a section on computers that are only in Entra ID (Intune), and up-to-date pictures –
   the screenshot script now makes them too.
