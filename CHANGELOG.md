@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.18.0 – 2026-12-22
+
 - **Group Policy agent (version 4) and Windows script:** when a printer gets a new address (for example after switching
   on "Encrypted"), Windows 11 could report "The specified printer already exists" and name the new printer
   "QUEUE @ SERVER". Such a printer now gets its right name. The computer also checks first whether it can use the new
