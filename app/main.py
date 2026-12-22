@@ -494,6 +494,13 @@ def driver_of(p: dict[str, Any], meta: dict[str, Any] | None = None,
     return "", ""
 
 
+def model_from_driver(name: str) -> str:
+    """The printer's model out of a model driver's name, for printers that do not tell it themselves:
+    "HP LaserJet 1320 Series, hpcups 3.23.12" → "HP LaserJet 1320 Series"."""
+    name = re.split(r",| Foomatic/| - CUPS\+| \(recommended\)", name, maxsplit=1)[0]
+    return " ".join(name.split())[:120]
+
+
 # Defaults of each queue (duplex, colour, paper, tray) for the overview. Reading them means fetching
 # the printer description from CUPS, so they are kept until the configuration changes (every change
 # made here or taken from the partner server changes the revision) or for five minutes at most.
@@ -529,9 +536,10 @@ def _enrich(printers: list[dict[str, Any]], request: Request) -> list[dict[str, 
             p["model"] = meta["model"]
         elif dev.get("model"):
             p["model"] = dev["model"]
-        elif (p["model"].endswith("IPP Everywhere") or p["model"] in GENERIC_MODELS
-              or p["driver"] in ("model", "")):
+        elif p["model"].endswith("IPP Everywhere") or p["model"] in GENERIC_MODELS or p["driver"] == "":
             p["model"] = ""  # only the driver's name is known, shown separately
+        elif p["driver"] == "model":
+            p["model"] = model_from_driver(p["model"])
         p["client_url"] = winscript.client_url(host, CFG.cups_port, p["name"])
         p["groups"] = DB.queue_groups(p["name"])
         p["device"] = cache.get(p["name"])
@@ -667,6 +675,7 @@ class PrinterUpdate(BaseModel):
     driver: str = Field(default="", max_length=20)   # empty = keep the driver
     ppd: str = Field(default="", max_length=255)
     groups: list[str] | None = Field(default=None, max_length=50)   # None = keep the AD groups
+    model: str | None = Field(default=None, max_length=120)   # None = keep, empty = automatic
 
 
 @app.put("/api/printers/{name}")
@@ -696,6 +705,12 @@ def update_printer(name: str, body: PrinterUpdate, s: Session = Depends(writable
             defaults = _clean_defaults(body.defaults, body.driver)  # new driver, new defaults
             log.info("%s: driver of %s changed to %s %s", s.username, name, body.driver, ppd)
     try:
+        if body.model is not None:
+            meta = DB.queue_meta(name) or {}
+            text = " ".join("".join(c if c.isprintable() else " " for c in body.model).split())
+            if text != meta.get("model", ""):
+                driver, ppd = driver_of(current, meta) if not body.driver else (meta["driver"], meta["ppd"])
+                DB.set_queue_meta(name, driver, int(time.time()), text, ppd)
         if groups is not None and groups != DB.queue_groups(name):
             DB.set_queue_groups(name, groups)
             log.info("%s: AD groups of %s: %s", s.username, name, ", ".join(groups) or "(all computers)")
