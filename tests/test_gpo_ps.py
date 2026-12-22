@@ -28,6 +28,38 @@ $global:Reg = $S.reg
 $global:Files = $S.files
 $global:Calls = [System.Collections.ArrayList]::new()
 
+# Windows 11 sets up two devices per IPP printer: the queue and the IPP device behind it ("name @ server").
+# Removing the queue (Win32_Printer) leaves the IPP device, as on a real computer.
+$global:Pnp = [System.Collections.ArrayList]::new()
+foreach ($d in @($S.pnp)) { if ($d) { $null = $global:Pnp.Add($d) } }
+function Add-FakeDevices([string]$Name, [string]$Url) {
+    $c = "{$([guid]::NewGuid().ToString().ToUpper())}"
+    $null = $global:Pnp.Add(@{ id = "SWD\PRINTENUM\$c-q"; cls = 'PrintQueue'; name = $Name; container = $c; url = '' })
+    $null = $global:Pnp.Add(@{ id = "SWD\IPP\$($c.Trim('{}'))"; cls = 'SoftwareDevice'; name = "$Name @ PS"; container = $c; url = $Url })
+}
+function Get-PnpDevice {
+    param([string]$Class, [string]$InstanceId)
+    foreach ($d in @($global:Pnp)) {
+        if ($Class -and $d.cls -ne $Class) { continue }
+        if ($InstanceId -and $d.id -ne $InstanceId) { continue }
+        [pscustomobject]@{ InstanceId = $d.id; FriendlyName = $d.name; Class = $d.cls }
+    }
+}
+function Get-PnpDeviceProperty {
+    param([string]$InstanceId, [string]$KeyName)
+    $d = @($global:Pnp | Where-Object { $_.id -eq $InstanceId })[0]
+    if (-not $d) { return }
+    if ($KeyName) { return [pscustomobject]@{ KeyName = $KeyName; Data = $d.container } }
+    [pscustomobject]@{ KeyName = 'DEVPKEY_Device_ContainerId'; Data = $d.container }
+    if ($d.url) { [pscustomobject]@{ KeyName = '{A35996AB-11CF-4935-8B61-A6761081ECDF} 12'; Data = $d.url } }
+}
+function pnputil.exe {
+    $id = $args[1]
+    $null = $global:Calls.Add("pnputil $id")
+    foreach ($d in @($global:Pnp)) { if ($d.id -eq $id) { $global:Pnp.Remove($d) } }
+    $global:LASTEXITCODE = 0
+}
+
 function Join-Path { "$($args[0])\$($args[1])" }
 function Add-Content { }
 function Get-CimInstance {
@@ -39,9 +71,13 @@ function Invoke-CimMethod {
     if ($MethodName -eq 'SetDefaultPrinter') { foreach ($o in $input) { $null = $global:Calls.Add("default $($o.Name)") }; return }
     $null = $global:Printers.Add($Arguments.Name)
     $null = $global:Calls.Add("add $($Arguments.Name) $($Arguments.IppURL)")
+    Add-FakeDevices $Arguments.Name $Arguments.IppURL
 }
 function Remove-CimInstance {
-    foreach ($o in $input) { $global:Printers.Remove($o.Name); $null = $global:Calls.Add("remove $($o.Name)") }
+    foreach ($o in $input) {
+        $global:Printers.Remove($o.Name); $null = $global:Calls.Add("remove $($o.Name)")
+        foreach ($d in @($global:Pnp)) { if ($d.cls -eq 'PrintQueue' -and $d.name -eq $o.Name) { $global:Pnp.Remove($d) } }
+    }
 }
 function Test-Path { param([string]$Path, [string]$LiteralPath) $P = if ($LiteralPath) { $LiteralPath } else { $Path }; $global:Reg.ContainsKey($P) -or $global:Files.ContainsKey($P) }
 function New-Item {
@@ -83,7 +119,7 @@ function Start-Sleep { }
 
 $Out = & $Script -Check:$Check -UserDefault:$UserDefault -Uninstall:$Uninstall
 $Code = $LASTEXITCODE
-@{ printers = @($global:Printers); reg = $global:Reg; files = $global:Files; calls = @($global:Calls); out = @($Out); code = $Code } |
+@{ printers = @($global:Printers); reg = $global:Reg; files = $global:Files; pnp = @($global:Pnp); calls = @($global:Calls); out = @($Out); code = $Code } |
     ConvertTo-Json -Depth 6 | Microsoft.PowerShell.Utility\Out-File -FilePath $StateFile -Encoding utf8
 """
 
@@ -132,7 +168,7 @@ class Pc:
         self.harness = tmp_path / "harness.ps1"
         self.harness.write_text(HARNESS, encoding="utf-8")
         self.state_file = tmp_path / "state.json"
-        self.state = {"printers": [], "reg": {}, "files": {}}
+        self.state = {"printers": [], "reg": {}, "files": {}, "pnp": []}
 
     def policy(self, server="druck.firma.local", listed=None, all_shared=False, interval=None):
         self.listed = listed or {}
@@ -151,7 +187,7 @@ class Pc:
         if user_default:
             reg["HKCU:\\SOFTWARE\\Policies\\SpoolCenter"] = {"DefaultPrinter": user_default}
         self.state_file.write_text(json.dumps({"printers": self.state["printers"], "reg": reg,
-                                               "files": self.state["files"]}))
+                                               "files": self.state["files"], "pnp": self.state["pnp"]}))
         env = dict(os.environ, T_LIST=json.dumps(getattr(self, "listed", {})), T_GROUPS=groups,
                    T_DC="1" if dc else "0", T_SERVER="1" if server else "0", T_INFO=json.dumps(info))
         cmd = [PWSH or "pwsh", "-NoProfile", "-NonInteractive", "-File", str(self.harness),
@@ -165,6 +201,7 @@ class Pc:
         st["out"] = "\n".join(st["out"] or [])
         st["reg"] = st["reg"] or {}
         st["files"] = st["files"] or {}
+        st["pnp"] = st["pnp"] or []
         st["reg"].pop("HKCU:\\SOFTWARE\\Policies\\SpoolCenter", None)
         self.state = st
         return st
@@ -326,3 +363,54 @@ def test_uninstall_removes_printers_tasks_and_files(tmp_path):
     st = pc.run("-Uninstall")
     assert st["printers"] == ["Fremd"] and "tasks removed" in st["calls"], st["out"]
     assert not [k for k in st["reg"] if k.startswith("HKLM:\\SOFTWARE\\SpoolCenter\\Agent")]
+
+
+def _ipp(st):
+    return sorted(d["name"] for d in st["pnp"] if d["id"].startswith("SWD\\IPP\\"))
+
+
+def test_removing_a_printer_also_removes_its_ipp_device(tmp_path):
+    # Windows 11 keeps an IPP device ("name @ server") next to the queue; left behind, it builds the
+    # printer again at the next start. Removing must take both.
+    pc = Pc(tmp_path)
+    pc.state["pnp"] = [{"id": "SWD\\IPP\\FOREIGN", "cls": "SoftwareDevice", "name": "Fremd @ andere",
+                        "container": "{FOREIGN}", "url": "http://192.0.2.9:631/printers/x"}]
+    pc.policy(listed={"lab": "", "alle": ""})
+    st = pc.run()
+    assert _ipp(st) == ["Alle @ PS", "Fremd @ andere", "Labor @ PS"], st["pnp"]
+    pc.policy(listed={"alle": ""})
+    st = pc.run()
+    assert st["printers"] == ["Alle"], st["out"]
+    assert _ipp(st) == ["Alle @ PS", "Fremd @ andere"], st["pnp"]                # foreign device untouched
+    assert not [d for d in st["pnp"] if d["name"] == "Labor"]
+    assert [c for c in st["calls"] if c.startswith("pnputil SWD\\IPP\\")], st["calls"]
+
+
+def test_left_over_ipp_device_is_found_by_its_address(tmp_path):
+    # the queue is already gone (removed by an older agent or by hand), only the IPP device is left
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": "", "alle": ""})
+    pc.run()
+    pc.state["printers"] = [p for p in pc.state["printers"] if p != "Labor"]
+    pc.state["pnp"] = [d for d in pc.state["pnp"] if not (d["cls"] == "PrintQueue" and d["name"] == "Labor")]
+    pc.policy(listed={"alle": ""})
+    st = pc.run()
+    assert _ipp(st) == ["Alle @ PS"], st["pnp"]
+
+
+def test_renewing_a_printer_does_not_pile_up_ipp_devices(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    pc.run()
+    info = json.loads(json.dumps(INFO))
+    info["printers"][0]["generation"] = 2
+    st = pc.run(info=info)
+    assert "RENEW: Labor" in st["out"] and _ipp(st) == ["Labor @ PS"], st["pnp"]
+
+
+def test_uninstall_removes_the_ipp_devices_too(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": "", "alle": ""})
+    pc.run()
+    st = pc.run("-Uninstall")
+    assert st["printers"] == [] and st["pnp"] == [], st["pnp"]
