@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.17.1 – 2026-12-22
+
 - iPhone, iPad and Mac: no more repeated question whether a printer is still "the previously used printer with
   the same name". CUPS chose the certificate for encrypted printing by the name the network currently gave the
   server's address, and made another one for each new name (IPv4 or IPv6, DNS not reachable for a moment, a new
