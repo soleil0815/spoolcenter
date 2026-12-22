@@ -7,6 +7,7 @@ Print-Job (the document is read and thrown away; the job is reported as complete
 
 The levels are black, cyan, magenta, yellow (colour printer, four values) or black only (one value),
 optionally followed by a waste or drum level. Printer URI: ipp://<host>:<port>/ipp/print
+A seventh argument names attributes and document formats to leave out: "application/pdf,media-supported".
 Only meant for test machines – it has no authentication and listens on the address given.
 """
 from __future__ import annotations
@@ -50,7 +51,7 @@ def printer_attrs(cfg: dict) -> list[tuple[int, str, object]]:
         cols.append(c)
     types = ["toner" if c != "none" else "opc" for c in cols]
     uri = f"ipp://{cfg['host']}:{cfg['port']}/ipp/print"
-    return [
+    attrs = [
         (ipp.TAG_URI, "printer-uri-supported", uri),
         (ipp.TAG_KEYWORD, "uri-security-supported", "none"),
         (ipp.TAG_KEYWORD, "uri-authentication-supported", "none"),
@@ -95,6 +96,10 @@ def printer_attrs(cfg: dict) -> list[tuple[int, str, object]]:
         (ipp.TAG_INTEGER, "marker-low-levels", [10] * len(levels)),
         (ipp.TAG_INTEGER, "marker-high-levels", [100] * len(levels)),
     ]
+    # a printer that reports less than CUPS needs, e.g. a small Lexmark with AirPrint switched off
+    left_out = cfg.get("without", ())
+    return [(tag, name, [v for v in value if v not in left_out] if name == "document-format-supported" else value)
+            for tag, name, value in attrs if name not in left_out]
 
 
 def make_handler(cfg: dict):
@@ -155,10 +160,11 @@ def make_handler(cfg: dict):
 
 
 def main() -> None:
-    if len(sys.argv) != 6:
+    if len(sys.argv) not in (6, 7):
         sys.exit(__doc__)
-    host, port, model, location, levels = sys.argv[1:]
+    host, port, model, location, levels = sys.argv[1:6]
     cfg = {"host": host, "port": int(port), "model": model, "location": location,
+           "without": sys.argv[6].split(",") if len(sys.argv) == 7 else [],
            "levels": [max(0, min(100, int(v))) for v in levels.split(",") if v.strip()]}
     ThreadingHTTPServer((host, int(port)), make_handler(cfg)).serve_forever()
 

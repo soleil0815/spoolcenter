@@ -6,6 +6,13 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- **"Driverless possible" now keeps its promise:** Query and the network search ask CUPS itself whether the printer
+  reports everything needed. Before, e.g. a Lexmark MB2236adw with AirPrint switched off was offered as driverless, and
+  creating the queue then failed. Now a driver by model is suggested right away, with a note why.
+- **Settings in tabs**, like Deployment: General, Sign-in and API, Active Directory, HTTPS certificate, Redundancy, Backup
+  and diagnostics. "More options" (Deployment, OpenID Connect) and the cards for OpenID Connect and API tokens are no
+  longer folded away.
+
 ## 0.19.0 – 2026-12-22
 
 - **Search the network for printers** (Add printer): in the server's own networks and in other subnets, e.g. one only for

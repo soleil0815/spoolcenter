@@ -447,7 +447,7 @@ function showCluster() {
   if (!badge || !banner) return;
   if (!clusterOn()) { badge.replaceChildren(); banner.replaceChildren(); return; }
   const c = state.info.cluster;
-  badge.replaceChildren(h("button", { class: "cluster-badge", title: t("cl.badge_title"), onclick: () => go("settings") },
+  badge.replaceChildren(h("button", { class: "cluster-badge", title: t("cl.badge_title"), onclick: () => { settingsView.tab = "cluster"; go("settings"); } },
     clusterPill(c.state), h("span", {}, c.waiting ? t("cl.waiting_short") : t("cl." + c.role))));
   if (c.state === "active") { banner.replaceChildren(); return; }
   const port = location.port ? ":" + location.port : "";
@@ -1086,6 +1086,7 @@ function buildAddForm(target, info, fromPrinter) {
     ipp: info.kind === "ipp", driverless: info.driverless, initial, query: info.model || "",
     onchange: v => { if (defs.el) defs.el.style.display = v === "raw" ? "none" : ""; },
   });
+  const incomplete = info.incomplete ? h("div", { class: "note warn" }, t("add.incomplete")) : null;
   const shared = sw(true, null, t("add.share"));
   const groups = groupsField(fromPrinter ? fromPrinter.groups : []);
 
@@ -1095,6 +1096,7 @@ function buildAddForm(target, info, fromPrinter) {
       field(t("add.queue"), name, t("add.queue_hint"))),
     field(t("add.location"), location),
     groups.el,
+    incomplete,
     picker.el,
     defs.el,
     h("div", { style: "margin-top:4px" }, shared.el)].filter(Boolean));
@@ -1448,7 +1450,6 @@ function deploySection(kind, printers, templates) {
     remove.input.checked = !!tp.remove_unlisted;
     tls.input.checked = only || !!tp.tls;
     outside.input.checked = !!tp.outside_all;
-    updOptions();
     const missing = (tp.printers || []).filter(n => !checks[n]);
     if (missing.length) toast(t("dep.missing", { list: missing.join(", ") }), true);
   });
@@ -1491,13 +1492,7 @@ function deploySection(kind, printers, templates) {
   // Folded options: what is switched on stays visible in the summary, also after loading a template
   const optList = [[remove, "dep.remove", "dep.remove_hint"], [tls, "dep.tls", isWin ? "dep.tls_hint" : "dep.mac_tls_hint"]];
   if (groupsNote) optList.push([outside, "dep.outside_all", isWin ? "dep.outside_hint" : "dep.mac_outside_hint"]);
-  const active = h("span", { class: "small muted" });
-  function updOptions() {
-    active.textContent = optList.filter(o => o[0].input.checked).map(o => t(o[1])).join(" · ") || t("dep.options_none");
-  }
-  optList.forEach(o => o[0].input.addEventListener("change", updOptions));
-  updOptions();
-  const options = h("details", { class: "fold" }, h("summary", {}, t("dep.options"), " ", active),
+  const options = h("fieldset", {}, h("legend", {}, t("dep.options")),
     h("div", { class: "opts" }, optList.map(o => hint(o[0].el, t(o[2])))));
   const form = h("div", { class: "card" },
     printers.length ? [...picker, groupsNote] : h("p", { class: "muted pad-x" }, t("dep.none_yet")),
@@ -1549,6 +1544,8 @@ function showScripts(out, res, title) {
 }
 
 // --------------------------------------------------------------- settings ---
+
+const settingsView = { tab: "general" };     // the tab stays the same when the page is drawn again after saving
 
 async function pageSettings(main) {
   let s;
@@ -1634,9 +1631,19 @@ async function pageSettings(main) {
       row(t("set.supplies"), t("set.every", { n: Math.round(s.poll_interval / 60) })),
       row(t("set.ad"), s.ldap.enabled ? t("set.ad_on", { url: s.ldap.url, group: s.ldap.group }) : t("set.ad_off"))));
 
-  main.replaceChildren(pageHead(t("set.title"), null),
-    h("div", { class: "stack", style: "max-width:760px" }, fileCard(s.file), await clusterCard(row), general, await adCard(s.file),
-      await oidcCard(s.file), await tlsCard(row, s.file), pwCard, await tokensCard(), backup, diagCard(), info));
+  const [clusterEl, adEl, oidcEl, tlsEl, tokensEl] = await Promise.all([clusterCard(row), adCard(s.file), oidcCard(s.file),
+    tlsCard(row, s.file), tokensCard()]);
+  // One subject at a time, like Deployment. All panels stay in the page, so nothing typed gets lost.
+  const panels = [["general", "set.general", [general, info]], ["signin", "set.tab_signin", [pwCard, oidcEl, tokensEl]],
+    ["ad", "ad.title", [adEl]], ["tls", "tls.title", [tlsEl]], ["cluster", "cl.title", [clusterEl]],
+    ["backup", "set.tab_backup", [backup, diagCard()]]]
+    .map(([key, label, cards]) => [key, label, h("div", { class: "stack", id: "set-" + key, role: "tabpanel" }, cards)]);
+  const tabs = tabBar(panels.map(([key, label]) => [t(label), "set-" + key]), idx => {
+    panels.forEach(([, , el], i) => { el.hidden = i !== idx; });
+    settingsView.tab = panels[idx][0];
+  }, t("set.title"));
+  main.replaceChildren(pageHead(t("set.title"), null), h("div", { class: "settings" }, fileCard(s.file), tabs.bar, ...panels.map(x => x[2])));
+  tabs.show(Math.max(0, panels.findIndex(x => x[0] === settingsView.tab)));
 }
 
 /* The configuration file: what it sets, and what is wrong with it */
@@ -1686,8 +1693,8 @@ async function oidcCard(file) {
     if (!await confirmBox(t("oidc.off"), t("oidc.off_q"), t("oidc.off"), true)) return;
     try { await api("DELETE", "/api/oidc"); toast(t("common.done")); go("settings"); } catch (e) { toast(e.message, true); }
   });
-  return h("div", { class: "card pad", id: "oidc" }, h("details", { class: "fold", open: c.enabled },
-    h("summary", {}, h("h2", { style: "display:inline" }, t("oidc.title")), " ",
+  return h("div", { class: "card pad", id: "oidc" },
+    h("div", {}, h("h2", { style: "display:inline" }, t("oidc.title")), " ",
       h("span", { class: "pill " + (c.enabled ? "ok" : "plain") }, t(c.enabled ? "oidc.on" : "oidc.is_off"))),
     h("p", { class: "muted small" }, t("oidc.text"), " ",
       h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("oidc"); } }, t("help.link_oidc"))),
@@ -1698,10 +1705,10 @@ async function oidcCard(file) {
     h("div", { class: "grid2" }, field(t("oidc.client"), client), field(t("oidc.secret"), secret, t("oidc.secret_hint"))),
     h("div", { class: "grid2" }, field(t("oidc.group"), group, t("oidc.group_hint")), field(t("oidc.label"), label, t("oidc.label_hint"))),
     h("div", { class: "row", style: "gap:10px;align-items:center;margin:6px 0 14px" }, caBtn, caNote, caFile),
-    h("details", { class: "fold", style: "margin-bottom:14px" }, h("summary", {}, t("oidc.more")),
-      h("div", { class: "grid2", style: "margin-top:10px" }, field(t("oidc.claim"), claim), field(t("oidc.user_claim"), userClaim)),
+    h("fieldset", {}, h("legend", {}, t("oidc.more")),
+      h("div", { class: "grid2" }, field(t("oidc.claim"), claim), field(t("oidc.user_claim"), userClaim)),
       field(t("oidc.scopes"), scopes)),
-    h("div", { class: "row" }, save, del)));
+    h("div", { class: "row" }, save, del));
 }
 
 /* API tokens for other programs */
@@ -1738,13 +1745,13 @@ async function tokensCard() {
       shown.addEventListener("close", () => go("settings"));
     }));
   };
-  return h("div", { class: "card pad", id: "tokens" }, h("details", { class: "fold", open: list.length > 0 },
-    h("summary", {}, h("h2", { style: "display:inline" }, t("tok.title")), " ", h("span", { class: "pill plain" }, String(list.length))),
+  return h("div", { class: "card pad", id: "tokens" },
+    h("h2", { style: "margin-bottom:8px" }, t("tok.title")),
     h("p", { class: "muted small" }, t("tok.text"), " ",
       h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("api"); } }, t("help.link_api"))),
     rows.length ? h("div", { class: "tablewrap", style: "margin-bottom:12px" }, h("table", {}, h("thead", {}, h("tr", {},
       ["tok.name", "tok.scope", "tok.expires", "tok.used"].map(k => h("th", {}, t(k))), h("th", {}, ""))), h("tbody", {}, rows))) : null,
-    h("div", { class: "row" }, h("button", { class: "btn", onclick: create }, icon("plus"), t("tok.new")))));
+    h("div", { class: "row" }, h("button", { class: "btn", onclick: create }, icon("plus"), t("tok.new"))));
 }
 
 /* Active Directory: connection (web interface or .env), service account, OUs with printer groups */
