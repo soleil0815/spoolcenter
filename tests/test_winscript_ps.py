@@ -54,6 +54,38 @@ if ($env:T_REAL_AD -eq '1') {
     [psobject].Assembly.GetType('System.Management.Automation.TypeAccelerators')::Add('adsisearcher', [FakeSearcher])
 }
 
+# Windows 11 sets up two devices per IPP printer: the queue and the IPP device behind it ("name @ server").
+# Removing the queue (Win32_Printer) leaves the IPP device, as on a real computer.
+$global:Pnp = [System.Collections.ArrayList]::new()
+foreach ($d in @($S.pnp)) { if ($d) { $null = $global:Pnp.Add($d) } }
+function Add-FakeDevices([string]$Name, [string]$Url) {
+    $c = "{$([guid]::NewGuid().ToString().ToUpper())}"
+    $null = $global:Pnp.Add(@{ id = "SWD\PRINTENUM\$c-q"; cls = 'PrintQueue'; name = $Name; container = $c; url = '' })
+    $null = $global:Pnp.Add(@{ id = "SWD\IPP\$($c.Trim('{}'))"; cls = 'SoftwareDevice'; name = "$Name @ PS"; container = $c; url = $Url })
+}
+function Get-PnpDevice {
+    param([string]$Class, [string]$InstanceId)
+    foreach ($d in @($global:Pnp)) {
+        if ($Class -and $d.cls -ne $Class) { continue }
+        if ($InstanceId -and $d.id -ne $InstanceId) { continue }
+        [pscustomobject]@{ InstanceId = $d.id; FriendlyName = $d.name; Class = $d.cls }
+    }
+}
+function Get-PnpDeviceProperty {
+    param([string]$InstanceId, [string]$KeyName)
+    $d = @($global:Pnp | Where-Object { $_.id -eq $InstanceId })[0]
+    if (-not $d) { return }
+    if ($KeyName) { return [pscustomobject]@{ KeyName = $KeyName; Data = $d.container } }
+    [pscustomobject]@{ KeyName = 'DEVPKEY_Device_ContainerId'; Data = $d.container }
+    if ($d.url) { [pscustomobject]@{ KeyName = '{A35996AB-11CF-4935-8B61-A6761081ECDF} 12'; Data = $d.url } }
+}
+function pnputil.exe {
+    $id = $args[1]
+    $null = $global:Calls.Add("pnputil $id")
+    foreach ($d in @($global:Pnp)) { if ($d.id -eq $id) { $global:Pnp.Remove($d) } }
+    $global:LASTEXITCODE = 0
+}
+
 function Join-Path { "$($args[0])\$($args[1])" }
 function Add-Content { }
 function Get-CimInstance {
@@ -67,9 +99,13 @@ function Invoke-CimMethod {
     param($Namespace, $ClassName, $MethodName, $Arguments)
     $null = $global:Printers.Add($Arguments.Name)
     $null = $global:Calls.Add("add $($Arguments.Name)")
+    Add-FakeDevices $Arguments.Name $Arguments.IppURL
 }
 function Remove-CimInstance {
-    foreach ($o in $input) { $global:Printers.Remove($o.Name); $null = $global:Calls.Add("remove $($o.Name)") }
+    foreach ($o in $input) {
+        $global:Printers.Remove($o.Name); $null = $global:Calls.Add("remove $($o.Name)")
+        foreach ($d in @($global:Pnp)) { if ($d.cls -eq 'PrintQueue' -and $d.name -eq $o.Name) { $global:Pnp.Remove($d) } }
+    }
 }
 function Test-Path { param([string]$Path) $global:Reg.ContainsKey($Path) }
 function New-Item {
@@ -106,7 +142,7 @@ function Remove-Item {
 
 $Out = & $Script -Check:$Check
 $Code = $LASTEXITCODE
-@{ printers = @($global:Printers); reg = $global:Reg; calls = @($global:Calls); out = @($Out); code = $Code;
+@{ printers = @($global:Printers); reg = $global:Reg; pnp = @($global:Pnp); calls = @($global:Calls); out = @($Out); code = $Code;
    filters = @($global:Filters) } |
     ConvertTo-Json -Depth 5 | Set-Content -Path $StateFile
 """
@@ -137,10 +173,11 @@ class Computer:
         self.harness = tmp_path / "harness.ps1"
         self.harness.write_text(HARNESS, encoding="utf-8")
         self.state_file = tmp_path / "state.json"
-        self.state = {"printers": [], "reg": {}}
+        self.state = {"printers": [], "reg": {}, "pnp": []}
 
     def run(self, domain=True, groups="", offline=False, check=False, path=""):
-        self.state_file.write_text(json.dumps({"printers": self.state["printers"], "reg": self.state["reg"]}))
+        self.state_file.write_text(json.dumps({"printers": self.state["printers"], "reg": self.state["reg"],
+                                               "pnp": self.state["pnp"]}))
         env = dict(os.environ, T_DOMAIN="1" if domain else "0", T_GROUPS=groups, T_OFFLINE="1" if offline else "0",
                    T_REAL_AD="1" if self.real_ad else "0", T_PATH=path)
         cmd = [PWSH or "pwsh", "-NoProfile", "-NonInteractive", "-File", str(self.harness),
@@ -152,6 +189,7 @@ class Computer:
         self.state["calls"] = self.state["calls"] or []
         self.state["out"] = "\n".join(self.state["out"] or [])
         self.state["reg"] = self.state["reg"] or {}
+        self.state["pnp"] = self.state["pnp"] or []
         return self.state
 
 
@@ -233,3 +271,12 @@ def test_the_real_lookup_asks_for_nested_groups_of_the_computer_account(tmp_path
     st = pc.run(offline=True)        # no domain controller: the groups from the run before
     assert st["printers"] == ["Alle", "Labor"] and "using the AD groups" in st["out"], st["out"]
 
+
+
+def test_removing_a_printer_also_removes_its_ipp_device(tmp_path):
+    pc = Computer(tmp_path)
+    pc.run(groups="GG-Labor")
+    assert sorted(d["name"] for d in pc.state["pnp"] if d["cls"] == "SoftwareDevice") == ["Alle @ PS", "Labor @ PS"]
+    st = pc.run(groups="")
+    assert st["printers"] == ["Alle"], st["out"]
+    assert sorted(d["name"] for d in st["pnp"]) == ["Alle", "Alle @ PS"], st["pnp"]

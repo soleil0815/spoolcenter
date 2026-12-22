@@ -21,6 +21,8 @@ from __future__ import annotations
 import re
 import time
 
+from .pshelpers import REMOVE_PRINTER
+
 MARKER = "Spool Center"
 
 TEXT = {
@@ -50,6 +52,7 @@ TEXT = {
         "new": "NEW: $($p.Name) -> $($p.Url)",
         "error": "ERROR: $($p.Name): $($_.Exception.Message)",
         "removed": "REMOVED: $OldName",
+        "device_left": "NOTE: $($DevName) - Windows could not remove the device $($Left -join ', '); remove it in Device Manager (Software devices)",
         "remove_error": "ERROR removing $($OldName): $($_.Exception.Message)",
         "done": "Done, errors: $Errors",
         "comment_registry": "# The script notes its printers in the registry (one key per printer, value Entry = marker and\n"
@@ -100,6 +103,7 @@ TEXT = {
         "new": "NEU: $($p.Name) -> $($p.Url)",
         "error": "FEHLER: $($p.Name): $($_.Exception.Message)",
         "removed": "ENTFERNT: $OldName",
+        "device_left": "HINWEIS: $($DevName) - Windows konnte das Geraet $($Left -join ', ') nicht entfernen; im Geraete-Manager (Softwaregeraete) entfernen",
         "remove_error": "FEHLER beim Entfernen: $($OldName): $($_.Exception.Message)",
         "done": "Fertig, Fehler: $Errors",
         "comment_registry": "# Das Skript merkt sich seine Drucker in der Registry (ein Schlüssel je Drucker, Wert Entry =\n"
@@ -216,6 +220,14 @@ function Write-Log([string]$Text) {{
     if (-not $Check) {{ Add-Content -Path $Log -Value $Line -Encoding UTF8 }}
     Write-Output $Line
 }}
+{REMOVE_PRINTER}
+# Removes a printer of this script completely (entry: "marker | address | version")
+function Remove-Ours([string]$DevName, [string]$OldEntry) {{
+    $Parts = "$OldEntry".Split('|')
+    $OldUrl = if ($Parts.Count -gt 1) {{ $Parts[1].Trim() }} else {{ '' }}
+    $Left = @(Remove-SpoolPrinter $DevName $OldUrl)
+    if ($Left.Count -gt 0) {{ Write-Log "{t["device_left"]}" }}
+}}
 
 $Errors = 0
 Write-Log "{t["start"]}"
@@ -304,7 +316,7 @@ foreach ($p in $Printers) {{
             # Removed because of groups only with groups fresh from the domain controller
             if ($GroupMode -eq 'live' -and $existing -and $Ours) {{
                 if ($Check) {{ Write-Log "{t["check_remove"]}"; continue }}
-                $existing | Remove-CimInstance
+                Remove-Ours $p.Name $Known[$p.Name]
                 Remove-Item -LiteralPath (Join-Path $Key $p.Name) -Recurse
                 Write-Log "{t["g_removed"]}"
             }} else {{
@@ -323,7 +335,7 @@ foreach ($p in $Printers) {{
                 continue
             }}
             Write-Log "{t["renew"]}"
-            $existing | Remove-CimInstance
+            Remove-Ours $p.Name $Known[$p.Name]
         }} elseif ($Ours) {{
             Write-Log "{t["readd"]}"
         }}
@@ -348,7 +360,7 @@ if ($RemoveUnlisted) {{
         if ($Names -contains $OldName -or -not ("$($Known[$OldName])" -like "$Marker | *")) {{ continue }}
         if ($Check) {{ Write-Log "{t["check_unlisted"]}"; continue }}
         try {{
-            @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $OldName }}) | Remove-CimInstance
+            Remove-Ours $OldName $Known[$OldName]
             Remove-Item -LiteralPath (Join-Path $Key $OldName) -Recurse
             Write-Log "{t["removed"]}"
         }} catch {{

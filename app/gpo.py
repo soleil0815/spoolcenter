@@ -26,7 +26,8 @@ from __future__ import annotations
 import io
 import zipfile
 
-AGENT_VERSION = 2
+from .pshelpers import REMOVE_PRINTER
+AGENT_VERSION = 3
 NAMESPACE = "SpoolCenter.Policies.SpoolCenter"
 
 TEXT = {
@@ -67,6 +68,7 @@ TEXT = {
         "adopt": "TAKEN OVER: $Name (was set up by a Spool Center script)",
         "skip": "SKIPPED: $Name exists but does not belong to Spool Center",
         "removed": "REMOVED: $OldName ($Why)",
+        "device_left": "NOTE: $($DevName) - Windows could not remove the device $($Left -join ', '); remove it in Device Manager (Software devices)",
         "why_policy": "no longer in the policy",
         "why_groups": "this computer is in none of its AD groups",
         "why_server": "no longer on the server",
@@ -120,6 +122,7 @@ TEXT = {
         "adopt": "UEBERNOMMEN: $Name (war von einem Spool-Center-Skript eingerichtet)",
         "skip": "UEBERSPRUNGEN: $Name gibt es schon, gehoert aber nicht zu Spool Center",
         "removed": "ENTFERNT: $OldName ($Why)",
+        "device_left": "HINWEIS: $($DevName) - Windows konnte das Geraet $($Left -join ', ') nicht entfernen; im Geraete-Manager (Softwaregeraete) entfernen",
         "why_policy": "nicht mehr in der Richtlinie",
         "why_groups": "dieser Rechner ist in keiner seiner AD-Gruppen",
         "why_server": "nicht mehr auf dem Server",
@@ -175,6 +178,13 @@ function Get-Value([string]$Path, [string]$Name) {{
     $Item = Get-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue
     if ($null -eq $Item) {{ return $null }}
     return ($Item | Select-Object -ExpandProperty $Name)
+}}
+{REMOVE_PRINTER}
+# Removes a printer of this agent completely and logs Windows devices that could not be removed
+function Remove-Managed([string]$DevName, [string]$OldEntry) {{
+    $OldUrl = "$OldEntry".Split('|')[0].Trim()
+    $Left = @(Remove-SpoolPrinter $DevName $OldUrl)
+    if ($Left.Count -gt 0) {{ Write-Log "{t["device_left"]}" }}
 }}
 
 # --- default printer (user part, runs at sign-in in the user's context) ---------------------------
@@ -269,7 +279,7 @@ function Get-ServerPrinters([string]$Url) {{
 if ($Uninstall) {{
     foreach ($Sub in @(Get-ChildItem -Path $Key -ErrorAction SilentlyContinue)) {{
         $OldName = $Sub.PSChildName
-        @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $OldName }}) | Remove-CimInstance
+        Remove-Managed $OldName "$(Get-Value $Sub.PSPath 'Entry')"
         Remove-Item -LiteralPath $Sub.PSPath -Recurse
         $Why = 'uninstall'
         Write-Log "{t["removed"]}"
@@ -457,7 +467,7 @@ foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
             }} else {{
                 Write-Log "{t["renew"]}"
             }}
-            $Existing | Remove-CimInstance
+            if ($Ours) {{ Remove-Managed $Name $Managed[$Name].Entry }} else {{ Remove-Managed $Name '' }}
         }} elseif ($Ours) {{
             Write-Log "{t["readd"]}"
         }}
@@ -485,7 +495,7 @@ foreach ($OldName in @($Managed.Keys | Sort-Object)) {{
     else {{ $Why = "{t["why_groups"]}" }}
     if ($Check) {{ Write-Log "{t["would_remove"]}"; continue }}
     try {{
-        @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $OldName }}) | Remove-CimInstance
+        Remove-Managed $OldName $Managed[$OldName].Entry
         Remove-Item -LiteralPath (Join-Path $Key $OldName) -Recurse
         Write-Log "{t["removed"]}"
     }} catch {{

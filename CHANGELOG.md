@@ -6,6 +6,15 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- Windows: removing a printer now removes it completely. Windows 11 creates an IPP device ("queue @ server",
+  `SWD\IPP\…`) next to the queue; the Group Policy agent and the Windows script only deleted the queue, so
+  the printer was still listed in Settings and Windows set it up again from that device at the next start.
+  The device is found by the container of the queue or by its printer address – never by name alone, and
+  never while another queue still uses it – and removed with `pnputil /remove-device`; a device that
+  cannot be removed is logged. The same applies when a printer is renewed or taken over, and on
+  `-Uninstall`. **Agent version 3:** put the new `spoolcenter-agent.ps1` on the share; generate the
+  Windows scripts again.
+
 ## 0.14.0 – 2026-12-21
 
 - Group Policy: the assignment of printers to AD groups is now kept in **one** place, either – or. Without
