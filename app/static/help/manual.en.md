@@ -74,7 +74,7 @@ systemctl --user start spoolcenter
 podman logs spoolcenter 2>&1 | grep "setup code"
 ```
 
-- **Port 631:** normal users may otherwise only open ports from 1024 on. The setting applies to all users of the server and to all ports from 631 on.
+- **Port 631:** normal users may otherwise only open ports from 1024 on. The setting applies to all users of the server and to all ports from 631 on. If you do not want that, set `CUPS_PORT` to a port from 1024 on (e.g. 6310) and redirect 631 to it in the server's firewall, e.g. with nftables: `nft add rule ip nat prerouting tcp dport 631 redirect to :6310` (assuming a table `nat` with the chain `prerouting`; also for `ip6`). Both ports have to be open: Bonjour and the web interface then name 6310. Enter the same **printing port** in the Group Policy.
 - **Settings:** in the file `spoolcenter.container` under `[Container]` as lines such as `Environment=TZ=Europe/Berlin`, with the same names as in `.env`. Then `systemctl --user daemon-reload` and `systemctl --user restart spoolcenter`.
 - **Updates:** `podman auto-update`, or daily by itself with `systemctl --user enable --now podman-auto-update.timer`.
 - **Redundancy** does not work this way: the shared address needs root on the server's network card. Use Docker for that.
@@ -260,7 +260,7 @@ Compared:
 
 With the box ticked, the list is **not** used (the agent's log says so); with it unticked, the AD groups from Spool Center are not used. **All printers to all computers:** a list with all queues and an empty right side – or tick the box and set no AD groups in Spool Center.
 
-**Default printer:** **User Configuration → … → Spool Center → Default printer**: the queue name. It is set at every sign-in – handy e.g. at a doctor's desk with a laser, a dot-matrix and a label printer. The printer must be assigned to the computer.
+**Default printer:** **User Configuration → … → Spool Center → Default printer**: the queue name. It is set at every sign-in, and from agent version 4 on also right after the agent has set up a printer – handy e.g. at a doctor's desk with a laser, a dot-matrix and a label printer. The printer must be assigned to the computer.
 
 **What the agent does:**
 
@@ -270,7 +270,7 @@ With the box ticked, the list is **not** used (the agent's log says so); with it
 - Printers already set up by the script from *Deployment for Windows* are **taken over**; other printers with the same name are never touched.
 - Log: `%SystemRoot%\Logs\SpoolCenter\agent.log`. Test without changes, in a PowerShell as administrator: `powershell -ExecutionPolicy Bypass -File \\company.local\NETLOGON\SpoolCenter\spoolcenter-agent.ps1 -Check` – shows the policy, the printers on the server, the computer's AD groups and what it would do. Run it for real right away: in Task Scheduler under **Spool Center**, right-click the task **Printers** → **Run**. Remove everything again (the agent's printers, tasks, files): `-Uninstall` as administrator.
 
-**More settings in Spool Center server:** **Print port** (usually 631), **Encrypted (IPPS)** – needs a certificate the computers trust –, **Address of the printer list** if Spool Center cannot be reached at `http://SERVER:8631` (e.g. behind a reverse proxy).
+**More settings in Spool Center server:** **Print port** (usually 631), **Encrypted (IPPS)** – needs a certificate the computers trust; from version 4 on the agent checks that before switching and otherwise leaves the old printer in place –, **Address of the printer list** if Spool Center cannot be reached at `http://SERVER:8631` (e.g. behind a reverse proxy).
 
 **The printer list** can be fetched without signing in and also over plain HTTP, so the computers can read it with a self-signed certificate too. It only holds shared printers – the same ones CUPS shows in the network anyway – and their AD groups. The agent builds a printer's address from the policy, so the list cannot redirect it to another server. Over such a plain connection Spool Center answers nothing else.
 
@@ -313,7 +313,11 @@ Do not start the script from a share: running as SYSTEM, a computer that is only
 
 **Hide document names in jobs and log:** hides document names in jobs and log (default: on).
 
+**Only encrypted printing (IPPS):** switched on, all printer addresses start with `https://` and the printing port 631 refuses everything unencrypted. Switched off, they start with `http://`; printing encrypted is then allowed but not required. **New installations** switch it on by themselves as soon as an own certificate is stored. **Existing installations** stay as they were after the update. Do it in this order: first store an own certificate the computers trust (*HTTPS certificate*); Spool Center then offers to switch over right away. With the self-signed certificate, Windows computers cannot print encrypted. Computers with the Group Policy agent from version 4 on switch over by themselves at their next run; until then they do not print. Best leave **Encrypted (IPPS)** in the policy off, then only this switch decides; if it is on there, the agent always uses `https://`. Agents before version 4 need the setting in the policy. Also create and distribute the scripts for Windows and Mac again. iPhones, iPads and Macs that found the printer via Bonjour print encrypted anyway.
+
 **Local admin password:** The local admin account always exists, also with Active Directory – as emergency access. After a password change, all other sessions are signed out.
+
+**What's new:** after an update, Spool Center shows every admin once what has changed and what has to be done. Later this is under **What's new** next to the version number at the bottom left.
 
 **HTTPS certificate:** see below. **Backup** and **Redundancy** have chapters of their own. Under **System** you find version, ports, polling interval and the state of Active Directory.
 
@@ -330,6 +334,7 @@ Do not start the script from a share: running as SYSTEM, a computer that is only
 | `POLL_INTERVAL` | 300 | supply level query in seconds |
 | `WEB_HTTPS` | true | HTTPS on the web port; `false` only behind a reverse proxy that does TLS |
 | `TRUST_PROXY` | false | set to `true` behind a reverse proxy |
+| `CONFIG_FILE` | empty | configuration file, see *Setting up from a file* |
 | `LDAP_*` | empty | Active Directory, see below |
 
 ## HTTPS certificate
@@ -406,6 +411,60 @@ LDAP_BIND_PASSWORD=…
 ```
 
 Without a certificate: `LDAP_URL=ldap://dc1.company.local` and `LDAP_KERBEROS=true`. With StartTLS: `LDAP_STARTTLS=true`. Own certificate authority: put the CA file under `data/` and set `LDAP_CA_FILE=/data/company-ca.pem`. Spool Center refuses plain `ldap://` without StartTLS or Kerberos.
+
+## Setting up from a file
+
+Instead of clicking, you can set Spool Center up from a file – handy when another system (Ansible, a server product) sets up the print server. You do not need it: without the setting `CONFIG_FILE` nothing changes.
+
+1. Put the template [`spoolcenter.example.toml`](https://github.com/soleil0815/spoolcenter/blob/main/spoolcenter.example.toml) next to `docker-compose.yml` as `config/spoolcenter.toml` and adapt it. JSON works the same way (`.json`).
+2. Add the line `- ./config:/config:ro` under `volumes` in `docker-compose.yml`, and `CONFIG_FILE=/config/spoolcenter.toml` in `.env`.
+3. `docker compose up -d`. **Settings** then shows the card **Configuration file** at the top, with the time it was last applied and all errors.
+
+**What the file can set:** settings, local admin, HTTPS certificate, Active Directory, OpenID Connect, API tokens and printers. A section that is missing stays as it is and can still be changed in the web interface. What is in the file is locked there. Pausing, resuming and test pages always work.
+
+**Printers:** new ones are created, existing ones with the same queue name are adapted. Printers that are not in the file stay – except with `remove_unlisted_printers = true`, then they are deleted. If a driverless printer is switched off when it is created, Spool Center tries again every minute.
+
+**Passwords** are never in the file but in files of their own that it points to (`password_file`, `client_secret_file` …), e.g. Docker or Podman secrets. They may belong to root.
+
+**Changes** to the file or to a secret are taken over within seconds, without a restart. If the file has mistakes, nothing changes at all: printing goes on with the last valid state, and the mistake is in the container log and in the settings. Check it beforehand: `docker exec spoolcenter spoolcenter-config-check /config/spoolcenter.toml`.
+
+**Section removed:** what it set stays and can be changed again. Only API tokens from the file stop working. **Redundancy:** put the same file on both servers; settings, Active Directory and printers are only taken over by the active one.
+
+## Sign-in with OpenID Connect
+
+If you have a single sign-on service (Authelia, Keycloak, Entra ID …), admins can use it to sign in to Spool Center. The local admin stays as an emergency login.
+
+1. Open **Settings → Sign-in with OpenID Connect** and copy the **redirect address**.
+2. Create a client at the sign-in service: confidential with a secret (or public with PKCE), flow "authorization code", exactly this redirect address, scopes `openid profile email groups`.
+3. Enter address, client ID, secret and **admin group** in Spool Center, then **Check and save**. The sign-in page now has a second button.
+
+- **Only the admin group gets in.** The sign-in cannot be switched on without one; otherwise everybody known to the service could get in.
+- **Redirect address:** it follows the address in the browser. If you open Spool Center under several names, register it for each of them.
+- **Entra ID** sends groups as object IDs: enter that as the admin group and switch on the groups claim in the app's token. Under **More options**, remove the scope `groups`, which Entra ID does not know.
+- **Own certificate authority:** store its certificate (PEM) on the card. The connection to the service is always checked.
+- **Signing out** only ends the session in Spool Center. A session ends after 24 hours at the latest.
+- **Redundancy:** the setting belongs to each server, so enter it on both (each server has its own redirect address, plus the shared one).
+
+This is tested against a simulated service in the automatic tests, not with each of the products named.
+
+## Access for programs (API tokens)
+
+Programs sign in with a token instead of a user name and password: **Settings → API tokens → New token**. It is shown only once. **Read** may look at everything, **Manage** may also change it – except tokens and the sign-in with OpenID Connect. Give programs that only monitor the right Read.
+
+```sh
+curl --cacert ca.pem -H "Authorization: Bearer sc_…" https://print.company.local:8631/api/printers
+```
+
+| Call | Purpose |
+|---|---|
+| `GET /api/printers` | printers with state and supply levels |
+| `POST /api/printers` | create a printer |
+| `PUT /api/printers/NAME`, `DELETE /api/printers/NAME` | change or delete a printer |
+| `GET /api/jobs`, `GET /api/jobs?which=completed` | waiting and completed jobs |
+| `GET /api/settings`, `PUT /api/settings` | settings |
+| `GET /api/diagnose` | diagnostics |
+
+Requests and answers are JSON. The log shows the token with its name (`token:NAME`). The calls may change until version 1.0; changes are listed in the changelog. Tokens belong to one server.
 
 ## Backup
 
@@ -568,6 +627,8 @@ docker compose logs spoolcenter | grep -i -E "redundancy|keepalived|vrrp"
 | "The printer does not provide everything needed for driverless printing" | Switch AirPrint on in the printer's web interface (some printers only report the details with it) – or choose "PostScript" or a driver by model. |
 | "The printer answers neither via IPP nor raw printing" | Check the address; is the printer on? Firewall between server and printer (TCP 631, 9100)? |
 | Windows says "The printer already exists" when setting it up, although it does not | Windows needs manufacturer and model in the printer's device ID; the generic PostScript driver lacks them. Spool Center adds them itself – for existing printers once at the first start after the update. Then simply run the script again. |
+| After a change the agent reports "The specified printer already exists", and the printer is called "name @ server" | Windows 11 created the printer, but under a name of its own. From version 4 on, the agent gives it the right name at its next run: download the current package under **Deployment** and replace `spoolcenter-agent.ps1` on the share. |
+| The agent reports "NOT POSSIBLE YET" | The computer cannot use the server at the new address; the reason is in brackets. With `https://` it is usually the certificate: does the computer trust the certificate authority, and is the name from the policy in the certificate? The previous printer is kept until then. |
 | Docker or Dockhand report the container as "unhealthy" although everything works | Containers that Watchtower or Dockhand recreate with their old settings keep the health check from before HTTPS. Spool Center answers it again; cleaner is to recreate the container once (`docker compose up -d --force-recreate`), then the current check applies. |
 | The Windows script sets nothing up | Run it as a computer startup script or in the system context. Check the log under `%ProgramData%\SpoolCenter\`. |
 | The Group Policy agent sets nothing up | Does it run under Computer Configuration as SYSTEM? For the immediate task, the user account must be `NT AUTHORITY\SYSTEM`, not `%LogonUser%`. Laptop on battery: switch off the condition "only on AC power". Check the server address in the policy. Then `gpupdate /force` and start the agent with `-Check`. Log: `%SystemRoot%\Logs\SpoolCenter\agent.log`. |

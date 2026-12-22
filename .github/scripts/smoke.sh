@@ -39,6 +39,19 @@ if [ "$owners" != spool ]; then
   echo "::error title=Smoke test::files in data/app not owned by spool after spoolcenter-diagnose: $owners"
   exit 1
 fi
+# set up from a file: a second container that nobody clicks through
+docker rm -f "$name" >/dev/null
+conf="$data/conf"
+sudo mkdir -p "$conf" "$data/two" && sudo chmod 0755 "$conf" "$data/two" && sudo chown "$(id -u)" "$conf"
+python3 tests/configfile_e2e.py prepare "$conf" 6631
+docker run --rm -v "$conf:/config:ro" --entrypoint spoolcenter-config-check "$img" /config/spoolcenter.toml
+docker run -d --name "$name" --network host --init -e CONFIG_FILE=/config/spoolcenter.toml \
+  -e BONJOUR=false -e CUPS_PORT=6631 -e WEB_PORT=8631 -v "$data/two:/data" -v "$conf:/config:ro" "$img" >/dev/null
+if ! python3 tests/configfile_e2e.py run "$conf" 6631; then
+  docker logs "$name" 2>&1 | grep -viE 'setup code' | tail -n 80
+  echo "::error title=Configuration file::failed – see the container log above"
+  exit 1
+fi
 # resources after the smoke test (for the requirements in the manual)
 size=$(docker image inspect --format "{{.Size}}" "$img")
 mem=$(docker stats --no-stream --format '{{.MemUsage}}' "$name" 2>/dev/null || echo unknown)

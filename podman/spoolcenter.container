@@ -22,6 +22,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Container]
+# In a product of your own better a fixed version, e.g. :0.18.0 (AutoUpdate then does nothing)
 Image=ghcr.io/soleil0815/spoolcenter:latest
 ContainerName=spoolcenter
 # Host network: Bonjour/AirPrint can announce printers, and the log shows the real client addresses

@@ -26,8 +26,8 @@ from __future__ import annotations
 import io
 import zipfile
 
-from .pshelpers import REMOVE_PRINTER
-AGENT_VERSION = 3
+from .pshelpers import PROBE_PRINT_URL, REMOVE_PRINTER
+AGENT_VERSION = 4
 NAMESPACE = "SpoolCenter.Policies.SpoolCenter"
 
 TEXT = {
@@ -78,6 +78,12 @@ TEXT = {
         "would_remove": "WOULD BE REMOVED: $OldName ($Why)",
         "error": "ERROR: $($Name): $($_.Exception.Message)",
         "remove_error": "ERROR removing $($OldName): $($_.Exception.Message)",
+        "bad_url": "NOT POSSIBLE YET: $Name - this computer cannot use $Url ($Reason); a printer that is already there stays as it is",
+        "bad_url_426": "NOT POSSIBLE YET: $Name - the server only accepts encrypted printing: switch on 'Encrypted (IPPS)' in the policy",
+        "bad_url_https": "  Encrypted (IPPS): the server needs a certificate this computer trusts (certificate authority by Group Policy), issued for exactly the name in the address",
+        "restored": "KEPT: $Name could not be renewed and prints to its old address again",
+        "only_encrypted": "Spool Center only accepts encrypted printing: using https://",
+        "later": "WAITING: $Name - renewing it did not work today, next attempt tomorrow",
         "not_created": "Windows did not create the printer",
         "done": "Done, errors: $Errors",
         "default_set": "Default printer: $Name",
@@ -132,6 +138,12 @@ TEXT = {
         "would_remove": "WUERDE ENTFERNT: $OldName ($Why)",
         "error": "FEHLER: $($Name): $($_.Exception.Message)",
         "remove_error": "FEHLER beim Entfernen von $($OldName): $($_.Exception.Message)",
+        "bad_url": "NOCH NICHT MOEGLICH: $Name - dieser Rechner kann $Url nicht verwenden ($Reason); ein schon eingerichteter Drucker bleibt, wie er ist",
+        "bad_url_426": "NOCH NICHT MOEGLICH: $Name - der Server nimmt nur verschluesselte Druckauftraege an: 'Verschluesselt (IPPS)' in der Richtlinie einschalten",
+        "bad_url_https": "  Verschluesselt (IPPS): Der Server braucht ein Zertifikat, dem dieser Rechner vertraut (Zertifizierungsstelle per Gruppenrichtlinie), ausgestellt auf genau den Namen in der Adresse",
+        "restored": "BEHALTEN: $Name liess sich nicht erneuern und druckt wieder an die alte Adresse",
+        "only_encrypted": "Spool Center nimmt nur verschluesselte Druckauftraege an: nehme https://",
+        "later": "WARTET: $Name - das Erneuern hat heute nicht geklappt, naechster Versuch morgen",
         "not_created": "Windows hat den Drucker nicht angelegt",
         "done": "Fertig, Fehler: $Errors",
         "default_set": "Standarddrucker: $Name",
@@ -179,7 +191,7 @@ function Get-Value([string]$Path, [string]$Name) {{
     if ($null -eq $Item) {{ return $null }}
     return ($Item | Select-Object -ExpandProperty $Name)
 }}
-{REMOVE_PRINTER}
+{REMOVE_PRINTER}{PROBE_PRINT_URL}
 # Removes a printer of this agent completely and logs Windows devices that could not be removed
 function Remove-Managed([string]$DevName, [string]$OldEntry) {{
     $OldUrl = "$OldEntry".Split('|')[0].Trim()
@@ -371,6 +383,10 @@ if (-not $Server) {{
             if ("$($P.queue)" -match '^[A-Za-z0-9][A-Za-z0-9_.-]{{0,62}}$') {{ $Info["$($P.queue)"] = $P }}
         }}
         if ($Reliable.Server) {{ Write-Log "{t["info_live"]}" }}
+        if ("$($Answer.encrypted_only)" -eq 'True' -and $Scheme -ne 'https') {{
+            $Scheme = 'https'
+            Write-Log "{t["only_encrypted"]}"
+        }}
         if ([int]("0$($Answer.agent_version)") -gt $AgentVersion) {{ Write-Log "{t["newer_agent"]}" }}
     }}
 
@@ -447,9 +463,12 @@ if (-not $Server) {{
 
 # --- set up ---------------------------------------------------------------------------------------------
 $Installed = @(Get-CimInstance -ClassName Win32_Printer)
+$Today = '{{0:yyyy-MM-dd}}' -f (Get-Date)
+$SetUp = $false
 foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
     $W = $Wanted[$Name]
     $Url = $W.Url
+    $OldUrl = ''      # set while a printer that worked is removed: its way back
     try {{
         $Existing = @($Installed | Where-Object {{ $_.Name -eq $Name }})[0]
         $Ours = $Managed.ContainsKey($Name)
@@ -461,6 +480,18 @@ foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
         if ($Existing) {{
             if (-not $Ours -and -not $ByScript) {{ Write-Log "{t["skip"]}"; continue }}
             if ($Ours -and $Managed[$Name].Entry -eq $W.Entry) {{ Write-Log "{t["ok"]}"; continue }}
+        }}
+        $Reason = Test-PrintUrl $Url
+        if ($Reason) {{
+            $Errors++
+            if ($Reason -eq '426') {{ Write-Log "{t["bad_url_426"]}" }} else {{ Write-Log "{t["bad_url"]}" }}
+            if ($Reason -ne '426' -and $Url -like 'https:*') {{ Write-Log "{t["bad_url_https"]}" }}
+            continue
+        }}
+        if ($Existing) {{
+            # not every 30 minutes: each attempt takes the printer away for some seconds
+            if ($Ours -and "$(Get-Value (Join-Path $Key $Name) 'Failed')" -eq "$Today $($W.Entry)") {{ Write-Log "{t["later"]}"; continue }}
+            $OldUrl = if ($Ours) {{ $Managed[$Name].Entry.Split('|')[0].Trim() }} else {{ '' }}
             if ($ByScript) {{
                 Write-Log "{t["adopt"]}"
                 Remove-Item -LiteralPath (Join-Path $ScriptKey $Name) -Recurse
@@ -468,22 +499,29 @@ foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
                 Write-Log "{t["renew"]}"
             }}
             if ($Ours) {{ Remove-Managed $Name $Managed[$Name].Entry }} else {{ Remove-Managed $Name '' }}
+            Start-Sleep -Seconds 3
         }} elseif ($Ours) {{
             Write-Log "{t["readd"]}"
         }}
-        $NewPrinter = @{{ Name = $Name; IppURL = $Url }}
-        if ($W.Location) {{ $NewPrinter.Location = $W.Location }}
-        $null = Invoke-CimMethod -Namespace root/StandardCimv2 -ClassName MSFT_Printer -MethodName AddByAdaptivePort -Arguments $NewPrinter
-        if (-not @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $Name }})) {{ throw "{t["not_created"]}" }}
+        if (-not (Add-SpoolPrinter $Name $Url $W.Location)) {{ throw "{t["not_created"]}" }}
         $Sub = New-Item -Path $Key -Name $Name -Force
         New-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -Value $W.Entry -PropertyType String -Force | Out-Null
         New-ItemProperty -LiteralPath $Sub.PSPath -Name Queue -Value $W.Queue -PropertyType String -Force | Out-Null
+        $SetUp = $true
         Write-Log "{t["new"]}"
     }} catch {{
         $Errors++
         Write-Log "{t["error"]}"
+        if ($OldUrl) {{
+            New-ItemProperty -LiteralPath (Join-Path $Key $Name) -Name Failed -Value "$Today $($W.Entry)" -PropertyType String -Force | Out-Null
+            try {{ if (Add-SpoolPrinter $Name $OldUrl $W.Location) {{ Write-Log "{t["restored"]}" }} }} catch {{ Write-Log "{t["error"]}" }}
+        }}
     }}
 }}
+
+# Windows picks another default printer when one is removed: set the one of the policy again for whoever is
+# signed in now (the task runs as that user; without a default printer in the policy it does nothing)
+if ($SetUp) {{ $null = & schtasks.exe /Run /TN "$($TaskFolder)Default printer" 2>&1 }}
 
 # --- remove what this agent set up and is no longer assigned ----------------------------------------------
 foreach ($OldName in @($Managed.Keys | Sort-Object)) {{

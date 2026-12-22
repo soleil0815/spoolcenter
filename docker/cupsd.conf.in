@@ -30,6 +30,7 @@ DirtyCleanInterval 0
 <Location />
   Order allow,deny
   Allow @ALLOW@
+  @ENCRYPTION@
 </Location>
 
 <Location /admin>

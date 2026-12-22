@@ -66,12 +66,35 @@ function Get-CimInstance {
     param([string]$ClassName)
     foreach ($n in @($global:Printers)) { [pscustomobject]@{ Name = $n } }
 }
+function Invoke-WebRequest {
+    param($Uri, [switch]$UseBasicParsing, $TimeoutSec)
+    $null = $global:Calls.Add("probe $Uri")
+    if ($env:T_PROBE_FAILS -and "$Uri" -like $env:T_PROBE_FAILS) { throw 'The remote certificate is invalid' }
+}
+function Add-FakePrinter($Arguments) {
+    # Windows 11 right after a removal: the queue gets a name of its own, and the call fails
+    if ($env:T_SELF_NAMED -and $Arguments.IppURL -like $env:T_SELF_NAMED) {
+        $Own = "$(($Arguments.IppURL -split '/')[-1]) @ PS"
+        if ($global:Printers -notcontains $Own) {
+            $null = $global:Printers.Add($Own)
+            Add-FakeDevices $Own $Arguments.IppURL
+        }
+        throw 'The specified printer already exists.'
+    }
+    if ($env:T_ADD_FAILS -and $Arguments.IppURL -like $env:T_ADD_FAILS) { throw 'The specified printer already exists.' }
+    $null = $global:Printers.Add($Arguments.Name)
+    Add-FakeDevices $Arguments.Name $Arguments.IppURL
+}
+function Rename-FakePrinter($Old, $New) {
+    $global:Printers.Remove($Old); $null = $global:Printers.Add($New); $null = $global:Calls.Add("rename $Old $New")
+    foreach ($d in @($global:Pnp)) { if ($d.cls -eq 'PrintQueue' -and $d.name -eq $Old) { $d.name = $New } }
+}
 function Invoke-CimMethod {
     param($Namespace, $ClassName, $MethodName, $Arguments)
+    if ($MethodName -eq 'RenamePrinter') { foreach ($o in $input) { Rename-FakePrinter $o.Name $Arguments.NewPrinterName }; return }
     if ($MethodName -eq 'SetDefaultPrinter') { foreach ($o in $input) { $null = $global:Calls.Add("default $($o.Name)") }; return }
-    $null = $global:Printers.Add($Arguments.Name)
     $null = $global:Calls.Add("add $($Arguments.Name) $($Arguments.IppURL)")
-    Add-FakeDevices $Arguments.Name $Arguments.IppURL
+    Add-FakePrinter $Arguments
 }
 function Remove-CimInstance {
     foreach ($o in $input) {
@@ -116,6 +139,7 @@ function Set-Content { param([string]$Path, $Value) $global:Files[$Path] = "$Val
 function Get-Content { param([string]$Path) $global:Files[$Path] }
 function Get-Item { param([string]$LiteralPath) [pscustomobject]@{ LastWriteTime = [datetime]'2026-12-01 08:00' } }
 function Start-Sleep { }
+function schtasks.exe { $null = $global:Calls.Add("schtasks $args") }
 
 $Out = & $Script -Check:$Check -UserDefault:$UserDefault -Uninstall:$Uninstall
 $Code = $LASTEXITCODE
@@ -170,7 +194,7 @@ class Pc:
         self.state_file = tmp_path / "state.json"
         self.state = {"printers": [], "reg": {}, "files": {}, "pnp": []}
 
-    def policy(self, server="druck.firma.local", listed=None, all_shared=False, interval=None):
+    def policy(self, server="druck.firma.local", listed=None, all_shared=False, interval=None, encrypted=False):
         self.listed = listed or {}
         if server is None:
             self.state["reg"].pop(POLICY, None)
@@ -178,18 +202,21 @@ class Pc:
         values = {"Server": server}
         if all_shared:
             values["AllShared"] = "1"
+        if encrypted:
+            values["Encrypted"] = "1"
         if interval:
             values["Interval"] = str(interval)
         self.state["reg"][POLICY] = values
 
-    def run(self, *args, groups="", dc=True, server=True, info=INFO, user_default=None):
+    def run(self, *args, groups="", dc=True, server=True, info=INFO, user_default=None, **fake):
         reg = dict(self.state["reg"])
         if user_default:
             reg["HKCU:\\SOFTWARE\\Policies\\SpoolCenter"] = {"DefaultPrinter": user_default}
         self.state_file.write_text(json.dumps({"printers": self.state["printers"], "reg": reg,
                                                "files": self.state["files"], "pnp": self.state["pnp"]}))
         env = dict(os.environ, T_LIST=json.dumps(getattr(self, "listed", {})), T_GROUPS=groups,
-                   T_DC="1" if dc else "0", T_SERVER="1" if server else "0", T_INFO=json.dumps(info))
+                   T_DC="1" if dc else "0", T_SERVER="1" if server else "0", T_INFO=json.dumps(info),
+                   **{k: v for k, v in fake.items() if v})
         cmd = [PWSH or "pwsh", "-NoProfile", "-NonInteractive", "-File", str(self.harness),
                "-Script", str(self.script), "-StateFile", str(self.state_file)]
         cmd += list(args)          # -Check, -UserDefault, -Uninstall
@@ -414,3 +441,86 @@ def test_uninstall_removes_the_ipp_devices_too(tmp_path):
     pc.run()
     st = pc.run("-Uninstall")
     assert st["printers"] == [] and st["pnp"] == [], st["pnp"]
+
+
+HTTPS = "https://druck.firma.local:631/printers/lab"
+
+
+def test_a_working_printer_stays_if_the_new_address_does_not_work_from_here(tmp_path):
+    # switched to encrypted, but the computer does not trust the certificate: Windows would only say
+    # "the printer already exists" - after the working printer is gone
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    pc.run()
+    pc.policy(listed={"lab": ""}, encrypted=True)
+    st = pc.run(T_PROBE_FAILS="https:*")
+    assert st["printers"] == ["Labor"] and st["code"] == 1, st["out"]
+    assert "NOT POSSIBLE YET: Labor" in st["out"] and "certificate is invalid" in st["out"], st["out"]
+    assert not [c for c in st["calls"] if c.startswith(("remove", "add"))]
+    st = pc.run()                                                                # trusted now
+    assert "RENEW: Labor" in st["out"] and f"NEW: Labor -> {HTTPS}" in st["out"], st["out"]
+    assert [d["url"] for d in st["pnp"] if d["url"]] == [HTTPS]
+
+
+@pytest.mark.parametrize("left_over", [False, True])
+def test_a_queue_windows_named_itself_gets_the_right_name(tmp_path, left_over):
+    # seen on Windows 11: set up again right after removing it, the printer is called "QUEUE @ SERVER"
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    pc.run()
+    pc.policy(listed={"lab": ""}, encrypted=True)
+    if left_over:           # what agent version 3 left: our name gone, the self-named queue there
+        pc.state["printers"] = ["lab @ PS"]
+        pc.state["pnp"] = [{"id": "SWD\\PRINTENUM\\1", "cls": "PrintQueue", "name": "lab @ PS", "container": "{1}", "url": ""},
+                           {"id": "SWD\\IPP\\1", "cls": "SoftwareDevice", "name": "lab @ PS", "container": "{1}", "url": HTTPS}]
+    st = pc.run(T_SELF_NAMED="https:*")
+    assert st["printers"] == ["Labor"] and st["code"] == 0, st["out"]
+    assert "rename lab @ PS Labor" in st["calls"] and "ERROR" not in st["out"], st["out"]
+    st = pc.run()
+    assert "OK: Labor" in st["out"], st["out"]
+
+
+def test_a_self_named_queue_with_the_other_scheme_is_replaced(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""}, encrypted=True)
+    http = HTTPS.replace("https", "http")
+    pc.state["printers"] = ["lab @ PS", "Fremd @ andere"]
+    pc.state["pnp"] = [{"id": "SWD\\PRINTENUM\\1", "cls": "PrintQueue", "name": "lab @ PS", "container": "{1}", "url": ""},
+                       {"id": "SWD\\IPP\\1", "cls": "SoftwareDevice", "name": "lab @ PS", "container": "{1}", "url": http}]
+    st = pc.run()
+    assert st["printers"] == ["Fremd @ andere", "Labor"], st["out"]
+    assert [d["url"] for d in st["pnp"] if d["url"]] == [HTTPS]
+
+
+def test_failed_renewal_brings_the_old_printer_back_and_waits_a_day(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    pc.run()
+    pc.policy(listed={"lab": ""}, encrypted=True)
+    st = pc.run(T_ADD_FAILS="https:*")
+    assert st["printers"] == ["Labor"] and "KEPT: Labor" in st["out"], st["out"]
+    st = pc.run(T_ADD_FAILS="https:*")
+    assert "WAITING: Labor" in st["out"] and not [c for c in st["calls"] if c.startswith("remove")], st["out"]
+    st["reg"][MANAGED + "\\Labor"]["Failed"] = "2026-01-01 x"                    # the next day
+    st = pc.run()
+    assert f"NEW: Labor -> {HTTPS}" in st["out"], st["out"]
+
+
+def test_a_server_that_only_accepts_encrypted_printing_switches_the_address(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    pc.run()
+    st = pc.run(info={**INFO, "encrypted_only": True})
+    assert f"NEW: Labor -> {HTTPS}" in st["out"], st["out"]
+    st = pc.run()                                                                # switched off again
+    assert f"NEW: Labor -> {HTTPS.replace('https', 'http')}" in st["out"], st["out"]
+
+
+def test_default_printer_is_set_again_after_printers_were_set_up(tmp_path):
+    # removing the default printer makes Windows choose another one; not only at the next sign-in
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    st = pc.run()
+    assert [c for c in st["calls"] if c.startswith("schtasks /Run") and c.endswith("Default printer")], st["calls"]
+    st = pc.run()
+    assert not [c for c in st["calls"] if c.startswith("schtasks")], st["calls"]

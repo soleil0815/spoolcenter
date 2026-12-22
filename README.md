@@ -190,6 +190,10 @@ root on the server's network card.
 | `0.2.1` | exactly this release |
 | `0.2.1-s1`, `-s2` … | security updates of a release: same program, newer packages |
 
+If you build Spool Center into a product of your own, better use a fixed tag (`0.2.1-s1`) or the digest and update
+deliberately. For this purpose there are also [setting up from a file](spoolcenter.example.toml), API tokens, sign-in with
+OpenID Connect and the switch **Only encrypted printing** – see the manual.
+
 New versions are published by hand (release workflow). Once a month, on **patch day** (the second Tuesday),
 the image of the newest release is rebuilt with the latest Debian and Python packages, tested and published as
 `<version>-s<n>` – only if something actually changed. The published image is scanned for known

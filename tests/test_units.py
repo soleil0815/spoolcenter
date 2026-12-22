@@ -396,8 +396,8 @@ def test_windows_scripts_avoid_logged_modules_and_com():
         assert "Get-Printer" not in s and "Remove-Printer" not in s and "ComObject" not in s
     assert "Add-Printer" not in m
     # Add-Printer -IppURL maps to MSFT_Printer.AddByAdaptivePort (PrintManagement\MSFT_Printer_v1.0.cdxml)
-    assert ("-ClassName MSFT_Printer -MethodName AddByAdaptivePort" in m and "IppURL = $p.Url" in m
-            and "Name = $p.Name" in m)
+    assert ("-ClassName MSFT_Printer -MethodName AddByAdaptivePort" in m and "Name = $Name; IppURL = $Url" in m
+            and "Add-SpoolPrinter $p.Name $p.Url $p.Location" in m)
     assert "Get-CimInstance -ClassName Win32_Printer" in m and "Remove-CimInstance" in m
     assert "Invoke-CimMethod -MethodName SetDefaultPrinter" in u
 

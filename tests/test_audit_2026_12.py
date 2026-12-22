@@ -594,7 +594,8 @@ def test_mac_script_leaves_out_raw_queues(monkeypatch):
          "model": "Local Raw Printer"},
         {"name": "lab", "display": "Lab", "location": "", "shared": True, "device_uri": "ipp://192.0.2.6/ipp/print",
          "model": "Lab - IPP Everywhere"}]))
-    monkeypatch.setattr(main, "DB", SimpleNamespace(queue_generation=lambda n: 1, queue_groups=lambda n: [], queue_meta=lambda n: None))
+    monkeypatch.setattr(main, "DB", SimpleNamespace(queue_generation=lambda n: 1, queue_groups=lambda n: [], queue_meta=lambda n: None,
+                                                    get_settings=lambda: {}))
     monkeypatch.setattr(main, "public_host", lambda request: "druck.firma.local")
     res = main.make_mac_script(main.ScriptIn(printers=["raw", "lab"], default="raw"), _request({}),
                                SimpleNamespace(username="admin"))

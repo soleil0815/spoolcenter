@@ -193,6 +193,11 @@ braucht Root an der Netzwerkkarte des Servers.
 | `0.2.1` | genau dieses Release |
 | `0.2.1-s1`, `-s2` … | Sicherheitsupdates eines Releases: gleiches Programm, neuere Pakete |
 
+Wer Spool Center in ein eigenes Produkt einbaut, nimmt besser ein festes Tag (`0.2.1-s1`) oder den Digest und aktualisiert
+bewusst. Für diesen Zweck gibt es außerdem die
+[Einrichtung aus einer Datei](spoolcenter.example.toml), API-Token, die Anmeldung mit OpenID Connect und den Schalter
+**Nur verschlüsselt drucken** – siehe Handbuch.
+
 Neue Versionen werden von Hand veröffentlicht (Release-Workflow). Einmal im Monat, am **Patchday** (zweiter
 Dienstag), wird das Image des neuesten Releases mit den aktuellen Debian- und Python-Paketen neu gebaut,
 getestet und als `<version>-s<n>` veröffentlicht – nur wenn sich tatsächlich etwas geändert hat. Das

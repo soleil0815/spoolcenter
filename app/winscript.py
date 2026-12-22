@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 import time
 
-from .pshelpers import REMOVE_PRINTER
+from .pshelpers import PROBE_PRINT_URL, REMOVE_PRINTER
 
 MARKER = "Spool Center"
 
@@ -61,6 +61,10 @@ TEXT = {
         "comment_legacy": "# Otherwise Windows picks the default printer itself (\"last used\")",
         "comment_wait": "# Wait a moment in case the startup script is still installing the printer",
         "comment_cim": "# Printers are read, added and removed through their CIM classes: the printer cmdlets load a\n# generated module that PowerShell writes to its log as warnings.",
+        "bad_url": "NOT POSSIBLE YET: $($p.Name) - this computer cannot use $($p.Url) ($Reason); a printer that is already there stays as it is",
+        "bad_url_426": "NOT POSSIBLE YET: $($p.Name) - the server only accepts encrypted printing: create this script again",
+        "bad_url_https": "  Encrypted (IPPS): the server needs a certificate this computer trusts (certificate authority by Group Policy), issued for exactly the name in the address",
+        "restored": "KEPT: $($p.Name) could not be renewed and prints to its old address again",
         "not_created": "Windows did not create the printer",
         "default_fail": "Could not set the default printer: $($_.Exception.Message)",
         "check": "CHECK ONLY - nothing is changed",
@@ -112,6 +116,10 @@ TEXT = {
         "comment_legacy": "# Sonst wählt Windows den Standarddrucker selbst (\"zuletzt verwendet\")",
         "comment_wait": "# Kurz warten, falls das Startskript den Drucker gerade erst anlegt",
         "comment_cim": "# Drucker werden über ihre CIM-Klassen gelesen, angelegt und entfernt: Die Drucker-Cmdlets laden\n# ein erzeugtes Modul, das PowerShell als Warnungen protokolliert.",
+        "bad_url": "NOCH NICHT MOEGLICH: $($p.Name) - dieser Rechner kann $($p.Url) nicht verwenden ($Reason); ein schon eingerichteter Drucker bleibt, wie er ist",
+        "bad_url_426": "NOCH NICHT MOEGLICH: $($p.Name) - der Server nimmt nur verschluesselte Druckauftraege an: dieses Skript neu erzeugen",
+        "bad_url_https": "  Verschluesselt (IPPS): Der Server braucht ein Zertifikat, dem dieser Rechner vertraut (Zertifizierungsstelle per Gruppenrichtlinie), ausgestellt auf genau den Namen in der Adresse",
+        "restored": "BEHALTEN: $($p.Name) liess sich nicht erneuern und druckt wieder an die alte Adresse",
         "not_created": "Windows hat den Drucker nicht angelegt",
         "default_fail": "Standarddrucker konnte nicht gesetzt werden: $($_.Exception.Message)",
         "check": "NUR PRUEFEN - es wird nichts geaendert",
@@ -220,7 +228,7 @@ function Write-Log([string]$Text) {{
     if (-not $Check) {{ Add-Content -Path $Log -Value $Line -Encoding UTF8 }}
     Write-Output $Line
 }}
-{REMOVE_PRINTER}
+{REMOVE_PRINTER}{PROBE_PRINT_URL}
 # Removes a printer of this script completely (entry: "marker | address | version")
 function Remove-Ours([string]$DevName, [string]$OldEntry) {{
     $Parts = "$OldEntry".Split('|')
@@ -310,6 +318,7 @@ foreach ($p in $Printers) {{
     # Also an entry with another server address is ours (public address set later, redundancy):
     # the printer is renewed with the new address instead of being skipped for ever
     $Ours = "$($Known[$p.Name])" -like $AnyMarker
+    $OldUrl = ''      # set while a printer that worked is removed: its way back
     try {{
         $existing = @($Installed | Where-Object {{ $_.Name -eq $p.Name }})[0]
         if (-not (Test-Assigned $p)) {{
@@ -334,23 +343,33 @@ foreach ($p in $Printers) {{
                 Write-Log "{t["ok"]}"
                 continue
             }}
+        }}
+        $Reason = Test-PrintUrl $p.Url
+        if ($Reason) {{
+            $Errors++
+            if ($Reason -eq '426') {{ Write-Log "{t["bad_url_426"]}" }} else {{ Write-Log "{t["bad_url"]}" }}
+            if ($Reason -ne '426' -and $p.Url -like 'https:*') {{ Write-Log "{t["bad_url_https"]}" }}
+            continue
+        }}
+        if ($existing) {{
+            $Parts = "$($Known[$p.Name])".Split('|')
+            if ($Parts.Count -gt 1) {{ $OldUrl = $Parts[1].Trim() }}
             Write-Log "{t["renew"]}"
             Remove-Ours $p.Name $Known[$p.Name]
+            Start-Sleep -Seconds 3
         }} elseif ($Ours) {{
             Write-Log "{t["readd"]}"
         }}
-        $NewPrinter = @{{ Name = $p.Name; IppURL = $p.Url }}
-        if ($p.Location) {{ $NewPrinter.Location = $p.Location }}
-        $null = Invoke-CimMethod -Namespace root/StandardCimv2 -ClassName MSFT_Printer -MethodName AddByAdaptivePort -Arguments $NewPrinter
-        if (-not @(Get-CimInstance -ClassName Win32_Printer | Where-Object {{ $_.Name -eq $p.Name }})) {{
-            throw "{t["not_created"]}"
-        }}
+        if (-not (Add-SpoolPrinter $p.Name $p.Url $p.Location)) {{ throw "{t["not_created"]}" }}
         $Sub = New-Item -Path $Key -Name $p.Name -Force
         New-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -Value $Entry -PropertyType String -Force | Out-Null
         Write-Log "{t["new"]}"
     }} catch {{
         $Errors++
         Write-Log "{t["error"]}"
+        if ($OldUrl) {{
+            try {{ if (Add-SpoolPrinter $p.Name $OldUrl $p.Location) {{ Write-Log "{t["restored"]}" }} }} catch {{ Write-Log "{t["error"]}" }}
+        }}
     }}
 }}
 

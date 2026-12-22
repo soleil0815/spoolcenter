@@ -95,11 +95,35 @@ function Get-CimInstance {
     }
     foreach ($n in @($global:Printers)) { [pscustomobject]@{ Name = $n } }
 }
+function Invoke-WebRequest {
+    param($Uri, [switch]$UseBasicParsing, $TimeoutSec)
+    $null = $global:Calls.Add("probe $Uri")
+    if ($env:T_PROBE_FAILS -and "$Uri" -like $env:T_PROBE_FAILS) { throw 'The remote certificate is invalid' }
+}
+function Add-FakePrinter($Arguments) {
+    # Windows 11 right after a removal: the queue gets a name of its own, and the call fails
+    if ($env:T_SELF_NAMED -and $Arguments.IppURL -like $env:T_SELF_NAMED) {
+        $Own = "$(($Arguments.IppURL -split '/')[-1]) @ PS"
+        if ($global:Printers -notcontains $Own) {
+            $null = $global:Printers.Add($Own)
+            Add-FakeDevices $Own $Arguments.IppURL
+        }
+        throw 'The specified printer already exists.'
+    }
+    if ($env:T_ADD_FAILS -and $Arguments.IppURL -like $env:T_ADD_FAILS) { throw 'The specified printer already exists.' }
+    $null = $global:Printers.Add($Arguments.Name)
+    Add-FakeDevices $Arguments.Name $Arguments.IppURL
+}
+function Rename-FakePrinter($Old, $New) {
+    $global:Printers.Remove($Old); $null = $global:Printers.Add($New); $null = $global:Calls.Add("rename $Old $New")
+    foreach ($d in @($global:Pnp)) { if ($d.cls -eq 'PrintQueue' -and $d.name -eq $Old) { $d.name = $New } }
+}
+function Start-Sleep { }
 function Invoke-CimMethod {
     param($Namespace, $ClassName, $MethodName, $Arguments)
-    $null = $global:Printers.Add($Arguments.Name)
+    if ($MethodName -eq 'RenamePrinter') { foreach ($o in $input) { Rename-FakePrinter $o.Name $Arguments.NewPrinterName }; return }
     $null = $global:Calls.Add("add $($Arguments.Name)")
-    Add-FakeDevices $Arguments.Name $Arguments.IppURL
+    Add-FakePrinter $Arguments
 }
 function Remove-CimInstance {
     foreach ($o in $input) {

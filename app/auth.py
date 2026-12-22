@@ -24,6 +24,8 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
 MIN_PASSWORD = 12
 MAX_PASSWORD = 256
 SETUP_CODE_FILE = "setup-code.txt"
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_.~+/=-]{32,200}$")
+TOKEN_SCOPES = ("read", "admin")
 
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2 ** 15, 8, 1
 
@@ -61,6 +63,13 @@ def check_new_password(password: str) -> None:
         raise AppError("password_long")
 
 
+def check_token(name: str, scope: str) -> str:
+    name = (name or "").strip()
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$", name) or scope not in TOKEN_SCOPES:
+        raise AppError("token_name_invalid")
+    return name
+
+
 def _sha(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -70,6 +79,7 @@ class Session:
     username: str
     source: str
     csrf: str
+    read_only: bool = False      # API token that may only read
 
 
 class RateLimiter:
@@ -195,11 +205,7 @@ class Auth:
         check_new_password(password)
         self.db.execute("INSERT INTO admin(id, username, pw_hash, updated) VALUES(1, ?, ?, ?)",
                         (username, hash_password(password), int(time.time())))
-        self._setup_code = None
-        try:
-            os.remove(os.path.join(self.cfg.data_dir, SETUP_CODE_FILE))
-        except OSError:
-            pass
+        self._forget_setup_code()
 
     # --- login ---
     def authenticate(self, username: str, password: str) -> tuple[str, str] | None:
@@ -251,6 +257,9 @@ class Auth:
             # AD sign-in switched off: its sessions end too
             self.destroy_session(token)
             return None
+        if row["source"] == "oidc" and not self.oidc_conf():
+            self.destroy_session(token)
+            return None
         if row["source"] == "local":
             admin = self.db.one("SELECT username FROM admin WHERE id = 1")
             if not admin or admin["username"] != row["username"]:
@@ -266,6 +275,89 @@ class Auth:
     def destroy_other_sessions(self, keep_token: str) -> None:
         """Ends every session except the given one – also those of AD accounts."""
         self.db.execute("DELETE FROM sessions WHERE token_hash != ?", (_sha(keep_token),))
+
+    # --- OpenID Connect (see oidc.py) ---
+    def oidc_conf(self) -> dict[str, str] | None:
+        conf = self.db.get_internal("oidc")
+        return conf if isinstance(conf, dict) and conf.get("issuer") else None
+
+    # --- API tokens: for programs, sent as "Authorization: Bearer …" ---
+    def token_session(self, token: str) -> Session | None:
+        if not TOKEN_RE.match(token or ""):
+            return None
+        row = self.db.one("SELECT id, name, scope, expires, last_used FROM api_tokens WHERE token_hash = ?", (_sha(token),))
+        now = int(time.time())
+        if not row or (row["expires"] and row["expires"] <= now):
+            return None
+        if now - row["last_used"] > 60:
+            self.db.execute("UPDATE api_tokens SET last_used = ? WHERE id = ?", (now, row["id"]))
+        return Session(f"token:{row['name']}", "token", "", row["scope"] != "admin")
+
+    def tokens(self) -> list[dict]:
+        return [{**dict(r), "from_file": bool(r["from_file"])} for r in self.db.all(
+            "SELECT id, name, scope, from_file, created, expires, last_used FROM api_tokens "
+            "ORDER BY name COLLATE NOCASE")]
+
+    def create_token(self, name: str, scope: str, days: int) -> str:
+        name = check_token(name, scope)
+        if any(t["name"].lower() == name.lower() for t in self.tokens()):
+            raise AppError("token_exists")
+        token = "sc_" + secrets.token_urlsafe(32)
+        now = int(time.time())
+        self.db.execute("INSERT INTO api_tokens(name, token_hash, scope, created, expires) VALUES(?, ?, ?, ?, ?)",
+                        (name, _sha(token), scope, now, now + days * 86400 if days else 0))
+        return token
+
+    def delete_token(self, tid: int) -> str:
+        row = self.db.one("SELECT name, from_file FROM api_tokens WHERE id = ?", (tid,))
+        if not row:
+            raise AppError("token_not_found", status=404)
+        if row["from_file"]:
+            raise AppError("managed", status=409)
+        self.db.execute("DELETE FROM api_tokens WHERE id = ?", (tid,))
+        return row["name"]
+
+    def file_tokens(self, wanted: list[dict]) -> bool:
+        """The tokens of the configuration file: exactly these, next to those made by hand."""
+        want = {check_token(t["name"], t["scope"]): (_sha(t["token"]), t["scope"]) for t in wanted}
+        rows = self.db.all("SELECT id, name, token_hash, scope, from_file FROM api_tokens")
+        for r in rows:
+            if not r["from_file"] and (r["name"] in want or r["token_hash"] in {h for h, _ in want.values()}):
+                raise AppError("token_exists")
+        changed = False
+        have = {r["name"]: r for r in rows if r["from_file"]}
+        for name, r in have.items():
+            if want.get(name) != (r["token_hash"], r["scope"]):
+                self.db.execute("DELETE FROM api_tokens WHERE id = ?", (r["id"],))
+                changed = True
+        for name, (digest, scope) in want.items():
+            if name not in have or (have[name]["token_hash"], have[name]["scope"]) != (digest, scope):
+                self.db.execute("INSERT INTO api_tokens(name, token_hash, scope, from_file, created) "
+                                "VALUES(?, ?, ?, 1, ?)", (name, digest, scope, int(time.time())))
+                changed = True
+        return changed
+
+    def file_admin(self, username: str, password: str) -> bool:
+        """The local admin of the configuration file: created or changed (its sessions end then)."""
+        if not USERNAME_RE.match(username):
+            raise AppError("username_invalid")
+        check_new_password(password)
+        row = self.db.one("SELECT username, pw_hash FROM admin WHERE id = 1")
+        if row and row["username"] == username and verify_password(password, row["pw_hash"]):
+            return False
+        self.db.execute("INSERT INTO admin(id, username, pw_hash, updated) VALUES(1, ?, ?, ?) ON CONFLICT(id) DO "
+                        "UPDATE SET username = excluded.username, pw_hash = excluded.pw_hash, updated = excluded.updated",
+                        (username, hash_password(password), int(time.time())))
+        self.db.execute("DELETE FROM sessions WHERE source = 'local'")
+        self._forget_setup_code()
+        return True
+
+    def _forget_setup_code(self) -> None:
+        self._setup_code = None
+        try:
+            os.remove(os.path.join(self.cfg.data_dir, SETUP_CODE_FILE))
+        except OSError:
+            pass
 
     def cleanup(self) -> None:
         cutoff = int(time.time()) - 24 * 3600

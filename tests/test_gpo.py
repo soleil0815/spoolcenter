@@ -77,7 +77,8 @@ def test_printer_list_for_the_agent_only_shared_queues(monkeypatch):
         {"name": "a", "display": "A", "location": "EG", "shared": True, "is_class": False},
         {"name": "b", "display": "B", "location": "", "shared": False, "is_class": False},
         {"name": "c", "display": "C", "location": "", "shared": True, "is_class": True}]))
-    monkeypatch.setattr(main, "DB", SimpleNamespace(queue_generation=lambda n: 3, queue_groups=lambda n: ["GG-A"]))
+    monkeypatch.setattr(main, "DB", SimpleNamespace(queue_generation=lambda n: 3, queue_groups=lambda n: ["GG-A"],
+                                                    get_settings=lambda: {"encrypted_only": False}))
     import json
     body = json.loads(main.deploy_printers().body)
     assert body["format"] == "spoolcenter-printers" and body["agent_version"] == gpo.AGENT_VERSION
