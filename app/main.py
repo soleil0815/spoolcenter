@@ -30,7 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import (addir, cluster, config, configfile, device, diagnose, discover, gpo, hostnames, ipp, macscript, news,
-               oidc, snmp, tls, winscript)
+               oidc, snmp, tls, updates, winscript)
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, search_drivers
 from .db import Database
@@ -45,6 +45,7 @@ AUTH = Auth(DB, CFG)
 CUPS = Cups(CFG.cups_socket)
 OIDC = oidc.Flows()
 SEARCH = discover.Search()
+UPDATES = updates.Checker(DB, config.VERSION, CFG.source_url)
 
 
 def _sync_interval() -> int:
@@ -164,6 +165,7 @@ async def lifespan(_app: FastAPI):
         log.warning("Also stored in %s/%s", CFG.data_dir, SETUP_CODE_FILE)
         log.warning("=" * 60)
     threading.Thread(target=_poller, name="poller", daemon=True).start()
+    threading.Thread(target=UPDATES.run, args=(_stop,), name="updates", daemon=True).start()
     threading.Thread(target=_warm_drivers, name="drivers", daemon=True).start()
     threading.Thread(target=_complete_device_ids, name="device-ids", daemon=True).start()
     c = CLUSTER.get()
@@ -432,6 +434,7 @@ def state(request: Request) -> dict[str, Any]:
         "license": "AGPL-3.0-or-later",
         "source_url": CFG.source_url,
         "cluster": _cluster_brief() if s else None,
+        "update": UPDATES.view() if s else None,
     }
 
 
@@ -636,6 +639,14 @@ class TokenIn(BaseModel):
     name: str = Field(max_length=40)
     scope: str = Field(max_length=10)
     days: int = Field(default=0, ge=0, le=3650)    # 0 = does not expire
+
+
+@app.post("/api/update/check")
+def update_check(s: Session = Depends(person)) -> dict:
+    """ "Check now": asks right away instead of waiting for the daily look."""
+    if not UPDATES.check():
+        raise AppError("update_no_answer", status=502)
+    return UPDATES.view()
 
 
 @app.get("/api/tokens")

@@ -329,7 +329,10 @@ function brand() {
 /* AGPL section 13: every user can see the license and get the source code */
 function footer() {
   const i = state.info || {};
+  const u = i.update;
   return h("div", { class: "foot-info" },
+    u && u.latest ? h("a", { class: "update" + (u.security ? " security" : ""), href: u.url, target: "_blank", rel: "noopener noreferrer" },
+      t(u.security ? "upd.security" : "upd.new", { v: u.latest })) : null,
     h("div", {}, "Spool Center " + (i.version || ""), i.authenticated ? [" · ",
       h("a", { href: "#news", onclick: e => { e.preventDefault(); showNews(true); } }, t("news.link"))] : null),
     h("div", {}, t("foot.license"), " · ",
@@ -1625,7 +1628,7 @@ async function pageSettings(main) {
   const row = (k, v) => [h("dt", { class: "muted" }, k), h("dd", { style: "margin:0" }, v)];
   const info = h("div", { class: "card pad" }, h("h2", { style: "margin-bottom:10px" }, t("set.system")),
     h("dl", { class: "meta", style: "display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:14px;margin:0" },
-      row(t("set.version"), s.version),
+      row(t("set.version"), h("div", {}, s.version, updateState())),
       row(t("set.cups_port"), String(s.cups_port)),
       row(t("set.web_port"), String(s.web_port)),
       row(t("set.supplies"), t("set.every", { n: Math.round(s.poll_interval / 60) })),
@@ -1644,6 +1647,25 @@ async function pageSettings(main) {
   }, t("set.title"));
   main.replaceChildren(pageHead(t("set.title"), null), h("div", { class: "settings" }, fileCard(s.file), tabs.bar, ...panels.map(x => x[2])));
   tabs.show(Math.max(0, panels.findIndex(x => x[0] === settingsView.tab)));
+}
+
+/* Next to the version: is there a newer one, when was that checked, and a button to look right now */
+function updateState() {
+  const u = (state.info || {}).update;
+  if (!u || !u.possible) return null;
+  const text = u.latest
+    ? h("a", { href: u.url, target: "_blank", rel: "noopener noreferrer" }, t(u.security ? "upd.security" : "upd.new", { v: u.latest }))
+    : u.checked ? t("upd.current") : t("upd.never");
+  const btn = h("button", { class: "btn small", type: "button" }, t("upd.check"));
+  btn.addEventListener("click", async () => {
+    try { state.info.update = await busy(btn, () => api("POST", "/api/update/check")); }
+    catch (e) { toast(e.message, true); return; }
+    document.querySelectorAll(".foot-info").forEach(el => el.replaceWith(footer()));
+    go("settings");
+  });
+  return h("div", { class: "small", style: "margin-top:4px" }, text,
+    u.checked ? h("span", { class: "muted" }, " · " + t("upd.checked", { time: fmtTime(u.checked) })) : null,
+    h("div", { style: "margin-top:6px" }, btn));
 }
 
 /* The configuration file: what it sets, and what is wrong with it */

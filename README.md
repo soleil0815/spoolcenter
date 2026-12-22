@@ -197,6 +197,9 @@ If you build Spool Center into a product of your own, better use a fixed tag (`0
 deliberately. For this purpose there are also [setting up from a file](spoolcenter.example.toml), API tokens, sign-in with
 OpenID Connect and the switch **Only encrypted printing** – see the manual.
 
+Spool Center looks at GitHub once a day and tells you when there is a newer version; nothing is installed by itself, and
+nothing about the server is sent.
+
 New versions are published by hand (release workflow). Once a month, on **patch day** (the second Tuesday),
 the image of the newest release is rebuilt with the latest Debian and Python packages, tested and published as
 `<version>-s<n>` – only if something actually changed. The published image is scanned for known
