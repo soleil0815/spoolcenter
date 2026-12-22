@@ -57,6 +57,8 @@ added or removed.
 
 ### What it looks like
 
+<img src=".github/readme/gpo-page-en.png" alt="Deployment → Windows: Group Policy in Spool Center: download template and agent, below the queue names" width="100%">
+
 One GPO for the computers with the server, the printer list and, for the users, the default printer
 (settings report of Group Policy Management, example values):
 
@@ -158,6 +160,27 @@ invalid once the admin exists.
 Updates: `docker compose pull && docker compose up -d` (or via Dockhand/Watchtower).
 Images are built for `linux/amd64` and `linux/arm64`.
 
+### With Podman, without root
+
+Spool Center also runs with Podman **without root** as a systemd service (Quadlet). The CI checks this on every change.
+
+```sh
+# once as root: open the printing port 631 for normal users, keep the service running without a login
+echo 'net.ipv4.ip_unprivileged_port_start=631' | sudo tee /etc/sysctl.d/90-spoolcenter.conf
+sudo sysctl --system
+sudo loginctl enable-linger "$USER"
+
+mkdir -p ~/spoolcenter/data ~/.config/containers/systemd
+curl -fsSL -o ~/.config/containers/systemd/spoolcenter.container \
+  https://raw.githubusercontent.com/soleil0815/spoolcenter/main/podman/spoolcenter.container
+systemctl --user daemon-reload
+systemctl --user start spoolcenter
+podman logs spoolcenter 2>&1 | grep "setup code"
+```
+
+Updates: `podman auto-update`. Redundancy with two servers is not possible this way – the shared address needs
+root on the server's network card.
+
 ### Versions and security updates
 
 | Tag | Meaning |
@@ -175,7 +198,7 @@ of waiting for patch day (if the fix is not available yet, nothing is published 
 
 ### Requirements
 
-- Linux server or NAS with Docker (host networking is required), any 64-bit CPU
+- Linux server or NAS with Docker or Podman (host networking is required), any 64-bit CPU
   (x86-64 or ARM64).
 - About 50 MB of memory while running – plan 256 MB, better 512 MB, because
   converting large print jobs briefly needs more. Disk: about 360 MB for the

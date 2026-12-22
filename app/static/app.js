@@ -1143,12 +1143,13 @@ async function pageLog(main) {
   draw();
 }
 
-/* Tab bar with one tab stop; arrow keys, Home and End move between the tabs. items: [label, panel id].
-   Returns the bar and a function that selects a tab; onshow(index) shows its content. */
+/* Tab bar with one tab stop; arrow keys, Home and End move between the tabs. items: [label, panel id,
+   badge]; a tab with a badge is highlighted. Returns the bar and a function that selects a tab; onshow(index) shows its content. */
 function tabBar(items, onshow, labelText) {
   const bar = h("div", { class: "tabs", role: "tablist", "aria-label": labelText });
-  const btns = items.map(([text, panelId], i) =>
-    h("button", { type: "button", role: "tab", id: panelId + "-tab-" + i, "aria-controls": panelId, onclick: () => show(i) }, text));
+  const btns = items.map(([text, panelId, badge], i) =>
+    h("button", { type: "button", role: "tab", class: badge ? "hl" : "", id: panelId + "-tab-" + i, "aria-controls": panelId,
+      onclick: () => show(i) }, text, badge ? [" ", h("span", { class: "pill ok" }, badge)] : null));
   function show(idx) {
     btns.forEach((b, i) => { b.setAttribute("aria-selected", i === idx ? "true" : "false"); b.tabIndex = i === idx ? 0 : -1; });
     onshow(idx);
@@ -1168,9 +1169,9 @@ function tabBar(items, onshow, labelText) {
 
 // ------------------------------------------------------------- deployment ---
 
-const deployView = { tab: "windows", steps: true };
+const deployView = { tab: "gpo", steps: true };   // Group Policy first: the recommended way in a domain
 try {
-  deployView.tab = localStorage.getItem("sc-deploy-tab") || "windows";
+  deployView.tab = localStorage.getItem("sc-deploy-way") || "gpo";
   deployView.steps = localStorage.getItem("sc-gpo-steps") !== "closed";
 } catch (e) { /* storage blocked */ }
 
@@ -1179,13 +1180,14 @@ async function pageDeploy(main) {
   try { await loadPrinters(); templates = (await api("GET", "/api/templates")).templates; }
   catch (e) { main.replaceChildren(h("div", { class: "note bad" }, e.message)); return; }
   // One way of deployment at a time. All panels stay in the page, so ticks survive a look at another tab.
-  const panels = [["windows", "dep.tab_windows", deploySection("windows", state.printers, templates)],
-    ["gpo", "gpo.title", gpoSection(state.printers)], ["mac", "dep.mac", deploySection("mac", state.printers, templates)]];
+  const panels = [["gpo", "gpo.title", gpoSection(state.printers), t("dep.recommended")],
+    ["windows", "dep.tab_windows", deploySection("windows", state.printers, templates)],
+    ["mac", "dep.mac", deploySection("mac", state.printers, templates)]];
   panels.forEach(([key, , el]) => { el.id = "dep-" + key; el.setAttribute("role", "tabpanel"); });
-  const tabs = tabBar(panels.map(([key, label]) => [t(label), "dep-" + key]), idx => {
+  const tabs = tabBar(panels.map(([key, label, , badge]) => [t(label), "dep-" + key, badge]), idx => {
     panels.forEach(([, , el], i) => { el.hidden = i !== idx; });
     deployView.tab = panels[idx][0];
-    try { localStorage.setItem("sc-deploy-tab", deployView.tab); } catch (e) { /* storage blocked */ }
+    try { localStorage.setItem("sc-deploy-way", deployView.tab); } catch (e) { /* storage blocked */ }
   }, t("dep.title"));
   main.replaceChildren(pageHead(t("dep.title"), t("dep.sub")), tabs.bar, ...panels.map(x => x[2]));
   tabs.show(Math.max(0, panels.findIndex(x => x[0] === deployView.tab)));

@@ -56,6 +56,30 @@ docker compose logs spoolcenter | grep "setup code"
 
 **Versionen:** `latest` ist die neueste Version mit ihrem neuesten Sicherheitsupdate (empfohlen). `0.3` bleibt bei einer Minor-Version, `0.3.1` bei genau einem Release. Am Patchday (zweiter Dienstag im Monat) wird das neueste Release mit aktuellen Debian- und Python-Paketen neu gebaut und als `0.3.1-s1`, `-s2` … veröffentlicht – nur wenn sich etwas geändert hat. Änderungen stehen in der Datei `CHANGELOG.md` im Projekt.
 
+### Mit Podman, ohne Root
+
+Statt mit Docker läuft Spool Center auch mit Podman unter einem normalen Benutzer, als systemd-Dienst (Quadlet). Root im Container ist dann auf dem Server nur dieser Benutzer. Nötig ist Podman ab Version 4.4; geprüft wird mit Podman 5.
+
+```sh
+# einmal als root: Druckport 631 für normale Benutzer öffnen, Dienst ohne Anmeldung laufen lassen
+echo 'net.ipv4.ip_unprivileged_port_start=631' | sudo tee /etc/sysctl.d/90-spoolcenter.conf
+sudo sysctl --system
+sudo loginctl enable-linger "$USER"
+
+mkdir -p ~/spoolcenter/data ~/.config/containers/systemd
+curl -fsSL -o ~/.config/containers/systemd/spoolcenter.container \
+  https://raw.githubusercontent.com/soleil0815/spoolcenter/main/podman/spoolcenter.container
+systemctl --user daemon-reload
+systemctl --user start spoolcenter
+podman logs spoolcenter 2>&1 | grep "setup code"
+```
+
+- **Port 631:** Normale Benutzer dürfen sonst nur Ports ab 1024 öffnen. Die Einstellung gilt für alle Benutzer des Servers und für alle Ports ab 631.
+- **Einstellungen:** in der Datei `spoolcenter.container` unter `[Container]` als Zeilen wie `Environment=TZ=Europe/Berlin`, mit denselben Namen wie in der `.env`. Danach `systemctl --user daemon-reload` und `systemctl --user restart spoolcenter`.
+- **Updates:** `podman auto-update`, oder täglich von selbst mit `systemctl --user enable --now podman-auto-update.timer`.
+- **Redundanz** geht so nicht: Die gemeinsame Adresse braucht Root an der Netzwerkkarte des Servers. Dafür Docker nehmen.
+- **Ohne Host-Netzwerk** (`-p 631:631 -p 8631:8631`) laufen Drucken und Weboberfläche auch, aber Macs, iPhones und iPads finden die Drucker nicht von selbst.
+
 ## Drucker hinzufügen
 
 ![Drucker hinzufügen – Adresse eingeben, den Rest liest Spool Center aus](img/add-de.jpg)
@@ -140,7 +164,7 @@ Das **Protokoll** zeigt abgeschlossene Aufträge: Zeit, Benutzer, Rechner (Name 
 
 ## Verteilung für Windows
 
-![Verteilung – Drucker ankreuzen, Skript für Gruppenrichtlinie oder Intune erhalten](img/deploy-de.jpg)
+![Verteilung – Drucker ankreuzen, Skript für Windows erhalten](img/deploy-de.jpg)
 
 Die Druckerverteilung der Gruppenrichtlinien kennt keine IPP-Drucker. Spool Center erzeugt deshalb PowerShell-Skripte:
 
@@ -163,7 +187,7 @@ Die Druckerverteilung der Gruppenrichtlinien kennt keine IPP-Drucker. Spool Cent
 
 ## Verteilung für den Mac
 
-Unter **Verteilung → Mac** funktioniert alles wie bei Windows: Vorlage laden oder Drucker ankreuzen, optional **Standarddrucker**, **Nicht mehr enthaltene Drucker entfernen** und **Verschlüsselt (IPPS)**, dann **Skript erzeugen** und herunterladen (`spoolcenter-NAME.sh`). Vorlagen gelten für Windows und Mac gemeinsam.
+Unter **Verteilung → Mac: Skript** funktioniert alles wie bei Windows: Vorlage laden oder Drucker ankreuzen, optional **Standarddrucker**, **Nicht mehr enthaltene Drucker entfernen** und **Verschlüsselt (IPPS)**, dann **Skript erzeugen** und herunterladen (`spoolcenter-NAME.sh`). Vorlagen gelten für Windows und Mac gemeinsam.
 
 - **Starten:** im Terminal `sudo sh spoolcenter-NAME.sh` – oder als Skript in der MDM-Lösung (Jamf, Intune, Mosyle …), dort läuft es als root. Es ist in POSIX sh geschrieben und läuft auf jedem macOS.
 - **Was es tut:** Es richtet die Drucker für alle Benutzer des Macs ein, mit `lpadmin -m everywhere`. Der Mac fragt dabei die Warteschlange in Spool Center, was sie kann – Duplex, Fächer, Formate – genau wie beim Hinzufügen über den IP-Reiter mit AirPrint. So bekommt auch ein Drucker mit Treiber nach Modell (z. B. der HP LaserJet 1320) am Mac beidseitigen Druck, ohne Umweg über den allgemeinen PostScript-Treiber.
@@ -205,6 +229,8 @@ sh spoolcenter-NAME.sh --check                      # Mac
 ## Verteilung per Gruppenrichtlinie
 
 Wie früher die Druckerverteilung der Gruppenrichtlinien-Einstellungen, nur für IPP-Drucker: Du lädst **einmal** eine administrative Vorlage (ADMX) und einen festen **Agenten** herunter. Danach pflegst du nur noch Drucker in Spool Center und Zuweisungen in der Gruppenrichtlinie – kein Skript muss neu erzeugt oder verteilt werden, wenn Drucker dazukommen oder wegfallen.
+
+![Verteilung → Windows: Gruppenrichtlinie – Vorlage und Agent, Warteschlangennamen für die GPO](img/gpo-page-de.jpg)
 
 **Einmal einrichten:**
 
@@ -265,6 +291,19 @@ Ist der Haken gesetzt, wird die Liste **nicht** verwendet (das Protokoll des Age
 Ist der Agent einmal gelaufen, legt er seine eigene Aufgabe an (alle 30 Minuten) und arbeitet weiter, auch wenn der Rechner die Domäne gerade nicht erreicht. `-ExecutionPolicy Bypass` braucht es, weil Windows-Clients unsignierte Skripte sonst nicht starten. Legt eine Gruppenrichtlinie die Ausführungsrichtlinie fest (etwa `AllSigned`), gilt sie trotzdem – dann den Agenten signieren.
 
 **Prüfen:** `gpupdate /force`, dann in der Aufgabenplanung nachsehen, ob unter **Spool Center** die Aufgabe **Printers** angelegt ist, und ins Protokoll schauen. Kommt kein Drucker, den Agenten mit `-Check` starten (siehe oben).
+
+### Rechner nur in Entra ID (Intune, ohne Active Directory)
+
+- **Hybrid** – die Rechner sind im Active Directory **und** in Entra ID: Alles geht wie oben beschrieben, mit GPO und NETLOGON.
+- **Nur Entra ID:** Es gibt keine Gruppenrichtlinien, kein SYSVOL und kein NETLOGON. Der einfache Weg ist das **Skript** unter **Verteilung → Windows: Skript** als Intune-Plattformskript (siehe *Verteilung für Windows*).
+
+Auch der Agent müsste sich über Intune nutzen lassen. **Dieser Weg ist noch nicht getestet** – bitte zuerst an einem einzelnen Rechner ausprobieren:
+
+1. Die Vorlage in Intune importieren: **Geräte → Konfiguration → ADMX importieren**, `SpoolCenter.admx` und dazu `SpoolCenter.adml` aus dem Ordner `en-US`. Danach ein Profil mit der Vorlage anlegen und **Spool-Center-Server** und **Drucker** ausfüllen.
+2. `spoolcenter-agent.ps1` als Plattformskript zuweisen: *Skript mit den Anmeldeinformationen des angemeldeten Benutzers ausführen* = **Nein** (dann läuft es als SYSTEM), *Skript in 64-Bit-PowerShell-Host ausführen* = **Ja**. Es läuft einmal, richtet sich ein und legt seine eigene Aufgabe an; ab dann läuft der Agent von selbst. Eine neue Agent-Version lädst du in Intune als geändertes Skript hoch.
+3. In der Liste **Drucker** die rechte Seite **leer** lassen: Diese Rechner haben keine AD-Gruppen, Drucker mit AD-Gruppe bekommen sie nicht. Wer welchen Drucker bekommt, steuerst du über die Zuweisung des Profils an Gruppen in Entra ID.
+
+Das Skript nicht von einer Freigabe starten: Als SYSTEM kommt ein Rechner, der nur in Entra ID ist, in der Regel nicht darauf. Der Server mit Spool Center muss nicht in Entra ID sein – die Rechner müssen ihn nur im Netz oder per VPN erreichen (Ports 631 und 8631).
 
 ## Einstellungen
 

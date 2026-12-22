@@ -270,6 +270,9 @@ pre.code { margin: 0; padding: 14px; background: var(--panel-2); border: 1px sol
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
 .tabs button { background: none; border: 0; padding: 9px 12px; font: inherit; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tabs button[aria-selected="true"] { color: var(--accent-2); border-bottom-color: var(--accent); font-weight: 600; }
+/* the recommended way: tinted and with a badge, also while another tab is open */
+.tabs button.hl { background: var(--accent-soft); color: var(--accent-2); font-weight: 600; border-radius: 8px 8px 0 0; }
+.tabs button .pill { margin-left: 8px; }
 .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 
 /* --- sign-in: a sheet on the press, with crop marks --- */
