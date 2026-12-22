@@ -464,6 +464,7 @@ if (-not $Server) {{
 # --- set up ---------------------------------------------------------------------------------------------
 $Installed = @(Get-CimInstance -ClassName Win32_Printer)
 $Today = '{{0:yyyy-MM-dd}}' -f (Get-Date)
+$SetUp = $false
 foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
     $W = $Wanted[$Name]
     $Url = $W.Url
@@ -506,6 +507,7 @@ foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
         $Sub = New-Item -Path $Key -Name $Name -Force
         New-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -Value $W.Entry -PropertyType String -Force | Out-Null
         New-ItemProperty -LiteralPath $Sub.PSPath -Name Queue -Value $W.Queue -PropertyType String -Force | Out-Null
+        $SetUp = $true
         Write-Log "{t["new"]}"
     }} catch {{
         $Errors++
@@ -516,6 +518,10 @@ foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
         }}
     }}
 }}
+
+# Windows picks another default printer when one is removed: set the one of the policy again for whoever is
+# signed in now (the task runs as that user; without a default printer in the policy it does nothing)
+if ($SetUp) {{ $null = & schtasks.exe /Run /TN "$($TaskFolder)Default printer" 2>&1 }}
 
 # --- remove what this agent set up and is no longer assigned ----------------------------------------------
 foreach ($OldName in @($Managed.Keys | Sort-Object)) {{

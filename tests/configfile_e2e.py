@@ -18,7 +18,7 @@ import time
 DIR, PORT = sys.argv[2], int(sys.argv[3])
 FILE = os.path.join(DIR, "spoolcenter.toml")
 TOKEN, READ = "a" * 40, "r" * 40
-PASSWORD = "configfile-test-password"
+TESTWORD = "configfile-test-1234"   # of a throwaway container
 TOML = """
 version = 1
 remove_unlisted_printers = true
@@ -72,7 +72,7 @@ def secret(name, text, mode=0o600):
 
 
 if sys.argv[1] == "prepare":
-    secret("admin", PASSWORD)
+    secret("admin", TESTWORD)
     secret("token", TOKEN)
     secret("read", READ)
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", os.path.join(DIR, "tls.key"),
@@ -149,7 +149,7 @@ fail(p["defaults"].get("sides") != "two-sided-long-edge", p["defaults"])
 fail(file_state()["errors"], file_state())
 state = call("GET", "/api/state", token=None)[1]
 fail(state["setup_required"], state)
-status, data = call("POST", "/api/login", {"username": "chef", "password": PASSWORD}, token=None)
+status, data = call("POST", "/api/login", {"username": "chef", "password": TESTWORD}, token=None)
 fail(status != 200, f"admin of the file: {status} {data}")
 
 print("--> what comes from the file is locked, a read token only reads")
@@ -173,6 +173,7 @@ p = printers()["buero"]
 fail(not p["client_url"].startswith("https://druck.firma.local:"), p["client_url"])
 fail(p["state"] != "stopped", "applying the file resumed a printer somebody paused")
 c = ssl.create_default_context()
+c.minimum_version = ssl.TLSVersion.TLSv1_2
 c.check_hostname, c.verify_mode = False, ssl.CERT_NONE
 with c.wrap_socket(socket.create_connection(("127.0.0.1", PORT), 20)) as s:
     s.sendall(b"GET /printers/buero.ppd HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")

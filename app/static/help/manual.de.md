@@ -260,7 +260,7 @@ Im Vergleich:
 
 Ist der Haken gesetzt, wird die Liste **nicht** verwendet (das Protokoll des Agenten weist darauf hin); ist er aus, werden die AD-Gruppen aus Spool Center nicht verwendet. **Alle Drucker an alle Rechner:** Liste mit allen Warteschlangen und leerer rechter Seite – oder Haken setzen und in Spool Center keine AD-Gruppen eintragen.
 
-**Standarddrucker:** **Benutzerkonfiguration → … → Spool Center → Standarddrucker**: der Warteschlangenname. Er wird bei jeder Anmeldung gesetzt – praktisch etwa am Arztplatz mit Laser-, Nadel- und Etikettendrucker. Der Drucker muss dem Rechner zugewiesen sein.
+**Standarddrucker:** **Benutzerkonfiguration → … → Spool Center → Standarddrucker**: der Warteschlangenname. Er wird bei jeder Anmeldung gesetzt, und ab Agent-Version 4 auch gleich, nachdem der Agent einen Drucker eingerichtet hat – praktisch etwa am Arztplatz mit Laser-, Nadel- und Etikettendrucker. Der Drucker muss dem Rechner zugewiesen sein.
 
 **Was der Agent tut:**
 
@@ -313,7 +313,7 @@ Das Skript nicht von einer Freigabe starten: Als SYSTEM kommt ein Rechner, der n
 
 **Dokumentnamen in Aufträgen und Protokoll ausblenden:** blendet Dokumentnamen in Aufträgen und Protokoll aus (Standard: an).
 
-**Nur verschlüsselt drucken (IPPS):** Standard ist aus – Rechner dürfen mit oder ohne Verschlüsselung drucken. Eingeschaltet weist der Druckport 631 alles Unverschlüsselte ab. So gehst du vor: Zuerst ein eigenes Zertifikat hinterlegen, dem die Rechner vertrauen (*HTTPS-Zertifikat*). Dann den Schalter einschalten. Rechner mit dem Gruppenrichtlinien-Agenten ab Version 4 stellen sich beim nächsten Lauf selbst um; bis dahin drucken sie nicht. Für ältere Agenten in der Richtlinie **Verschlüsselt (IPPS)** einschalten, Skripte für Windows und Mac neu erzeugen und verteilen. iPhones, iPads und Macs, die den Drucker über Bonjour gefunden haben, drucken ohnehin verschlüsselt.
+**Nur verschlüsselt drucken (IPPS):** Standard ist aus – Rechner dürfen mit oder ohne Verschlüsselung drucken. Eingeschaltet weist der Druckport 631 alles Unverschlüsselte ab. So gehst du vor: Zuerst ein eigenes Zertifikat hinterlegen, dem die Rechner vertrauen (*HTTPS-Zertifikat*); Spool Center bietet die Umstellung danach gleich an. Standard ist das nicht, weil Windows-Rechner zu einem Server mit selbst signiertem Zertifikat nicht verschlüsselt drucken können. Rechner mit dem Gruppenrichtlinien-Agenten ab Version 4 stellen sich beim nächsten Lauf selbst um; bis dahin drucken sie nicht. Für ältere Agenten in der Richtlinie **Verschlüsselt (IPPS)** einschalten, Skripte für Windows und Mac neu erzeugen und verteilen. iPhones, iPads und Macs, die den Drucker über Bonjour gefunden haben, drucken ohnehin verschlüsselt.
 
 **Lokales Admin-Passwort:** Das lokale Admin-Konto gibt es immer, auch mit Active Directory – als Notfallzugang. Nach einer Passwortänderung werden alle anderen Sitzungen abgemeldet.
 

@@ -1884,6 +1884,14 @@ async function tlsCard(row, file) {
         cert: await b64(cf), key: isPfx(cf) ? "" : await b64(kf), password: password.value }));
       password.value = "";
       toast(t("tls.stored", { names: (res.names || []).join(", ") || res.subject }));
+      // the moment encrypted printing becomes possible for Windows: offer it, once per certificate
+      const set = await api("GET", "/api/settings");
+      const locked = set.file && set.file.settings.includes("encrypted_only");
+      if (!set.encrypted_only && !locked && !readOnly() &&
+        await confirmBox(t("set.only_t"), t("tls.offer") + " " + t("set.only_q"), t("set.only_ok"))) {
+        await api("PUT", "/api/settings", { public_host: set.public_host, hide_job_names: set.hide_job_names, encrypted_only: true });
+        toast(t("set.saved"));
+      }
       go("settings");
     } catch (err) { toast(err.message, true); }
   });

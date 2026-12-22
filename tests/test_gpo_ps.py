@@ -139,6 +139,7 @@ function Set-Content { param([string]$Path, $Value) $global:Files[$Path] = "$Val
 function Get-Content { param([string]$Path) $global:Files[$Path] }
 function Get-Item { param([string]$LiteralPath) [pscustomobject]@{ LastWriteTime = [datetime]'2026-12-01 08:00' } }
 function Start-Sleep { }
+function schtasks.exe { $null = $global:Calls.Add("schtasks $args") }
 
 $Out = & $Script -Check:$Check -UserDefault:$UserDefault -Uninstall:$Uninstall
 $Code = $LASTEXITCODE
@@ -511,3 +512,13 @@ def test_a_server_that_only_accepts_encrypted_printing_switches_the_address(tmp_
     pc.run()
     st = pc.run(info={**INFO, "encrypted_only": True})
     assert f"NEW: Labor -> {HTTPS}" in st["out"], st["out"]
+
+
+def test_default_printer_is_set_again_after_printers_were_set_up(tmp_path):
+    # removing the default printer makes Windows choose another one; not only at the next sign-in
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    st = pc.run()
+    assert [c for c in st["calls"] if c.startswith("schtasks /Run") and c.endswith("Default printer")], st["calls"]
+    st = pc.run()
+    assert not [c for c in st["calls"] if c.startswith("schtasks")], st["calls"]

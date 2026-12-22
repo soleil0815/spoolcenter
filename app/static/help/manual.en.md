@@ -260,7 +260,7 @@ Compared:
 
 With the box ticked, the list is **not** used (the agent's log says so); with it unticked, the AD groups from Spool Center are not used. **All printers to all computers:** a list with all queues and an empty right side – or tick the box and set no AD groups in Spool Center.
 
-**Default printer:** **User Configuration → … → Spool Center → Default printer**: the queue name. It is set at every sign-in – handy e.g. at a doctor's desk with a laser, a dot-matrix and a label printer. The printer must be assigned to the computer.
+**Default printer:** **User Configuration → … → Spool Center → Default printer**: the queue name. It is set at every sign-in, and from agent version 4 on also right after the agent has set up a printer – handy e.g. at a doctor's desk with a laser, a dot-matrix and a label printer. The printer must be assigned to the computer.
 
 **What the agent does:**
 
@@ -313,7 +313,7 @@ Do not start the script from a share: running as SYSTEM, a computer that is only
 
 **Hide document names in jobs and log:** hides document names in jobs and log (default: on).
 
-**Only encrypted printing (IPPS):** off by default – computers may print with or without encryption. Switched on, the printing port 631 refuses everything unencrypted. Do it in this order: first store an own certificate the computers trust (*HTTPS certificate*). Then switch it on. Computers with the Group Policy agent from version 4 on switch over by themselves at their next run; until then they do not print. For older agents, switch on **Encrypted (IPPS)** in the policy; create and distribute the scripts for Windows and Mac again. iPhones, iPads and Macs that found the printer via Bonjour print encrypted anyway.
+**Only encrypted printing (IPPS):** off by default – computers may print with or without encryption. Switched on, the printing port 631 refuses everything unencrypted. Do it in this order: first store an own certificate the computers trust (*HTTPS certificate*); Spool Center then offers to switch over right away. It is not the default because Windows computers cannot print encrypted to a server with a self-signed certificate. Computers with the Group Policy agent from version 4 on switch over by themselves at their next run; until then they do not print. For older agents, switch on **Encrypted (IPPS)** in the policy; create and distribute the scripts for Windows and Mac again. iPhones, iPads and Macs that found the printer via Bonjour print encrypted anyway.
 
 **Local admin password:** The local admin account always exists, also with Active Directory – as emergency access. After a password change, all other sessions are signed out.
 

@@ -10,9 +10,10 @@ added by the patch-day workflow.
   on "Encrypted"), Windows 11 could report "The specified printer already exists" and name the new printer
   "QUEUE @ SERVER". Such a printer now gets its right name. The computer also checks first whether it can use the new
   address; if not (e.g. a certificate it does not trust), the working printer stays and the log says why. If renewing
-  fails all the same, the old printer comes back. **Replace the agent on the share** with the one from Deployment.
+  fails all the same, the old printer comes back. The default printer of the policy is set again right after a printer was
+  set up, not only at the next sign-in. **Replace the agent on the share** with the one from Deployment.
 - **Only encrypted printing (IPPS)**, off by default: the printing port then refuses connections without encryption;
-  scripts and the agent use https:// by themselves.
+  scripts and the agent use https:// by themselves. Spool Center offers it when an own certificate is stored.
 - **Setting up from a file** (`CONFIG_FILE`, TOML or JSON): settings, admin, certificate, Active Directory, OpenID
   Connect, API tokens and printers. Changes are taken over without a restart, mistakes change nothing;
   `spoolcenter-config-check` checks a file beforehand. Template: `spoolcenter.example.toml`.
