@@ -15,6 +15,7 @@ from __future__ import annotations
 import itertools
 import struct
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -62,6 +63,7 @@ def printer_attrs(cfg: dict) -> list[tuple[int, str, object]]:
         (ipp.TAG_ENUM, "printer-state", 3),
         (ipp.TAG_KEYWORD, "printer-state-reasons", "none"),
         (ipp.TAG_BOOLEAN, "printer-is-accepting-jobs", True),
+        (ipp.TAG_INTEGER, "printer-up-time", max(1, int(time.monotonic()))),
         (ipp.TAG_KEYWORD, "ipp-versions-supported", ["1.1", "2.0"]),
         (ipp.TAG_ENUM, "operations-supported", [0x02, 0x04, 0x08, 0x09, 0x0A, 0x0B]),
         (ipp.TAG_ENUM, "print-quality-supported", [4]),

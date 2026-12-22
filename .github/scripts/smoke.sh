@@ -52,6 +52,15 @@ if ! python3 tests/configfile_e2e.py run "$conf" 6631; then
   echo "::error title=Configuration file::failed – see the container log above"
   exit 1
 fi
+# the automatic backup is a valid configuration file; it is written some seconds after the last change
+sleep 45
+sudo cp "$data/two/backup/spoolcenter.toml" "$conf/saved.toml"
+sudo chmod 0644 "$conf/saved.toml"
+if ! docker exec "$name" spoolcenter-config-check /config/saved.toml || ! grep -q 'name = "auto2"' "$conf/saved.toml"; then
+  sudo ls -l "$data/two/backup"
+  echo "::error title=Automatic backup::missing, not valid or not up to date"
+  exit 1
+fi
 # resources after the smoke test (for the requirements in the manual)
 size=$(docker image inspect --format "{{.Size}}" "$img")
 mem=$(docker stats --no-stream --format '{{.MemUsage}}' "$name" 2>/dev/null || echo unknown)

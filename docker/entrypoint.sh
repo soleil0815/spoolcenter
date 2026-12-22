@@ -99,6 +99,14 @@ if [ -n "$APP_USER" ]; then
 fi
 chmod 0700 "$DATA/app"
 
+# Automatic backup of the configuration (off until switched on). Another disk or a network share may be
+# mounted here; it may refuse chown, then the web interface says whether it can write.
+if mkdir -p "$DATA/backup" 2>/dev/null; then
+    [ -z "$APP_USER" ] || chown "$APP_USER:$APP_USER" "$DATA/backup" 2>/dev/null || :
+else
+    say "The folder $DATA/backup cannot be created: no automatic backup"
+fi
+
 # --- redundancy: the settings the web interface wrote (checked strictly: this script is root) ---
 CONF="$DATA/app/cluster.conf"
 STATE_FILE="$RUNDIR/cluster.state"

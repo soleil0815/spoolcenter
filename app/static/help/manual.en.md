@@ -438,7 +438,9 @@ Instead of clicking, you can set Spool Center up from a file – handy when anot
 
 **What the file can set:** settings, local admin, HTTPS certificate, Active Directory, OpenID Connect, API tokens and printers. A section that is missing stays as it is and can still be changed in the web interface. What is in the file is locked there. Pausing, resuming and test pages always work.
 
-**Printers:** new ones are created, existing ones with the same queue name are adapted. Printers that are not in the file stay – except with `remove_unlisted_printers = true`, then they are deleted. If a driverless printer is switched off when it is created, Spool Center tries again every minute.
+**Printers:** new ones are created, existing ones with the same queue name are adapted. Printers that are not in the file stay – except with `remove_unlisted_printers = true`, then they are deleted. If a printer is switched off when it is created, Spool Center tries again every minute.
+
+**Only the address:** with `address = "192.0.2.10"` instead of `uri` and `driver`, Spool Center finds out the rest itself, like a click on **Query**: driverless if the printer can do it; otherwise the driver for exactly this model; otherwise a description the printer itself provides by IPP. Printers without IPP (port 9100) are asked for their model by SNMP. If there is no sure answer, Spool Center does not guess but shows the error on the card **Configuration file**; then enter `uri`, `driver` and, if needed, `ppd`. Only a new printer or a new address is asked – what works stays as it is.
 
 **Passwords** are never in the file but in files of their own that it points to (`password_file`, `client_secret_file` …), e.g. Docker or Podman secrets. They may belong to root.
 
@@ -484,9 +486,17 @@ Requests and answers are JSON. The log shows the token with its name (`token:NAM
 
 ## Backup
 
-Under **Settings → Backup and diagnostics**, **Download backup** saves printers (with their AD groups), defaults, settings and templates as a JSON file – without passwords.
+Under **Settings → Backup and diagnostics**, **Download backup** saves printers (with their AD groups), defaults, settings, Active Directory and templates as a JSON file – without passwords.
 
-**Restore backup …** creates missing printers and templates; existing ones stay unchanged. Driverless printers must be reachable, because Spool Center queries them when creating them. The result shows what happened to each printer.
+**Restore backup …** creates missing printers and templates; existing ones stay unchanged. Driverless printers must be reachable, because Spool Center queries them when creating them. Active Directory is restored if none is set up here yet; you enter the password of the service account again. The result shows what happened.
+
+**Download as configuration file** gives you the same setup as `spoolcenter.toml`. With it, an empty server sets itself up when it starts (see *Setting up from a file*). Passwords, keys and certificates are not included; what is missing is written at the top of the file. Templates of Deployment are only in the JSON backup.
+
+**Save automatically:** switched on, Spool Center writes both – `spoolcenter.json` and `spoolcenter.toml` – to the folder `data/backup` on the server shortly after every change, and also keeps the last 20 versions with the date in their names. Whether it works is shown right below the switch.
+
+For the backup to survive a failure of the server, it belongs on another device. Enter a mounted disk or network share under `volumes` in `docker-compose.yml`, e.g. `- /mnt/nas/spoolcenter:/data/backup`, and run `docker compose up -d`. The folder must be writable for the user in the container.
+
+**A new server from the backup:** put `spoolcenter.toml` into the folder `config` next to `docker-compose.yml`, enter `CONFIG_FILE`, add the missing passwords and start. Or start empty and restore `spoolcenter.json` in the web interface.
 
 For a complete backup (with admin account and log), back up the folder `./data` – preferably with the container stopped.
 
@@ -663,6 +673,7 @@ Everything is in the folder `./data` next to `docker-compose.yml`:
 |---|---|
 | `data/cups` | CUPS configuration, queues, printer descriptions |
 | `data/spool` | waiting jobs and the job history |
+| `data/backup` | automatic backup of the configuration, if switched on |
 | `data/app` | admin account, sessions, settings, templates, redundancy, program log (`log/`) |
 
 Spool Center writes the CUPS configuration files again at every start; settings for the start belong in `.env`, everything else you set in the web interface.

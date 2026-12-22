@@ -860,7 +860,7 @@ function skippedText(list) {
 }
 
 /* Driver choice: driverless, by model (search over "lpinfo -m"), PostScript, raw.
-   opts: { ipp, driverless, initial, ppd, query } */
+   opts: { ipp, driverless, initial, ppd, query, first: a driver { ppd, name } that is always offered, on top } */
 function driverPicker(opts) {
   const choices = [];
   if (opts.ipp) choices.push(["everywhere", t(opts.driverless ? "drvp.everywhere_rec" : "drvp.everywhere")]);
@@ -878,10 +878,12 @@ function driverPicker(opts) {
   const search = async () => {
     const q = query.value.trim();
     const mine = ++seq;
-    if (!q) { results.replaceChildren(); status.textContent = ""; return; }
+    const first = opts.first ? [opts.first] : [];
+    if (!q && !first.length) { results.replaceChildren(); status.textContent = ""; return; }
     status.textContent = t("drvp.searching");
     try {
-      const res = await api("GET", "/api/drivers?q=" + encodeURIComponent(q));
+      const res = q ? await api("GET", "/api/drivers?q=" + encodeURIComponent(q)) : { drivers: [] };
+      res.drivers = [...first, ...res.drivers.filter(d => !first.some(f => f.ppd === d.ppd))];
       if (mine !== seq) return; // an older search finished late
       results.replaceChildren(...res.drivers.map(d => {
         const o = h("option", { value: d.ppd }, d.name);
@@ -898,7 +900,7 @@ function driverPicker(opts) {
   const update = () => {
     hint.textContent = t("drvp.h_" + kind.value);
     modelBox.classList.toggle("hidden", kind.value !== "model");
-    if (kind.value === "model" && !results.options.length && query.value.trim()) search();
+    if (kind.value === "model" && !results.options.length && (query.value.trim() || opts.first)) search();
   };
   kind.addEventListener("change", () => { update(); if (opts.onchange) opts.onchange(kind.value); });
   update();
@@ -1087,6 +1089,7 @@ function buildAddForm(target, info, fromPrinter) {
   const initial = info.kind === "ipp" && info.driverless ? "everywhere" : "model";
   const picker = driverPicker({
     ipp: info.kind === "ipp", driverless: info.driverless, initial, query: info.model || "",
+    first: info.suggested && info.suggested.ppd ? info.suggested : null,
     onchange: v => { if (defs.el) defs.el.style.display = v === "raw" ? "none" : ""; },
   });
   const incomplete = info.incomplete ? h("div", { class: "note warn" }, t("add.incomplete")) : null;
@@ -1134,6 +1137,7 @@ async function editPrinterDialog(p) {
   const isIpp = p.device_uri.startsWith("ipp");
   const startDriver = opts.driver || (isIpp ? "everywhere" : "postscript");
   const picker = driverPicker({ ipp: isIpp, driverless: false, initial: startDriver, ppd: opts.ppd || "",
+    first: opts.ppd ? { ppd: opts.ppd, name: opts.driver_name || opts.ppd } : null,      // the present one, also if the list lacks it
     query: opts.driver === "model" ? (opts.driver_name || "").replace(/,.*$/, "") : (p.model || "") });
   const save = h("button", { class: "btn primary" }, t("common.save"));
   const d = dialog(t("edit.title"), [
@@ -1600,6 +1604,7 @@ async function pageSettings(main) {
   const file = h("input", { type: "file", accept: "application/json,.json", class: "hidden" });
   const restoreBtn = h("button", { class: "btn", disabled: readOnly(), onclick: () => file.click() }, t("set.restore"));
   const backupBtn = h("button", { class: "btn" }, icon("download"), t("set.backup_dl"));
+  const configBtn = h("button", { class: "btn" }, icon("download"), t("set.backup_file"));
   backupBtn.addEventListener("click", () => busy(backupBtn, async () => {
     try {
       const data = await api("GET", "/api/backup");
@@ -1622,7 +1627,15 @@ async function pageSettings(main) {
   });
   const backup = h("div", { class: "card pad" }, h("h2", { style: "margin-bottom:8px" }, t("set.backup")),
     h("p", { class: "muted small", style: "margin-top:0" }, t("set.backup_text")),
-    h("div", { class: "row" }, backupBtn, restoreBtn, file));
+    h("div", { class: "row" }, backupBtn, configBtn, restoreBtn, file),
+    h("p", { class: "muted small", style: "margin:10px 0 0" }, t("set.backup_file_text"), " ",
+      h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("configfile"); } }, t("help.link_configfile"))),
+    autoBackup(s));
+
+  configBtn.addEventListener("click", () => busy(configBtn, async () => {
+    try { download("spoolcenter.toml", await api("GET", "/api/backup/config-file"), "text/plain"); }
+    catch (e) { toast(e.message, true); }
+  }));
 
   const row = (k, v) => [h("dt", { class: "muted" }, k), h("dd", { style: "margin:0" }, v)];
   const info = h("div", { class: "card pad" }, h("h2", { style: "margin-bottom:10px" }, t("set.system")),
@@ -1646,6 +1659,29 @@ async function pageSettings(main) {
   }, t("set.title"));
   main.replaceChildren(pageHead(t("set.title"), null), h("div", { class: "settings" }, fileCard(s.file), tabs.bar, ...panels.map(x => x[2])));
   tabs.show(Math.max(0, panels.findIndex(x => x[0] === settingsView.tab)));
+}
+
+/* Saves the configuration by itself; the switch works at once and shows whether the folder can be written */
+function autoBackup(s) {
+  const fixed = !!s.file && s.file.settings.includes("auto_backup");
+  const state = h("div", { class: "small", role: "status", style: "margin-top:6px" });
+  const box = sw(s.auto_backup.enabled, null, t("bak.auto"));
+  const show = b => {
+    box.input.checked = b.enabled;
+    state.replaceChildren(...[
+      b.enabled && b.error ? h("div", { class: "note bad" }, t("bak.failed", { error: b.error })) : null,
+      b.enabled && !b.error ? h("span", { class: "muted" }, b.saved ? t("bak.saved", { time: fmtTime(b.saved) }) : t("bak.soon")) : null].filter(Boolean));
+  };
+  box.input.disabled = fixed || readOnly();
+  box.input.addEventListener("change", async () => {
+    box.input.disabled = true;
+    try { show(await api("PUT", "/api/backup/auto", { enabled: box.input.checked })); }
+    catch (e) { toast(e.message, true); box.input.checked = !box.input.checked; }
+    box.input.disabled = fixed || readOnly();
+  });
+  show(s.auto_backup);
+  return h("div", { style: "margin-top:16px;padding-top:14px;border-top:1px solid var(--line)" }, box.el,
+    h("small", { class: "muted", style: "display:block;margin-top:4px" }, t("bak.hint")), state);
 }
 
 /* Next to the version: is there a newer one, when was that checked, and a button to look right now */

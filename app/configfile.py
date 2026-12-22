@@ -27,6 +27,7 @@ import sys
 import threading
 import time
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 log = logging.getLogger("spoolcenter.file")
@@ -38,7 +39,7 @@ TEXT, FLAG, LIST = "text", "true or false", "a list of texts"
 
 # section → name → (type, required). "…_file" names are replaced by the content of the file they name.
 SETTINGS = {"public_host": (TEXT, False), "hide_job_names": (FLAG, False), "encrypted_only": (FLAG, False),
-            "group_ous": (LIST, False)}
+            "auto_backup": (FLAG, False), "group_ous": (LIST, False)}
 SECTIONS: dict[str, dict[str, tuple[str, bool]]] = {
     "settings": SETTINGS,
     "admin": {"username": (TEXT, True), "password_file": (TEXT, True)},
@@ -52,7 +53,7 @@ SECTIONS: dict[str, dict[str, tuple[str, bool]]] = {
 }
 LISTS: dict[str, dict[str, tuple[str, bool]]] = {
     "tokens": {"name": (TEXT, True), "scope": (TEXT, True), "token_file": (TEXT, True)},
-    "printers": {"name": (TEXT, True), "uri": (TEXT, True), "display": (TEXT, False), "location": (TEXT, False),
+    "printers": {"name": (TEXT, True), "address": (TEXT, False), "uri": (TEXT, False), "display": (TEXT, False), "location": (TEXT, False),
                  "driver": (TEXT, False), "ppd": (TEXT, False), "model": (TEXT, False), "shared": (FLAG, False),
                  "groups": (LIST, False), "defaults": ("a table", False)},
 }
@@ -199,6 +200,15 @@ def _values(c: dict[str, Any]) -> list[str]:
         if not NAME_RE.match(p["name"]):
             out.append(f"{where}: " + AppError("queue_name_invalid").text("en"))
         check(where, lambda p=p: Cups.validate("x", p.get("display") or p["name"], p.get("location", "")))
+        if ("address" in p) == ("uri" in p):
+            out.append(f"{where}: either \"address\" (Spool Center finds out the rest) or \"uri\" is needed")
+            continue
+        if "address" in p:
+            if "driver" in p or "ppd" in p:
+                out.append(f"{where}: with \"address\" the driver is found automatically; to choose it, give \"uri\"")
+            check(where, lambda p=p: device.normalize_host(device.split_host_port(p["address"])[0]))
+            check(where, lambda p=p: Cups.check_defaults(p.get("defaults")))
+            continue
         uri = p.get("uri", "")
         if uri and not re.match(r"^(ipps?|socket)://", uri):
             out.append(f"{where}: \"uri\" must start with ipp://, ipps:// or socket://")
@@ -418,8 +428,39 @@ class Applier:
         m._store_ad(data)
         return True
 
+    def _found(self, p: dict[str, Any], cur: dict[str, Any] | None) -> dict[str, Any]:
+        """A printer with only an address, completed. One that is set up already stays as it is: it is asked
+        only when it is new, its address changed, or its driver is unknown."""
+        m = self.m
+        host, port = m.device.split_host_port(p["address"])
+        host = m.device.normalize_host(host)
+        if cur:
+            try:
+                _, have, have_port, _, _ = m._uri_parts(cur["device_uri"])
+                driver, ppd = m.driver_of(cur, None, m.CUPS.drivers())
+                if have == host and port in (None, have_port) and driver:
+                    return {"location": cur["location"], **p, "uri": cur["device_uri"], "driver": driver, "ppd": ppd}
+            except m.AppError:
+                pass
+        info = m.look_at(p["address"])
+        found = m.suggested_driver(info)
+        if not found:
+            raise m.AppError("file_no_driver" if info["model"] else "file_no_model", model=info["model"], address=p["address"])
+        return {"location": info["location"], "model": info["model"], **p, "uri": info["uri"], "driver": found[0], "ppd": found[1]}
+
     def _printers(self, wanted: list[dict[str, Any]], exact: bool, errors: list[str]) -> list[str]:
         m, done = self.m, []
+        listed = {p["name"] for p in wanted}
+        # Asking takes seconds per printer, more if it is off: several at once, and before the queues are locked
+        now = {p["name"]: p for p in m.CUPS.printers() if not p["is_class"]}
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            jobs = [(p, pool.submit(self._found, p, now.get(p["name"])) if "address" in p else None) for p in wanted]
+        wanted = []
+        for p, job in jobs:
+            try:
+                wanted.append(job.result() if job else p)
+            except m.AppError as exc:
+                errors.append(f"printers \"{p['name']}\": {exc.text('en')}")
         with m.MIRROR_LOCK:
             local = {p["name"]: p for p in m.CUPS.printers() if not p["is_class"]}
             for p in wanted:
@@ -447,7 +488,7 @@ class Applier:
                         done.append(f"{name} {action}")
                 except m.AppError as exc:
                     errors.append(f"printers \"{name}\": {exc.text('en')}")
-            for name in sorted(set(local) - {p["name"] for p in wanted}) if exact else []:
+            for name in sorted(set(local) - listed) if exact else []:      # listed, not wanted: one that is off stays
                 try:
                     m.CUPS.delete(name)
                     m.DB.delete_queue(name)

@@ -438,7 +438,9 @@ Statt alles anzuklicken, kannst du Spool Center auch aus einer Datei einrichten 
 
 **Was die Datei kann:** Einstellungen, lokaler Admin, HTTPS-Zertifikat, Active Directory, OpenID Connect, API-Token und Drucker. Ein Abschnitt, der fehlt, bleibt, wie er ist, und lässt sich weiter in der Oberfläche ändern. Was in der Datei steht, ist in der Oberfläche gesperrt. Anhalten, Fortsetzen und Testseite gehen immer.
 
-**Drucker:** Neue legt Spool Center an, vorhandene mit gleichem Warteschlangennamen passt es an. Drucker, die nicht in der Datei stehen, bleiben – außer mit `remove_unlisted_printers = true`, dann werden sie gelöscht. Ist ein treiberloser Drucker beim Anlegen ausgeschaltet, versucht es Spool Center jede Minute wieder.
+**Drucker:** Neue legt Spool Center an, vorhandene mit gleichem Warteschlangennamen passt es an. Drucker, die nicht in der Datei stehen, bleiben – außer mit `remove_unlisted_printers = true`, dann werden sie gelöscht. Ist ein Drucker beim Anlegen ausgeschaltet, versucht es Spool Center jede Minute wieder.
+
+**Nur die Adresse angeben:** Mit `address = "192.0.2.10"` statt `uri` und `driver` findet Spool Center den Rest selbst heraus, wie beim Klick auf **Abfragen**: treiberlos, wenn der Drucker es kann; sonst den Treiber für genau dieses Modell; sonst eine Beschreibung, die der Drucker per IPP selbst liefert. Drucker ohne IPP (Port 9100) werden per SNMP nach dem Modell gefragt. Gibt es keine sichere Antwort, rät Spool Center nicht, sondern zeigt den Fehler auf der Karte **Konfigurationsdatei**; dann `uri`, `driver` und bei Bedarf `ppd` eintragen. Gefragt wird nur bei einem neuen Drucker oder einer neuen Adresse – was läuft, bleibt, wie es ist.
 
 **Passwörter** stehen nie in der Datei, sondern in eigenen Dateien, auf die sie zeigt (`password_file`, `client_secret_file` …), z. B. Docker- oder Podman-Secrets. Sie dürfen root gehören.
 
@@ -484,9 +486,17 @@ Gesendet und geantwortet wird JSON. Im Protokoll steht das Token mit seinem Name
 
 ## Sicherung
 
-Unter **Einstellungen → Sicherung und Diagnose** lädt **Sicherung herunterladen** Drucker (mit ihren AD-Gruppen), Standardwerte, Einstellungen und Vorlagen als JSON-Datei herunter – ohne Passwörter.
+Unter **Einstellungen → Sicherung und Diagnose** lädt **Sicherung herunterladen** Drucker (mit ihren AD-Gruppen), Standardwerte, Einstellungen, Active Directory und Vorlagen als JSON-Datei herunter – ohne Passwörter.
 
-**Sicherung einspielen …** legt fehlende Drucker und Vorlagen an; vorhandene bleiben unverändert. Treiberlose Drucker müssen dabei erreichbar sein, denn Spool Center fragt sie beim Anlegen ab. Das Ergebnis zeigt je Drucker, was passiert ist.
+**Sicherung einspielen …** legt fehlende Drucker und Vorlagen an; vorhandene bleiben unverändert. Treiberlose Drucker müssen dabei erreichbar sein, denn Spool Center fragt sie beim Anlegen ab. Active Directory wird übernommen, wenn hier noch keines eingerichtet ist; das Passwort des Dienstkontos trägst du neu ein. Das Ergebnis zeigt, was passiert ist.
+
+**Als Konfigurationsdatei herunterladen** liefert dieselbe Einrichtung als `spoolcenter.toml`. Damit richtet sich ein leerer Server beim Start selbst ein (siehe *Einrichtung aus einer Datei*). Passwörter, Schlüssel und Zertifikate sind nicht drin; was fehlt, steht oben in der Datei. Vorlagen der Verteilung gibt es nur in der JSON-Sicherung.
+
+**Automatisch sichern:** Eingeschaltet schreibt Spool Center beides – `spoolcenter.json` und `spoolcenter.toml` – kurz nach jeder Änderung in den Ordner `data/backup` auf dem Server und behält zusätzlich die letzten 20 Stände mit Datum im Namen. Ob es klappt, steht gleich unter dem Schalter.
+
+Damit die Sicherung einen Ausfall des Servers überlebt, gehört sie auf ein anderes Gerät. Dafür in der `docker-compose.yml` unter `volumes` eine eingehängte Platte oder Netzwerkfreigabe angeben, z. B. `- /mnt/nas/spoolcenter:/data/backup`, und `docker compose up -d` ausführen. Der Ordner muss für den Benutzer im Container beschreibbar sein.
+
+**Neuer Server aus der Sicherung:** `spoolcenter.toml` in den Ordner `config` neben der `docker-compose.yml` legen, `CONFIG_FILE` eintragen, die fehlenden Passwörter ergänzen und starten. Oder leer starten und in der Oberfläche `spoolcenter.json` einspielen.
 
 Für eine vollständige Sicherung (mit Admin-Konto und Protokoll) sicherst du den Ordner `./data` – am besten bei gestopptem Container.
 
@@ -663,6 +673,7 @@ Alles liegt im Ordner `./data` neben der `docker-compose.yml`:
 |---|---|
 | `data/cups` | CUPS-Konfiguration, Warteschlangen, Druckerbeschreibungen |
 | `data/spool` | wartende Aufträge und das Auftragsprotokoll |
+| `data/backup` | automatische Sicherung der Konfiguration, wenn eingeschaltet |
 | `data/app` | Admin-Konto, Sitzungen, Einstellungen, Vorlagen, Redundanz, Programmprotokoll (`log/`) |
 
 Spool Center schreibt die CUPS-Konfigurationsdateien bei jedem Start neu; Einstellungen für den Start gehören in die `.env`, alles andere stellst du in der Weboberfläche ein.
