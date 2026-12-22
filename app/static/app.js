@@ -473,8 +473,12 @@ async function loadPrinters() {
 
 /* Search, view and page of the printer overview: kept while the page refreshes itself. The toolbar is
    always there once there is a printer, so the page looks the same with two printers as with fifty. */
-const printerView = { q: "", page: 0, list: false };
-try { printerView.list = localStorage.getItem("sc-printer-view") === "list"; } catch (e) { /* storage blocked */ }
+const printerView = { q: "", page: 0, list: false, chosen: false };
+const LIST_FROM = 6;   // from this many printers on the list is the default; a choice made by hand always wins
+try {
+  const v = localStorage.getItem("sc-printer-view");
+  if (v === "list" || v === "cards") { printerView.list = v === "list"; printerView.chosen = true; }
+} catch (e) { /* storage blocked */ }
 
 function printerMatches(p, words) {
   const text = [p.display, p.name, p.model, p.driver_name, p.location, p.device_uri, (p.groups || []).join(" ")]
@@ -490,7 +494,7 @@ async function pagePrinters(main) {
   const count = h("span", { class: "small muted" });
   const viewBtn = (isList, key) => h("button", { class: "btn small" + (printerView.list === isList ? " on" : ""),
     "aria-pressed": String(printerView.list === isList), onclick: () => {
-      printerView.list = isList; printerView.page = 0;
+      printerView.list = isList; printerView.chosen = true; printerView.page = 0;
       try { localStorage.setItem("sc-printer-view", isList ? "list" : "cards"); } catch (e) { /* storage blocked */ }
       draw(); } }, t(key));
   const views = h("div", { class: "seg", role: "group", "aria-label": t("pr.view") });
@@ -502,6 +506,7 @@ async function pagePrinters(main) {
 
   function draw() {
     if (!printers) return;
+    if (!printerView.chosen) printerView.list = printers.length >= LIST_FROM;
     views.replaceChildren(viewBtn(false, "pr.view_cards"), viewBtn(true, "pr.view_list"));
     toolbar.style.display = printers.length || printerView.q ? "" : "none";
     pager.replaceChildren();
@@ -604,7 +609,7 @@ function printerRow(p) {
       p.shared = on;
       toast(t(on ? "pr.now_shared" : "pr.unshared", { name: p.display }));
     } catch (e) { input.checked = !on; toast(e.message, true); }
-  }, t("pr.shared"), readOnly());
+  }, t("pr.shared_short"), readOnly());
   share.input.setAttribute("data-fk", "share:" + p.name);
   const menuBtn = h("button", { class: "btn icon", "aria-label": t("pr.more"), "aria-haspopup": "menu", "aria-expanded": "false",
     "data-fk": "menu:" + p.name }, icon("dots"));
@@ -1138,15 +1143,52 @@ async function pageLog(main) {
   draw();
 }
 
+/* Tab bar with one tab stop; arrow keys, Home and End move between the tabs. items: [label, panel id].
+   Returns the bar and a function that selects a tab; onshow(index) shows its content. */
+function tabBar(items, onshow, labelText) {
+  const bar = h("div", { class: "tabs", role: "tablist", "aria-label": labelText });
+  const btns = items.map(([text, panelId], i) =>
+    h("button", { type: "button", role: "tab", id: panelId + "-tab-" + i, "aria-controls": panelId, onclick: () => show(i) }, text));
+  function show(idx) {
+    btns.forEach((b, i) => { b.setAttribute("aria-selected", i === idx ? "true" : "false"); b.tabIndex = i === idx ? 0 : -1; });
+    onshow(idx);
+  }
+  bar.append(...btns);
+  bar.addEventListener("keydown", e => {
+    const i = btns.indexOf(document.activeElement);
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: btns.length - 1 }[e.key];
+    if (i < 0 || to === undefined) return;
+    e.preventDefault();
+    const n = (to + btns.length) % btns.length;
+    show(n);
+    btns[n].focus();
+  });
+  return { bar, show };
+}
+
 // ------------------------------------------------------------- deployment ---
+
+const deployView = { tab: "windows", steps: true };
+try {
+  deployView.tab = localStorage.getItem("sc-deploy-tab") || "windows";
+  deployView.steps = localStorage.getItem("sc-gpo-steps") !== "closed";
+} catch (e) { /* storage blocked */ }
 
 async function pageDeploy(main) {
   let templates = [];
   try { await loadPrinters(); templates = (await api("GET", "/api/templates")).templates; }
   catch (e) { main.replaceChildren(h("div", { class: "note bad" }, e.message)); return; }
-  main.replaceChildren(pageHead(t("dep.title"), t("dep.sub")),
-    deploySection("windows", state.printers, templates), gpoSection(state.printers),
-    deploySection("mac", state.printers, templates));
+  // One way of deployment at a time. All panels stay in the page, so ticks survive a look at another tab.
+  const panels = [["windows", "dep.tab_windows", deploySection("windows", state.printers, templates)],
+    ["gpo", "gpo.title", gpoSection(state.printers)], ["mac", "dep.mac", deploySection("mac", state.printers, templates)]];
+  panels.forEach(([key, , el]) => { el.id = "dep-" + key; el.setAttribute("role", "tabpanel"); });
+  const tabs = tabBar(panels.map(([key, label]) => [t(label), "dep-" + key]), idx => {
+    panels.forEach(([, , el], i) => { el.hidden = i !== idx; });
+    deployView.tab = panels[idx][0];
+    try { localStorage.setItem("sc-deploy-tab", deployView.tab); } catch (e) { /* storage blocked */ }
+  }, t("dep.title"));
+  main.replaceChildren(pageHead(t("dep.title"), t("dep.sub")), tabs.bar, ...panels.map(x => x[2]));
+  tabs.show(Math.max(0, panels.findIndex(x => x[0] === deployView.tab)));
 }
 
 /* Deployment by Group Policy: ADMX template and agent (download once), and what to enter in the GPO */
@@ -1165,26 +1207,46 @@ function gpoSection(printers) {
   }));
   const host = state.publicHost || location.hostname;
   const rows = shared.map(p => h("tr", {}, h("td", {}, h("code", {}, p.name)), h("td", {}, p.display),
+    h("td", { class: "wide-only" }, p.location || ""),
     h("td", { class: "small" }, (p.groups || []).join(", ") || h("span", { class: "muted" }, t("gpo.all_computers")))));
-  const steps = h("ol", { class: "small gpo-steps" },
-    h("li", {}, t("gpo.step1")), h("li", {}, t("gpo.step2")),
-    h("li", {}, t("gpo.step3", { host })), h("li", {}, t("gpo.step4")));
-  const table = shared.length ? h("table", { class: "tbl" },
-    h("thead", {}, h("tr", {}, h("th", {}, t("gpo.col_queue")), h("th", {}, t("gpo.col_display")), h("th", {}, t("gpo.col_groups")))),
-    h("tbody", {}, rows)) : h("p", { class: "muted small" }, t("gpo.none_shared"));
+  const steps = h("details", { class: "fold", open: deployView.steps },
+    h("summary", {}, t("gpo.setup")),
+    h("ol", { class: "small gpo-steps" },
+      h("li", {}, t("gpo.step1")), h("li", {}, t("gpo.step2")),
+      h("li", {}, t("gpo.step3", { host })), h("li", {}, t("gpo.step4"))));
+  steps.addEventListener("toggle", () => {
+    deployView.steps = steps.open;
+    try { localStorage.setItem("sc-gpo-steps", steps.open ? "open" : "closed"); } catch (e) { /* storage blocked */ }
+  });
+  const q = h("input", { type: "search", class: "search", placeholder: t("dep.filter_ph"), "aria-label": t("dep.filter_ph"),
+    spellcheck: "false", autocomplete: "off" });
+  const none = h("p", { class: "muted small pad-x" }, t("dep.none_shown"));
+  const filter = () => {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let n = 0;
+    shared.forEach((p, i) => { const show = printerMatches(p, words); rows[i].hidden = !show; if (show) n++; });
+    none.hidden = n > 0;
+  };
+  q.addEventListener("input", filter);
+  filter();
+  const table = shared.length ? h("div", { class: "card" },
+    h("div", { class: "listtools" }, h("strong", {}, t("gpo.queues")), q),
+    h("div", { class: "picktable" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, t("gpo.col_queue")), h("th", {}, t("gpo.col_display")),
+        h("th", { class: "wide-only" }, t("pr.location")), h("th", {}, t("gpo.col_groups")))),
+      h("tbody", {}, rows)), none),
+    h("p", { class: "small muted pad-x" }, t("gpo.queues_text"))) : h("div", { class: "card pad muted small" }, t("gpo.none_shared"));
   return h("section", { class: "deploy-section" },
-    h("h2", { class: "section-title" }, t("gpo.title")),
     h("p", { class: "muted small section-sub" }, t("gpo.text"), " ",
       h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("gpo"); } }, t("gpo.manual"))),
-    h("div", { class: "split" },
-      h("div", { class: "card pad" }, steps, h("div", { class: "row" }, dl),
-        h("p", { class: "small muted", style: "margin-bottom:0" }, t("gpo.once"))),
-      h("div", { class: "card pad" }, h("h3", { style: "margin:0 0 8px;font-size:15px" }, t("gpo.queues")),
-        h("p", { class: "small muted", style: "margin-top:0" }, t("gpo.queues_text")), table)));
+    h("div", { class: "stack" },
+      h("div", { class: "card pad" }, h("div", { class: "row" }, dl, h("span", { class: "small muted" }, t("gpo.once"))), steps),
+      table));
 }
 
 /* One deployment section: Windows (PowerShell) or Mac (shell script). Same controls on both, the
-   templates are shared; no printer is ticked at first. Settings on the left, the script on the right. */
+   templates are shared; no printer is ticked at first. One line per printer, options folded away, the
+   script appears below. */
 function deploySection(kind, printers, templates) {
   const isWin = kind === "windows";
   const checks = {};
@@ -1197,41 +1259,49 @@ function deploySection(kind, printers, templates) {
     if ([...def.options].some(o => o.value === cur)) def.value = cur;
   }
   const rows = {};
-  const list = h("div", { class: "checklist" }, printers.map(p => {
-    const c = h("input", { type: "checkbox", value: p.name });
+  const uid = "dp-" + kind + "-";
+  const body = h("tbody", {}, printers.map((p, i) => {
+    const c = h("input", { type: "checkbox", value: p.name, id: uid + i });
     checks[p.name] = c;
     c.addEventListener("change", () => { updDefault(); filter(); });
-    const groups = p.groups && p.groups.length ? h("small", { class: "groups" }, t("pr.groups") + ": " + p.groups.join(", ")) : null;
-    rows[p.name] = h("label", {}, c, h("span", { class: "n" }, p.display,
-      h("small", {}, p.name + (p.shared ? "" : " · " + t("dep.not_shared"))), groups));
-    return rows[p.name];
+    const tr = h("tr", {}, h("td", { class: "tick" }, c),
+      h("td", {}, h("label", { for: uid + i }, p.display), p.shared ? null : h("span", { class: "pill warn" }, t("dep.not_shared"))),
+      h("td", {}, h("code", {}, p.name)), h("td", { class: "wide-only" }, p.location || ""),
+      h("td", { class: "small" }, (p.groups || []).join(", ")));
+    tr.addEventListener("click", e => { if (!e.target.closest("input, label")) c.click(); });
+    rows[p.name] = tr;
+    return tr;
   }));
-  // Filter, show only the ticked ones, tick all shown at once – always, however many printers there are
-  const many = printers.length > 0;
+  // Filter, show only the ticked ones, tick or untick all shown at once with the box in the table head
   const q = h("input", { type: "search", class: "search", placeholder: t("dep.filter_ph"), "aria-label": t("dep.filter_ph"),
     spellcheck: "false", autocomplete: "off" });
   const onlyTicked = sw(false, () => filter(), t("dep.only_ticked"));
-  const ticked = h("span", { class: "small muted" });
-  const shownNames = () => printers.filter(p => rows[p.name].style.display !== "none").map(p => p.name);
-  const tickShown = h("button", { class: "btn small", type: "button", onclick: () => {
-    for (const n of shownNames()) checks[n].checked = true;
-    updDefault(); filter(); } }, t("dep.tick_shown"));
-  const untick = h("button", { class: "btn small", type: "button", onclick: () => {
-    for (const c of Object.values(checks)) c.checked = false;
-    updDefault(); filter(); } }, t("dep.untick"));
+  const ticked = h("span", { class: "small muted", "aria-live": "polite" });
+  const none = h("p", { class: "muted small pad-x" }, t("dep.none_shown"));
+  const shownNames = () => printers.filter(p => !rows[p.name].hidden).map(p => p.name);
+  const all = h("input", { type: "checkbox", "aria-label": t("dep.tick_shown"), title: t("dep.tick_shown") });
+  all.addEventListener("change", () => {
+    const on = all.checked;
+    for (const n of shownNames()) checks[n].checked = on;
+    updDefault(); filter();
+  });
   function filter() {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
-    for (const p of printers) {
-      const show = printerMatches(p, words) && (!onlyTicked.input.checked || checks[p.name].checked);
-      rows[p.name].style.display = show ? "" : "none";
-    }
+    for (const p of printers) rows[p.name].hidden = !(printerMatches(p, words) && (!onlyTicked.input.checked || checks[p.name].checked));
+    const shown = shownNames(), on = shown.filter(n => checks[n].checked).length;
+    all.checked = on > 0 && on === shown.length;
+    all.indeterminate = on > 0 && on < shown.length;
+    all.disabled = !shown.length;
+    none.hidden = shown.length > 0;
     ticked.textContent = t("dep.n_ticked", { n: chosen().length });
   }
   q.addEventListener("input", filter);
-  const listTools = many ? h("div", { class: "listtools" }, q,
-    h("div", { class: "row" }, onlyTicked.el, tickShown, untick, ticked)) : null;
+  const picker = [h("div", { class: "listtools" }, q, onlyTicked.el, ticked),
+    h("div", { class: "picktable" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", { class: "tick" }, all), h("th", {}, t("dep.printers")), h("th", {}, t("pr.queue")),
+        h("th", { class: "wide-only" }, t("pr.location")), h("th", {}, t("pr.groups")))), body), none)];
   const groupsNote = printers.some(p => p.groups && p.groups.length)
-    ? h("p", { class: "small muted", style: "margin:-6px 0 14px" }, t("dep.groups_note"), " ",
+    ? h("p", { class: "small muted pad-x" }, t("dep.groups_note"), " ",
       h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("groups"); } }, t("dep.groups_manual"))) : null;
   updDefault();
   filter();
@@ -1240,7 +1310,7 @@ function deploySection(kind, printers, templates) {
   const tls = sw(false, null, t("dep.tls"));
   const outside = sw(false, null, t("dep.outside_all"));
   const tplSel = select([["", t("dep.load")]].concat(templates.map(x => [String(x.id), x.name])), "");
-  const out = h("div", {});
+  const out = h("div", { class: "dep-out" });
 
   tplSel.addEventListener("change", () => {
     const tp = templates.find(x => String(x.id) === tplSel.value);
@@ -1253,6 +1323,7 @@ function deploySection(kind, printers, templates) {
     remove.input.checked = !!tp.remove_unlisted;
     tls.input.checked = !!tp.tls;
     outside.input.checked = !!tp.outside_all;
+    updOptions();
     const missing = (tp.printers || []).filter(n => !checks[n]);
     if (missing.length) toast(t("dep.missing", { list: missing.join(", ") }), true);
   });
@@ -1267,6 +1338,7 @@ function deploySection(kind, printers, templates) {
     try {
       if (isWin) showScripts(out, await api("POST", "/api/script", body), name);
       else showMacScript(out, await api("POST", "/api/macscript", body), name);
+      out.scrollIntoView({ block: "nearest" });
     } catch (e) { toast(e.message, true); }
   }));
   saveTpl.addEventListener("click", () => busy(saveTpl, async () => {
@@ -1290,22 +1362,30 @@ function deploySection(kind, printers, templates) {
     try { await api("DELETE", `/api/templates/${tp.id}`); toast(t("msg.deleted")); go("deploy"); } catch (e) { toast(e.message, true); }
   });
 
-  const hint = (el, text) => h("div", { style: "margin-bottom:16px" }, el, h("small", { class: "muted", style: "display:block;margin-top:4px" }, text));
-  const form = h("div", { class: "card pad" },
-    templates.length ? field(t("dep.template"), tplSel) : null,
-    field(t("dep.name"), title, t("dep.name_hint")),
-    h("div", { class: "small", style: "font-weight:600;margin-bottom:5px" }, t("dep.printers")),
-    printers.length ? [listTools, list, groupsNote] : h("p", { class: "muted" }, t("dep.none_yet")),
-    field(t("dep.default"), def, t(isWin ? "dep.default_hint" : "dep.mac_default_hint")),
-    hint(remove.el, t("dep.remove_hint")),
-    hint(tls.el, t(isWin ? "dep.tls_hint" : "dep.mac_tls_hint")),
-    groupsNote ? hint(outside.el, t(isWin ? "dep.outside_hint" : "dep.mac_outside_hint")) : null,
-    h("div", { class: "row" }, gen, saveTpl, templates.length ? delTpl : null));
-  out.replaceChildren(h("div", { class: "card pad muted" }, t(isWin ? "dep.pick_left" : "dep.mac_pick")));
+  const hint = (el, text) => h("div", {}, el, h("small", { class: "muted" }, text));
+  // Folded options: what is switched on stays visible in the summary, also after loading a template
+  const optList = [[remove, "dep.remove", "dep.remove_hint"], [tls, "dep.tls", isWin ? "dep.tls_hint" : "dep.mac_tls_hint"]];
+  if (groupsNote) optList.push([outside, "dep.outside_all", isWin ? "dep.outside_hint" : "dep.mac_outside_hint"]);
+  const active = h("span", { class: "small muted" });
+  function updOptions() {
+    active.textContent = optList.filter(o => o[0].input.checked).map(o => t(o[1])).join(" · ") || t("dep.options_none");
+  }
+  optList.forEach(o => o[0].input.addEventListener("change", updOptions));
+  updOptions();
+  const options = h("details", { class: "fold" }, h("summary", {}, t("dep.options"), " ", active),
+    h("div", { class: "opts" }, optList.map(o => hint(o[0].el, t(o[2])))));
+  const form = h("div", { class: "card" },
+    printers.length ? [...picker, groupsNote] : h("p", { class: "muted pad-x" }, t("dep.none_yet")),
+    h("div", { class: "dep-form" },
+      h("div", { class: "dep-fields" },
+        templates.length ? field(t("dep.template"), tplSel) : null,
+        field(t("dep.name"), title, t("dep.name_hint")),
+        field(t("dep.default"), def, t(isWin ? "dep.default_hint" : "dep.mac_default_hint"))),
+      options,
+      h("div", { class: "row" }, gen, saveTpl, templates.length ? delTpl : null)));
   return h("section", { class: "deploy-section" },
-    h("h2", { class: "section-title" }, t(isWin ? "dep.windows" : "dep.mac")),
     h("p", { class: "muted small section-sub" }, t(isWin ? "dep.windows_text" : "dep.mac_text")),
-    h("div", { class: "split" }, form, out));
+    form, out);
 }
 
 function showMacScript(out, res, title) {
@@ -1324,16 +1404,11 @@ function showScripts(out, res, title) {
   const file = slug(title) || "printers";
   // Windows PowerShell 5.1 needs UTF-8 with BOM for non-ASCII characters, plus CRLF line endings
   const ps = text => "﻿" + text.replace(/\r?\n/g, "\r\n");
-  const tabs = h("div", { class: "tabs", role: "tablist" });
   const panelId = "pnl-" + Math.random().toString(36).slice(2, 10);
   const panel = h("div", { id: panelId, role: "tabpanel" });
   const items = [[t("dep.main"), `spoolcenter-${file}.ps1`, res.machine, t("dep.main_hint")]];
   if (res.user) items.push([t("dep.user"), `spoolcenter-${file}-default.ps1`, res.user, t("dep.user_hint")]);
-  const show = idx => {
-    tabs.querySelectorAll("button").forEach((b, i) => {
-      b.setAttribute("aria-selected", i === idx ? "true" : "false");
-      b.tabIndex = i === idx ? 0 : -1;   // one tab stop; arrow keys move between the tabs
-    });
+  const tabs = tabBar(items.map(it => [it[0], panelId]), idx => {
     const [, fname, text, hint] = items[idx];
     panel.replaceChildren(
       h("p", { class: "small muted", style: "margin-top:0" }, hint),
@@ -1341,22 +1416,11 @@ function showScripts(out, res, title) {
         h("button", { class: "btn primary", onclick: () => download(fname, ps(text), "text/plain;charset=utf-8") }, icon("download"), fname),
         h("button", { class: "btn", onclick: () => copy(text) }, icon("copy"), t("common.copy"))),
       h("pre", { class: "code" }, text));
-  };
-  items.forEach((it, i) => tabs.append(h("button", { role: "tab", "aria-controls": panelId, onclick: () => show(i) }, it[0])));
-  tabs.addEventListener("keydown", e => {
-    const btns = [...tabs.querySelectorAll("button")];
-    const i = btns.indexOf(document.activeElement);
-    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: btns.length - 1 }[e.key];
-    if (i < 0 || to === undefined) return;
-    e.preventDefault();
-    const n = (to + btns.length) % btns.length;
-    show(n);
-    btns[n].focus();
   });
   out.replaceChildren(h("div", { class: "card pad" },
     res.not_shared && res.not_shared.length ? h("div", { class: "note warn" }, t("dep.warn_unshared", { list: res.not_shared.join(", ") })) : null,
-    tabs, panel));
-  show(0);
+    tabs.bar, panel));
+  tabs.show(0);
 }
 
 // --------------------------------------------------------------- settings ---

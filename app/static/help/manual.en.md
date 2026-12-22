@@ -79,7 +79,7 @@ docker compose logs spoolcenter | grep "setup code"
 
 **AD groups:** When adding a printer and under **Edit …**, a printer can get AD groups. Empty means: the printer is for all computers. Otherwise the scripts under **Deployment** only set it up on computers that are in one of these groups – see *Deploying printers by AD group*. The Group Policy agent only uses them with **Assignment from Spool Center** switched on in the GPO; otherwise the list in the GPO counts (see *Deployment by Group Policy*). With a service account set up (*Active Directory*), you pick the groups from the directory instead of typing them.
 
-**Search and view:** Above the overview there is a search field. It searches name, queue, model, driver, location, address and AD groups; with several words, all must match. Next to it you switch between **Cards** and the compact **List** (one line per printer, with the sharing switch and the menu); the browser remembers the choice. Beyond 48 cards or 100 lines, the overview has pages.
+**Search and view:** Above the overview there is a search field. It searches name, queue, model, driver, location, address and AD groups; with several words, all must match. Next to it you switch between **Cards** and the compact **List** (one line per printer, with the sharing switch and the menu); the browser remembers the choice. Without a choice of your own, Spool Center shows cards for up to five printers and the list from six on. Beyond 48 cards or 100 lines, the overview has pages.
 
 **More actions** per printer: **Edit …** (display name, queue name, location, AD groups, defaults, driver), **Print test page**, **Pause** and **Resume**, **Stop accepting jobs**, **Query supply levels now**, **Read printer again …**, move or cancel all jobs, **Delete …**. If a printer's name changes, the Windows script sets it up under the new name on its next run.
 
@@ -144,7 +144,7 @@ The **Log** shows completed jobs: time, user, computer (name via DNS or Bonjour)
 
 Group Policy printer deployment does not know IPP printers. Spool Center therefore creates PowerShell scripts:
 
-1. Under **Deployment**, tick the printers, optionally choose a **default printer** and switch on **Remove printers that are no longer included**.
+1. Under **Deployment → Windows: script**, tick the printers, optionally choose a **default printer** and, under **More options**, switch on **Remove printers that are no longer included**.
 2. Click **Generate script** and download it.
 3. **Main script (computer):** as a *computer startup script* in Group Policy (runs as SYSTEM) or as an Intune platform script in the system context – not as a logon script, it needs administrator rights.
 4. **Default printer (user):** On Windows the default printer is a per-user setting. This second, small script belongs in the user configuration as a logon script. The printer must have been set up by the main script first.
@@ -179,7 +179,7 @@ With many printers, nobody wants to maintain a script and a Group Policy for eve
 
 1. **Create groups:** security groups for computers in Active Directory, e.g. one per department (`GG-Print-Lab`) or one per printer following your naming scheme (`G93DD001`). The computers – not the users – become members; nested groups count.
 2. **Enter them at the printer:** under **Edit …** in the field **AD groups**, several separated by commas. Meant is the group name without domain (*pre-Windows 2000 name*). Left empty, the printer is for all computers.
-3. **One script for all:** under **Deployment**, tick all printers (with many printers, the filter field with **Tick all shown** helps), generate the script and use it in **one** Group Policy, e.g. linked to the domain or the computer OU – without security filtering. From then on, group membership alone decides who gets which printers.
+3. **One script for all:** under **Deployment**, tick all printers (the box in the table head ticks all printers shown at once; the filter field narrows the list down first), generate the script and use it in **one** Group Policy, e.g. linked to the domain or the computer OU – without security filtering. From then on, group membership alone decides who gets which printers.
 
 **What the script does on every run:**
 
