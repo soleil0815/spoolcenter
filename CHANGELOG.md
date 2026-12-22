@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.22.0 – 2026-12-22
+
 - **Configuration file: only the address of a printer** (`address = "192.0.2.10"`). Spool Center asks the printer itself
   and takes driverless printing, the driver for exactly this model, or a description the printer provides. Without a sure
   answer it reports an error instead of guessing. Printers that are set up already are not asked again.
