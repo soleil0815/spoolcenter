@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.20.0 – 2026-12-22
+
 - **"Driverless possible" now keeps its promise:** Query and the network search ask CUPS itself whether the printer
   reports everything needed. Before, e.g. a Lexmark MB2236adw with AirPrint switched off was offered as driverless, and
   creating the queue then failed. Now a driver by model is suggested right away, with a note why.
