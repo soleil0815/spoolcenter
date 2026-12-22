@@ -1,0 +1,38 @@
+# Spool Center with Podman and systemd (Quadlet), without root on the server.
+#
+# As a normal user (not root):
+#   1. Once as root: let normal users open the printing port 631, and keep the service running
+#      without a login:
+#        echo 'net.ipv4.ip_unprivileged_port_start=631' > /etc/sysctl.d/90-spoolcenter.conf
+#        sysctl --system
+#        loginctl enable-linger USER
+#   2. mkdir -p ~/spoolcenter/data ~/.config/containers/systemd
+#      and put this file into ~/.config/containers/systemd/
+#   3. systemctl --user daemon-reload && systemctl --user start spoolcenter
+#   Web interface: https://SERVER-IP:8631
+#   Setup code:    podman logs spoolcenter
+#
+# Settings: Environment= lines below, or EnvironmentFile=%h/spoolcenter/.env (see default.env.example).
+# Redundancy (shared address) needs root on the server's network card and does not work this way.
+
+[Unit]
+Description=Spool Center print server
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=ghcr.io/soleil0815/spoolcenter:latest
+ContainerName=spoolcenter
+# Host network: Bonjour/AirPrint can announce printers, and the log shows the real client addresses
+Network=host
+RunInit=true
+NoNewPrivileges=true
+Volume=%h/spoolcenter/data:/data
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target
