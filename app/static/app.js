@@ -303,6 +303,21 @@ async function boot() {
   if (!st.authenticated) return renderLogin(app, st);
   state.csrf = st.csrf; state.user = st.user; state.source = st.source;
   renderShell(app);
+  showNews(false);
+}
+
+/* What is new: once by itself after an update, later from the link next to the version */
+async function showNews(all) {
+  let r;
+  try { r = await api("GET", "/api/news"); } catch (e) { if (all) toast(e.message, true); return; }
+  const list = all ? r.news : r.news.slice(0, r.unseen);
+  if (!list.length) return;
+  const body = list.map(e => h("section", { class: "news" }, h("h3", {}, t("news.version", { v: e.version })),
+    e.todo.length ? h("div", { class: "note warn" }, h("strong", {}, t("news.todo")), h("ul", {}, e.todo.map(x => h("li", {}, x)))) : null,
+    h("ul", {}, e.items.map(x => h("li", {}, x)))));
+  body.push(h("p", { class: "small muted" }, h("a", { href: "https://github.com/soleil0815/spoolcenter/blob/main/CHANGELOG.md", target: "_blank", rel: "noopener noreferrer" }, t("news.changelog"))));
+  const d = dialog(t("news.title"), body, [h("button", { class: "btn primary", onclick: () => d.close() }, t("news.ok"))]);
+  if (r.unseen) d.addEventListener("close", () => { api("POST", "/api/news/seen").catch(() => {}); });
 }
 
 function brand() {
@@ -314,7 +329,8 @@ function brand() {
 function footer() {
   const i = state.info || {};
   return h("div", { class: "foot-info" },
-    h("div", {}, "Spool Center " + (i.version || "")),
+    h("div", {}, "Spool Center " + (i.version || ""), i.authenticated ? [" · ",
+      h("a", { href: "#news", onclick: e => { e.preventDefault(); showNews(true); } }, t("news.link"))] : null),
     h("div", {}, t("foot.license"), " · ",
       h("a", { href: i.source_url || "https://github.com/soleil0815/spoolcenter", target: "_blank", rel: "noopener noreferrer" }, t("foot.source"))));
 }
@@ -1471,7 +1487,7 @@ async function pageSettings(main) {
     h("div", { style: "margin-bottom:6px" }, hide.el),
     h("small", { class: "muted", style: "display:block;margin-bottom:16px" }, t("set.hide_hint")),
     h("div", { style: "margin-bottom:6px" }, only.el),
-    h("small", { class: "muted", style: "display:block;margin-bottom:16px" }, t("set.only_hint")),
+    h("small", { class: "muted", style: "display:block;margin-bottom:16px" }, t(s.encrypted_auto && !s.encrypted_only ? "set.only_auto" : "set.only_hint")),
     h("div", { class: "row end" }, save));
 
   let pwCard = null;
@@ -1891,7 +1907,7 @@ async function tlsCard(row, file) {
         await confirmBox(t("set.only_t"), t("tls.offer") + " " + t("set.only_q"), t("set.only_ok"))) {
         await api("PUT", "/api/settings", { public_host: set.public_host, hide_job_names: set.hide_job_names, encrypted_only: true });
         toast(t("set.saved"));
-      }
+      } else if (set.encrypted_auto && set.encrypted_only) toast(t("tls.auto_on"));
       go("settings");
     } catch (err) { toast(err.message, true); }
   });

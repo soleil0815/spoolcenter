@@ -73,7 +73,8 @@ _MIGRATIONS = [
 DEFAULT_SETTINGS: dict[str, Any] = {
     "public_host": "",        # address clients use to reach this server
     "hide_job_names": True,   # hide document names in jobs and log
-    "encrypted_only": False,  # printing only over https:// / ipps (see main.write_print_conf)
+    # printing only over https:// / ipps; None: once there is an own certificate (main.encrypted_only)
+    "encrypted_only": False,
     "group_ous": [],          # OUs (DNs) with the AD groups for printers; [] = the whole domain
 }
 

@@ -29,8 +29,8 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import (addir, cluster, config, configfile, device, diagnose, gpo, hostnames, ipp, macscript, oidc, tls,
-               winscript)
+from . import (addir, cluster, config, configfile, device, diagnose, gpo, hostnames, ipp, macscript, news, oidc,
+               tls, winscript)
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, search_drivers
 from .db import Database
@@ -153,6 +153,7 @@ def _complete_device_ids() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    first_start_defaults()
     write_print_conf()
     FILE.start()
     code = AUTH.ensure_setup_code()
@@ -606,6 +607,25 @@ def delete_oidc(request: Request, s: Session = Depends(person)) -> dict:
     DB.set_internal("oidc", None)
     log.info("%s: OpenID Connect switched off", s.username)
     return _oidc_view(request)
+
+
+# --- what is new after an update --------------------------------------------------------
+
+def _news_seen() -> dict[str, str]:
+    seen = DB.get_internal("news_seen")
+    return seen if isinstance(seen, dict) else {}
+
+
+@app.get("/api/news")
+def get_news(request: Request, s: Session = Depends(session)) -> dict:
+    return news.view(_news_seen().get(s.username.lower()) or DB.get_internal("news_base"), lang(request))
+
+
+@app.post("/api/news/seen")
+def news_seen(s: Session = Depends(person)) -> dict:
+    seen = {**_news_seen(), s.username.lower(): news.latest()}
+    DB.set_internal("news_seen", dict(list(seen.items())[-500:]))
+    return {"ok": True}
 
 
 # --- API tokens ------------------------------------------------------------------------
@@ -1082,7 +1102,20 @@ class SettingsIn(BaseModel):
 
 
 def encrypted_only() -> bool:
-    return DB.get_settings().get("encrypted_only") is True
+    """None (new installations, until somebody decides) means: as soon as there is an own certificate.
+    With the self-signed one Windows could not print at all."""
+    value = DB.get_settings().get("encrypted_only")
+    return bool(tls.CERTS and tls.CERTS.own) if value is None else value is True
+
+
+def first_start_defaults() -> None:
+    """New installations print encrypted by default; existing ones stay as they are."""
+    if DB.one("SELECT 1 FROM settings WHERE key = 'encrypted_only'"):
+        return
+    fresh = AUTH.setup_required() and not DB.one("SELECT 1 FROM queues") and not DB.one("SELECT 1 FROM settings")
+    DB.set_setting("encrypted_only", None if fresh else False)
+    if fresh:
+        DB.set_internal("news_base", news.latest())     # nothing is "new" to somebody who starts now
 
 
 def write_print_conf() -> None:
@@ -1107,7 +1140,8 @@ def write_print_conf() -> None:
 @app.get("/api/settings")
 def get_settings(request: Request, s: Session = Depends(session)) -> dict:
     st = DB.get_settings()
-    return {**st, "detected_host": public_host(request) if not st["public_host"] else "",
+    return {**st, "encrypted_only": encrypted_only(), "encrypted_auto": st.get("encrypted_only") is None,
+            "detected_host": public_host(request) if not st["public_host"] else "",
             "cups_port": CFG.cups_port, "web_port": CFG.web_port, "version": config.VERSION,
             "ldap": {"enabled": ad_conf().login_enabled, "url": ", ".join(ad_conf().hosts),
                      "group": ad_conf().admin_group},
@@ -1311,6 +1345,7 @@ def tls_install(body: TlsIn, s: Session = Depends(session)) -> dict:
     info = _certs().install(body.cert, body.key, body.password)
     log.info("%s: own HTTPS certificate stored (%s, valid until %s)", s.username, info.get("subject", ""),
              info.get("not_after", ""))
+    write_print_conf()     # "only encrypted" may follow the certificate
     return {"https": True, **info}
 
 
@@ -1319,6 +1354,7 @@ def tls_remove(s: Session = Depends(session)) -> dict:
     FILE.free("tls")
     info = _certs().remove_own()
     log.info("%s: HTTPS back to a self-signed certificate", s.username)
+    write_print_conf()
     return {"https": True, **info}
 
 
@@ -1541,7 +1577,7 @@ def config_snapshot() -> dict[str, Any]:
         "format": "spoolcenter-backup",
         "version": 1,
         "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "settings": DB.get_settings(),
+        "settings": {**DB.get_settings(), "encrypted_only": encrypted_only()},
         "printers": entries,
         "templates": [{k: v for k, v in t.items() if k != "id"} for t in DB.templates()],
         "ad": _ad_snapshot(),

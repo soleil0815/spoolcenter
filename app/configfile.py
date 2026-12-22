@@ -365,6 +365,7 @@ class Applier:
             return False
         certs.install(base64.b64encode(c["cert"].encode()).decode(), base64.b64encode(c["key"].encode()).decode(), "")
         self.m.DB.set_internal("file_tls", digest)
+        self.m.write_print_conf()
         return True
 
     def _oidc(self, c: dict[str, str]) -> bool:

@@ -512,6 +512,8 @@ def test_a_server_that_only_accepts_encrypted_printing_switches_the_address(tmp_
     pc.run()
     st = pc.run(info={**INFO, "encrypted_only": True})
     assert f"NEW: Labor -> {HTTPS}" in st["out"], st["out"]
+    st = pc.run()                                                                # switched off again
+    assert f"NEW: Labor -> {HTTPS.replace('https', 'http')}" in st["out"], st["out"]
 
 
 def test_default_printer_is_set_again_after_printers_were_set_up(tmp_path):

@@ -12,7 +12,9 @@ added by the patch-day workflow.
   address; if not (e.g. a certificate it does not trust), the working printer stays and the log says why. If renewing
   fails all the same, the old printer comes back. The default printer of the policy is set again right after a printer was
   set up, not only at the next sign-in. **Replace the agent on the share** with the one from Deployment.
-- **Only encrypted printing (IPPS)**, off by default: the printing port then refuses connections without encryption;
+- **What's new:** after an update every admin sees once what has changed and what has to be done.
+- **Only encrypted printing (IPPS)**, a switch in the settings. New installations use it as soon as an own certificate is
+  stored, existing ones stay as they are: the printing port then refuses connections without encryption;
   scripts and the agent use https:// by themselves. Spool Center offers it when an own certificate is stored.
 - **Setting up from a file** (`CONFIG_FILE`, TOML or JSON): settings, admin, certificate, Active Directory, OpenID
   Connect, API tokens and printers. Changes are taken over without a restart, mistakes change nothing;

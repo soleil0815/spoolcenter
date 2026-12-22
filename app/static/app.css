@@ -283,6 +283,10 @@ pre.code { margin: 0; padding: 14px; background: var(--panel-2); border: 1px sol
 .auth .card::after { right: -14px; bottom: -14px; border-right: 1px solid rgba(244,239,228,.55); border-bottom: 1px solid rgba(244,239,228,.55); }
 .auth .brand { padding: 0 0 20px; }
 .auth p { margin: 0 0 18px; }
+.news h3 { margin: 0 0 8px; font-size: 16px; }
+.news ul { margin: 6px 0 14px; padding-left: 20px; }
+.news li { margin: 4px 0; }
+.news .note ul { margin-bottom: 0; }
 .auth .or { border-top: 1px dashed var(--line); margin-top: 16px; padding-top: 16px; }
 .auth .or .btn { width: 100%; justify-content: center; }
 .card > .fold > summary { font-weight: inherit; }
