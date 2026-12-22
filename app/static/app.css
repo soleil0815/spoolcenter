@@ -237,6 +237,11 @@ dialog .dfoot { padding: 14px 22px 18px; border-top: 1px solid var(--line); disp
 .found .ic { width: 40px; height: 40px; border-radius: 6px; background: var(--ink); color: var(--paper); display: grid; place-items: center; flex: none; }
 .found .ic svg { width: 22px; height: 22px; }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.find { min-width: 0; }
+.find progress { width: 100%; height: 6px; margin-bottom: 6px; accent-color: var(--accent); }
+.findlist { margin-top: 10px; }
+.findrow { display: flex; gap: 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.findrow > div { min-width: 0; overflow-wrap: anywhere; }
 .note { padding: 10px 12px; border-radius: 9px; font-size: 13.5px; margin-bottom: 14px; }
 .note.warn { background: var(--warn-soft); color: var(--warn); }
 .note.info { background: var(--accent-soft); color: var(--accent-2); }

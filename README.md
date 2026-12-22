@@ -99,6 +99,9 @@ More in the manual: [Deployment by Group Policy](app/static/help/manual.en.md#de
 
 - **Query printers:** enter an IP or host name, Spool Center reads model,
   paper trays, sizes, duplex, color and status via IPP.
+- **Search the network:** finds printers in your own network and in other subnets
+  (e.g. one only for printers), with model and location; those already set up are
+  skipped. Only the printing ports 631 and 9100 are checked.
 - **Driverless:** queues via IPP Everywhere, no vendor drivers needed.
 - **Drivers by model:** for older printers (e.g. on a router's port 9100),
   search the installed drivers by model – including HP's hpcups driver for

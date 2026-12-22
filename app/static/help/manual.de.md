@@ -89,6 +89,18 @@ podman logs spoolcenter 2>&1 | grep "setup code"
 3. Spool Center fragt den Drucker per IPP ab und zeigt Modell, Farbe, Duplex und Papierzufuhren. Antwortet er nur auf Port 9100 (Rohdruck, z. B. ein Drucker am Router), wählst du einen Treiber nach Modell.
 4. **Anzeigename** (so heißt der Drucker auf den Clients), **Warteschlangenname** (Teil der Adresse, ohne Leerzeichen) und **Standort** eintragen, Voreinstellungen wählen und **Anlegen** klicken.
 
+**Im Netzwerk suchen:** Du kennst die Adresse nicht, oder es sind viele Drucker? Dann lass Spool Center suchen – im selben Fenster unter **Im Netzwerk suchen**.
+
+1. Unter **Netze** steht schon das Netz, in dem der Server ist. Für ein anderes Subnetz, z. B. ein eigenes Druckernetz, trägst du es dort ein: `192.168.20.0/24`, einen Bereich wie `192.168.20.10-50`, oder mehrere mit Komma getrennt.
+2. **Suchen** klicken. Gefundene Drucker erscheinen sofort, mit Modell, Adresse und Standort. Ein übliches Netz (`/24`) dauert ungefähr eine Viertelminute.
+3. Beim gewünschten Drucker **Auswählen** klicken, Angaben prüfen, **Anlegen**. Danach bist du wieder in der Liste und kannst gleich den nächsten nehmen.
+
+- **Schon eingerichtete Drucker** werden übersprungen; darunter steht, wie viele es sind.
+- **Geprüft werden nur die Druckports** 631 (IPP) und 9100 (Rohdruck). Erst wenn einer davon offen ist, fragt Spool Center das Gerät per IPP oder SNMP (Community `public`, nur lesend) nach Modell und Standort. An Port 9100 wird nie etwas gesendet, es kommt also kein Papier.
+- **„Unbekanntes Gerät (Port 9100 offen)“** heißt: Das Gerät verrät nicht, was es ist. Das kann ein Drucker mit ausgeschaltetem SNMP sein, aber auch ein Server mit einem Überwachungsprogramm.
+- **Andere Subnetze:** Router und Firewall müssen den Server dorthin lassen: TCP 631 und 9100, für das Modell älterer Drucker auch UDP 161.
+- **Grenzen:** höchstens 4096 Adressen auf einmal (ein `/20`), nur private Netze und die eigenen Netze des Servers, nur IPv4. Drucker, die tief schlafen oder ausgeschaltet sind, findet die Suche nicht.
+
 **Ohne Treiber (IPP Everywhere):** Moderne Drucker brauchen keinen Herstellertreiber. Spool Center wählt dann „treiberlos“ – das ist die beste Wahl, wenn der Drucker es kann. Manche Drucker liefern die dafür nötigen Angaben nur mit eingeschaltetem **AirPrint** (z. B. kleinere Lexmark-Modelle wie der MB2236adw, größere wie der XC9235 auch ohne). Meldet Spool Center „Der Drucker liefert nicht alle Angaben für den treiberlosen Betrieb“, schalte AirPrint in der Weboberfläche des Druckers ein – oder wähle unter **Treiber nach Modell** den Eintrag „…, driverless, cups-filters“ bzw. **PostScript**, das fast alle Laserdrucker können (siehe **Erfahrungen mit Druckermodellen**).
 
 **Treiber nach Modell:** Für ältere Drucker lassen sich die installierten Treiber nach Modell durchsuchen, auch der HP-Treiber hpcups für praktisch alle HP-Drucker. Den Treiber kannst du später wechseln, ohne die Warteschlange neu anzulegen.

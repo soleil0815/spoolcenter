@@ -29,8 +29,8 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import (addir, cluster, config, configfile, device, diagnose, gpo, hostnames, ipp, macscript, news, oidc,
-               tls, winscript)
+from . import (addir, cluster, config, configfile, device, diagnose, discover, gpo, hostnames, ipp, macscript, news,
+               oidc, snmp, tls, winscript)
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, search_drivers
 from .db import Database
@@ -44,6 +44,7 @@ DB = Database(os.path.join(CFG.data_dir, "spoolcenter.db"))
 AUTH = Auth(DB, CFG)
 CUPS = Cups(CFG.cups_socket)
 OIDC = oidc.Flows()
+SEARCH = discover.Search()
 
 
 def _sync_interval() -> int:
@@ -172,6 +173,7 @@ async def lifespan(_app: FastAPI):
     threading.Thread(target=_cluster_worker, name="cluster", daemon=True).start()
     yield
     _stop.set()
+    SEARCH.stop()
     WAKE.set()
 
 
@@ -759,10 +761,62 @@ class ProbeIn(BaseModel):
 @app.post("/api/probe")
 def probe(body: ProbeIn, s: Session = Depends(session)) -> dict:
     try:
-        return device.probe(body.host)
+        info = device.probe(body.host)
     except device.DeviceError as exc:
         exc.status = 422
         raise
+    if info["kind"] == "socket" and info["port"] == 9100:
+        # raw printing tells nothing about the printer; SNMP usually knows its model
+        try:
+            address = socket.getaddrinfo(info["host"], None, type=socket.SOCK_STREAM)[0][4][0]
+        except OSError:
+            return info
+        more = snmp.identify(str(address)) or {}
+        info["model"] = str(more.get("model") or "")
+        info["location"] = str(more.get("location") or "")
+    return info
+
+
+# --- searching the network for printers ---
+
+class SearchIn(BaseModel):
+    networks: str = Field(max_length=500)
+
+
+def _printer_hosts() -> list[str]:
+    out = []
+    for p in CUPS.printers():
+        try:
+            out.append(_uri_parts(p["device_uri"])[1])
+        except device.DeviceError:
+            continue
+    return out
+
+
+@app.get("/api/search")
+def search_state(s: Session = Depends(session)) -> dict:
+    hosts = _printer_hosts()
+    view = SEARCH.view(hosts)
+    if not view["networks"]:
+        last = DB.get_internal("search_networks")
+        view["networks"] = last if isinstance(last, str) and last else ", ".join(
+            discover.suggested(hosts))
+    return view
+
+
+@app.post("/api/search")
+def search_start(body: SearchIn, s: Session = Depends(writable)) -> dict:
+    networks = body.networks.strip()
+    total = SEARCH.start(networks, _printer_hosts())
+    DB.set_internal("search_networks", networks)
+    log.info("%s: search for printers in %s (%d addresses)", s.username, networks, total)
+    return {"ok": True, "total": total}
+
+
+@app.delete("/api/search")
+def search_stop(s: Session = Depends(writable)) -> dict:
+    SEARCH.stop()
+    return {"ok": True}
 
 
 @app.get("/api/drivers")

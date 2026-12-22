@@ -23,7 +23,7 @@ def test_news_in_both_languages_and_only_new_ones():
     from app import news
     for e in news.NEWS:
         assert len(e["items"]["en"]) == len(e["items"]["de"]) > 0 and len(e["todo"]["en"]) == len(e["todo"]["de"])
-    assert news.view(None, "de")["unseen"] == 1 and news.view(news.latest(), "en")["unseen"] == 0
+    assert news.view(None, "de")["unseen"] == len(news.NEWS) and news.view(news.latest(), "en")["unseen"] == 0
     assert news.view("0.9", "en")["unseen"] == len(news.NEWS)
 
 
