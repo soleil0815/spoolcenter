@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.16.0 – 2026-12-22
+
 - More compact for many printers. **Deployment** shows one way at a time in tabs – Windows: script, Windows: Group
   Policy, Mac – and remembers the last one. The printers are a table with one line each (queue, location, AD
   groups) that scrolls by itself; the box in its head ticks all shown. Rarely needed options are folded away,
