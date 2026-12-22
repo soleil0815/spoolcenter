@@ -247,7 +247,7 @@ const I18N = {
     "dep.windows_text": "PowerShell scripts for computers without a domain, e.g. via Intune or an RMM tool – or as a startup script.",
     "dep.recommended": "recommended", "dep.mac": "Mac: script", "dep.mac_text": "A shell script for the Mac – by hand with sudo or via MDM (Jamf, Intune, Mosyle …). iPhone and iPad find shared printers via AirPrint by themselves.",
    
-    "dep.mac_default_hint": "The Mac's default printer; each user can still choose another one.",
+    "dep.mac_default_hint": "The Mac's default printer. The script switches the Mac setting “Last Printer Used” off for it; each user can still choose another one.",
     "dep.mac_hint": "Run with administrator rights: sudo sh FILE – or as a script in your MDM solution. May run any number of times: existing printers stay, changed ones are set up again.",
     "dep.mac_tls_hint": "Prints over ipps:// on port 631. Needs an own certificate the Macs trust (Settings → HTTPS certificate).",
     "dep.tls": "Encrypted (IPPS)", "dep.tls_hint": "Prints over https:// on port 631. Needs an own certificate the computers trust, e.g. from your own certificate authority (Settings → HTTPS certificate) – with the self-signed one Windows usually does not print.",
@@ -564,7 +564,7 @@ const I18N = {
     "dep.windows_text": "PowerShell-Skripte für Rechner ohne Domäne, z. B. per Intune oder RMM-Werkzeug – oder als Startskript.",
     "dep.recommended": "empfohlen", "dep.mac": "Mac: Skript", "dep.mac_text": "Ein Shell-Skript für den Mac – von Hand mit sudo oder per MDM (Jamf, Intune, Mosyle …). iPhone und iPad finden freigegebene Drucker per AirPrint von selbst.",
    
-    "dep.mac_default_hint": "Der Standarddrucker des Macs; jeder Benutzer kann trotzdem einen anderen wählen.",
+    "dep.mac_default_hint": "Der Standarddrucker des Macs. Das Skript schaltet dafür die Mac-Einstellung „Zuletzt verwendeter Drucker“ aus; jeder Benutzer kann trotzdem einen anderen wählen.",
     "dep.mac_hint": "Mit Administratorrechten starten: sudo sh DATEI – oder als Skript in der MDM-Lösung. Darf beliebig oft laufen: Vorhandenes bleibt, Geändertes wird neu eingerichtet.",
     "dep.mac_tls_hint": "Druckt über ipps:// auf Port 631. Braucht ein eigenes Zertifikat, dem die Macs vertrauen (Einstellungen → HTTPS-Zertifikat).",
     "dep.tls": "Verschlüsselt (IPPS)", "dep.tls_hint": "Druckt über https:// auf Port 631. Braucht ein eigenes Zertifikat, dem die Rechner vertrauen, z. B. aus eurer eigenen Zertifizierungsstelle (Einstellungen → HTTPS-Zertifikat) – mit dem selbst signierten druckt Windows in der Regel nicht.",

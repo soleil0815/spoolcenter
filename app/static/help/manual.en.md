@@ -195,7 +195,7 @@ Under **Deployment → Mac: script** everything works as for Windows: load a tem
 - **What it does:** It sets the printers up for all users of the Mac, with `lpadmin -m everywhere`. The Mac asks the queue in Spool Center what it can – duplex, trays, paper sizes – just like adding it in the IP tab with AirPrint. So a printer with a driver by model (e.g. the HP LaserJet 1320) also gets two-sided printing on the Mac, without the detour via the generic PostScript driver.
 - **Any number of times:** Existing printers stay. A printer is set up again when its address changes or it was read again or got another driver on the server; a removed printer comes back.
 - **Recognising its own printers:** The printers are called `SpoolCenter-QUEUE` internally; the script remembers its own under `/Library/Application Support/SpoolCenter/printers`. It never touches other printers, and "Remove printers that are no longer included" only removes Spool Center printers of this server.
-- **Default printer:** is set for the whole Mac; each user can still choose another one.
+- **Default printer:** is set for the whole Mac. If the Mac is set to **Last Printer Used** under *System Settings → Printers & Scanners → Default printer*, it would ignore the default printer; the script therefore switches this setting off. It does so only once per user and default printer: whoever chooses something else afterwards keeps that choice. Open programs and System Settings may show the change only after they are restarted.
 - **Log:** `/Library/Logs/SpoolCenter/deployment.log` (`verteilung.log` for scripts generated in German).
 - **iPhone and iPad** need none of this: they find shared printers via AirPrint by themselves.
 
