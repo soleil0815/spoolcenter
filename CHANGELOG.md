@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.24.0 – 2026-12-23
+
 - **Printer data:** the overview shows page counter (with the last 30 days), serial number and, if the printer counts its
   supplies in pages, how many are left. Printers without IPP show supply levels if they answer to SNMP.
 - **SNMP settings** (Settings → Monitoring): up to five communities and five SNMP v3 users (SHA-1/256/512, MD5; AES-128, DES),
