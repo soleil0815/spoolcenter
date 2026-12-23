@@ -179,6 +179,11 @@ if ("lpadmin -p" not in mac or "'SpoolCenter-ci-hp'" not in mac or "/printers/ci
 secure = call("POST", "/api/script", {"title": "CI", "printers": ["ci-hp"], "tls": True})
 if "https://" not in secure["machine"] or "https://" in script["machine"]:
     sys.exit("FAIL: Windows script with/without IPPS")
+access = call("PUT", "/api/snmp", {"communities": ["public", "other"], "users": [
+    {"user": "ci", "auth": "sha256", "auth_password": "secret-ci-1", "priv": "aes", "priv_password": "secret-ci-2"}]})
+assert "secret-ci" not in json.dumps(access) and access["users"][0]["priv_password_set"]
+call("PUT", "/api/mail", {"host": "127.0.0.1", "port": 9, "security": "none", "sender": "a@example.com", "recipients": ["b@example.com"]})
+call("POST", "/api/mail/test", expect=400)       # nothing listens there
 sheet = call("GET", "/api/privacy")
 assert "30" in next(f["auto"] for f in sheet["fields"] if f["key"] == "retention") and not sheet["updated"]
 sheet = call("PUT", "/api/privacy", {"values": {"controller": "Example Ltd"}, "seen": {f["key"]: f["digest"] for f in sheet["fields"]}})

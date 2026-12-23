@@ -6,6 +6,13 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- **Printer data:** the overview shows page counter (with the last 30 days), serial number and, if the printer counts its
+  supplies in pages, how many are left. Printers without IPP show supply levels if they answer to SNMP.
+- **SNMP settings** (Settings → Monitoring): up to five communities and five SNMP v3 users (SHA-1/256/512, MD5; AES-128, DES),
+  or an own access per printer. Spool Center only reads. Up to now only `public` was used, and only to find the model; now
+  every printer is asked every five minutes. An empty list switches SNMP off.
+- **E-mails about the printers:** a report every day, week or month, and messages at once when supplies run low or a printer has
+  a fault. Off until switched on. They contain nothing about print jobs or users.
 - **Fixed: "Toner empty" stayed after changing the toner.** CUPS keeps what a printer reported during its last job until the
   next one. While a printer is idle, only what the printer itself says now is shown – also for paper, covers and jams.
 - "Read printer again …" says that nothing was changed when a printer does not provide enough for driverless printing, and

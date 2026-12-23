@@ -136,6 +136,8 @@ Alles Weitere im Handbuch: [Verteilung per Gruppenrichtlinie](app/static/help/ma
 - **Protokoll:** wer hat wann von welchem Rechner wie viele Seiten gedruckt
   (Rechnername per DNS oder Bonjour), als CSV exportierbar. Dokumentnamen sind
   standardmäßig ausgeblendet (Datenschutz).
+- **Überwachung:** Seitenzähler, Seriennummer und Restseiten per SNMP (v1, v2c, v3); Berichte und
+  Sofortmeldungen per E-Mail, z. B. an ein Ticketsystem.
 - **Datenschutzblatt:** ein Eintrag für das Verzeichnis von Verarbeitungstätigkeiten
   (Art. 30 DSGVO), ausgefüllt aus den Einstellungen, zum Ergänzen und Ausdrucken.
 - **Sicherung:** Drucker, Voreinstellungen, Einstellungen und Vorlagen als Datei.
@@ -416,6 +418,6 @@ Sicherheitsprobleme: siehe [SECURITY.md](SECURITY.md) (englisch).
 
 - Kein klassischer Windows-Druckserver (Samba/Point and Print mit Treibern) –
   bewusst nur IPP ohne Treiber.
-- Füllstände nur von Druckern, die sie per IPP melden (kein SNMP).
+- Füllstände nur von Druckern, die sie per IPP oder SNMP melden.
 - Raw-Warteschlangen eignen sich nicht für Windows-Clients mit dem IPP-Klassentreiber.
 - CUPS 3 (ohne PPD-Dateien) wird unterstützt, sobald es in Debian stabil ist.

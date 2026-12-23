@@ -30,7 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import (addir, autobackup, cluster, config, configfile, device, diagnose, discover, gpo, hostnames, ipp,
-               macscript, news, oidc, privacy, snmp, tls, updates, winscript)
+               macscript, mailer, monitor, news, oidc, privacy, snmp, tls, updates, winscript)
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, driver_for, search_drivers
 from .db import Database
@@ -87,11 +87,15 @@ def refresh_markers(names: list[str] | None = None) -> None:
             and p["device_uri"].startswith(("ipp://", "ipps://", "socket://"))]
     if not todo:
         return
+    conf = monitor.load(DB)
 
     def poll(p: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
         uri = p["device_uri"]
         try:
-            return p["name"], device.poll_socket(uri) if uri.startswith("socket://") else device.poll_markers(uri)
+            dev = device.poll_socket(uri) if uri.startswith("socket://") else device.poll_markers(uri)
+            if dev and dev["reachable"]:
+                dev = monitor.merge(dev, snmp.details(_uri_parts(uri)[1], monitor.access(conf, p["name"])), last_answer(p["name"]))
+            return p["name"], dev
         except Exception:  # one odd printer must not stop the others
             log.exception("Polling %s failed", p["name"])
             return p["name"], None
@@ -99,6 +103,9 @@ def refresh_markers(names: list[str] | None = None) -> None:
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(poll, todo))
     now = int(time.time())
+    for name, data in results:
+        if data:
+            monitor.record(DB, name, data)
     with _markers_lock:
         known = {p["name"] for p in printers}
         for name in list(_markers):
@@ -158,6 +165,7 @@ def _complete_device_ids() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     first_start_defaults()
+    monitor.apply(DB)
     write_print_conf()
     FILE.start()
     code = AUTH.ensure_setup_code()
@@ -168,6 +176,7 @@ async def lifespan(_app: FastAPI):
         log.warning("=" * 60)
     threading.Thread(target=_poller, name="poller", daemon=True).start()
     threading.Thread(target=SAVER.run, args=(_stop,), name="backup", daemon=True).start()
+    threading.Thread(target=MAILER.run, args=(_stop,), name="mail", daemon=True).start()
     threading.Thread(target=UPDATES.run, args=(_stop,), name="updates", daemon=True).start()
     threading.Thread(target=_warm_drivers, name="drivers", daemon=True).start()
     threading.Thread(target=_complete_device_ids, name="device-ids", daemon=True).start()
@@ -756,6 +765,7 @@ def _enrich(printers: list[dict[str, Any]], request: Request) -> list[dict[str, 
         p["managed"] = p["name"] in FILE.printers
         p["groups"] = DB.queue_groups(p["name"])
         p["device"] = cache.get(p["name"])
+        p["lately"] = monitor.lately(DB, p["name"], dev)
         p["defaults"] = {} if p["driver"] == "raw" else queue_defaults(p["name"])
     return printers
 
@@ -818,6 +828,175 @@ def look_at(host: str) -> dict[str, Any]:
         info["model"] = str(more.get("model") or "")
         info["location"] = str(more.get("location") or "")
     return info
+
+
+# --- SNMP access and e-mails about the printers ---
+
+class SnmpUserIn(BaseModel):
+    user: str = Field(default="", max_length=32)
+    auth: str = Field(default="", max_length=10)
+    auth_password: str = Field(default="", max_length=128)
+    priv: str = Field(default="", max_length=10)
+    priv_password: str = Field(default="", max_length=128)
+
+
+class SnmpIn(BaseModel):
+    communities: list[str] = Field(max_length=20)
+    users: list[SnmpUserIn] = Field(max_length=20)
+
+
+class SnmpOwnIn(BaseModel):
+    mode: str = Field(max_length=10)
+    community: str = Field(default="", max_length=64)
+    user: SnmpUserIn = Field(default_factory=SnmpUserIn)
+
+
+class SnmpTestIn(BaseModel):
+    host: str = Field(max_length=255)
+
+
+# Communities are passwords in a way: only for people, not for API tokens
+@app.get("/api/snmp")
+def get_snmp(s: Session = Depends(person)) -> dict:
+    return monitor.view(monitor.load(DB))
+
+
+@app.put("/api/snmp")
+def put_snmp(body: SnmpIn, s: Session = Depends(writable)) -> dict:
+    person(s)
+    conf = monitor.load(DB)
+    monitor.store(DB, {**conf, **monitor.clean(body.model_dump(), conf)})
+    config_changed()
+    log.info("%s: SNMP settings changed", s.username)
+    threading.Thread(target=refresh_markers, daemon=True).start()
+    return monitor.view(monitor.load(DB))
+
+
+@app.post("/api/snmp/test")
+def test_snmp(body: SnmpTestIn, s: Session = Depends(person)) -> dict:
+    """Asks one address with the stored settings."""
+    host = device.normalize_host(body.host)
+    try:
+        address = str(socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)[0][4][0])
+    except (OSError, UnicodeError) as exc:
+        raise device.DeviceError("probe_name_unknown", host=host) from exc
+    who = snmp.identify(address)
+    if not who:
+        raise AppError("snmp_no_answer", host=host)
+    more = (snmp.details(address) if who["printer"] else None) or {}
+    return {**who, "pages": more.get("pages"), "serial": more.get("serial", ""), "supplies": len(more.get("markers") or [])}
+
+
+@app.get("/api/printers/{name}/snmp")
+def get_printer_snmp(name: str, s: Session = Depends(person)) -> dict:
+    _find(name)
+    return monitor.view_own(monitor.load(DB), name)
+
+
+@app.put("/api/printers/{name}/snmp")
+def put_printer_snmp(name: str, body: SnmpOwnIn, s: Session = Depends(writable)) -> dict:
+    person(s)
+    _find(name)
+    conf = monitor.load(DB)
+    own = monitor.clean_own(body.model_dump(), conf["printers"].get(name))
+    if own != conf["printers"].get(name):
+        conf["printers"].pop(name, None)
+        if own:
+            conf["printers"][name] = own
+        monitor.store(DB, conf)
+        config_changed()
+        log.info("%s: SNMP access of %s changed (%s)", s.username, name, body.mode)
+        threading.Thread(target=refresh_markers, args=([name],), daemon=True).start()
+    return monitor.view_own(monitor.load(DB), name)
+
+
+class MailIn(BaseModel):
+    host: str = Field(max_length=255)
+    port: int
+    security: str = Field(max_length=10)
+    verify: bool = True
+    username: str = Field(default="", max_length=255)
+    password: str = Field(default="", max_length=255)       # empty = keep the stored one
+    sender: str = Field(max_length=255)
+    recipients: list[str] = Field(max_length=50)
+    report: str = Field(default="off", max_length=10)
+    weekday: int = 0
+    hour: int = 7
+    supplies: bool = False
+    threshold: int = 10
+    faults: bool = False
+    lang: str = Field(default="en", max_length=2)
+
+
+@app.get("/api/mail")
+def get_mail(s: Session = Depends(person)) -> dict:
+    return mailer.view(DB)
+
+
+@app.put("/api/mail")
+def put_mail(body: MailIn, s: Session = Depends(writable)) -> dict:
+    person(s)
+    old = mailer.load(DB) or {}
+    conf = mailer.clean(body.model_dump(), old)
+    DB.set_internal(mailer.KEY, {**conf, "rev": _next_rev(mailer.KEY)})
+    MAILER.start(conf)
+    config_changed()
+    log.info("%s: e-mail settings changed", s.username)
+    return mailer.view(DB)
+
+
+@app.delete("/api/mail")
+def delete_mail(s: Session = Depends(writable)) -> dict:
+    person(s)
+    DB.set_internal(mailer.KEY, {"rev": _next_rev(mailer.KEY)})
+    DB.set_internal(mailer.STATE, {})
+    config_changed()
+    log.info("%s: e-mail settings removed", s.username)
+    return mailer.view(DB)
+
+
+@app.post("/api/mail/test")
+def test_mail(s: Session = Depends(person)) -> dict:
+    """Sends the report now, with the stored settings."""
+    conf = mailer.load(DB)
+    if not conf:
+        raise AppError("mail_not_set")
+    MAILER.report_now(conf)
+    log.info("%s: printer report sent by hand", s.username)
+    return mailer.view(DB)
+
+
+def _next_rev(key: str) -> int:
+    raw = DB.get_internal(key)
+    return max(int(time.time()), int((raw or {}).get("rev") or 0) + 1 if isinstance(raw, dict) else 0)
+
+
+def _mail_printers() -> list[dict[str, Any]]:
+    with _markers_lock:
+        cache = dict(_markers)
+    out = []
+    for p in CUPS.printers():
+        if p["is_class"]:
+            continue
+        meta, dev = DB.queue_meta(p["name"]) or {}, cache.get(p["name"])
+        out.append({"name": p["name"], "display": p["display"], "location": p["location"], "device": dev,
+                    "model": meta.get("model") or (dev or {}).get("model") or "", "lately": monitor.lately(DB, p["name"], dev or {})})
+    return out
+
+
+def _in_charge() -> bool:
+    return not CLUSTER.get().configured or cluster.local_state()[0] == "active"
+
+
+def _mail_link() -> str:
+    c = CLUSTER.get()
+    host = DB.get_settings().get("public_host") or (c.vip if c.configured else "")
+    if not host:
+        return ""
+    return f"{'https' if CFG.web_https else 'http'}://{f'[{host}]' if ':' in host else host}:{CFG.web_port}/"
+
+
+MAILER = mailer.Mailer(DB, _mail_printers, _in_charge, _mail_link)
 
 
 # --- searching the network for printers ---
@@ -1688,7 +1867,53 @@ def config_snapshot() -> dict[str, Any]:
         "templates": [{k: v for k, v in t.items() if k != "id"} for t in DB.templates()],
         "ad": _ad_snapshot(),
         **({"privacy": sheet} if sheet["updated"] else {}),
+        **_access_snapshot(),
     }
+
+
+def _access_snapshot() -> dict[str, Any]:
+    """E-mail settings without the password; of SNMP only that it was changed (its access data are passwords)."""
+    out: dict[str, Any] = {}
+    mail, access = DB.get_internal(mailer.KEY), DB.get_internal(monitor.KEY)
+    if isinstance(mail, dict):
+        out["mail"] = {**{k: v for k, v in mail.items() if k != "password"}, "password_set": bool(mail.get("password"))}
+    if isinstance(access, dict):
+        out["snmp"] = {"rev": access.get("rev", 0)}
+    return out
+
+
+def _mirror_access(blob: Any, key: bytes | None) -> None:
+    """E-mail and SNMP settings of the partner, sealed with the pairing key."""
+    text = cluster.unseal(key, blob) if key and isinstance(blob, str) else None
+    try:
+        data = json.loads(text) if text else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return
+    if isinstance(data.get("snmp"), dict) and data["snmp"] != DB.get_internal(monitor.KEY):
+        DB.set_internal(monitor.KEY, data["snmp"])
+        monitor.apply(DB)
+    if isinstance(data.get("mail"), dict) and data["mail"] != DB.get_internal(mailer.KEY):
+        DB.set_internal(mailer.KEY, data["mail"])
+        conf = mailer.load(DB)
+        if conf:
+            MAILER.start(conf)
+
+
+def _restore_mail(data: dict[str, Any], lg: str) -> dict[str, Any]:
+    """From a backup, only if no e-mail is set up here. The password is not in it."""
+    if mailer.load(DB):
+        return {"name": "E-Mail", "ok": False, "message": tr("restore_exists", lg)}
+    user = str(data.get("username") or "")
+    try:
+        conf = mailer.clean({**data, "username": user, "password": "x" if user else ""})
+    except AppError as exc:
+        return {"name": "E-Mail", "ok": False, "message": exc.text(lg)}
+    conf["password"] = ""
+    DB.set_internal(mailer.KEY, {**conf, "rev": _next_rev(mailer.KEY)})
+    MAILER.start(conf)
+    return {"name": "E-Mail", "ok": True, "message": tr("restore_mail_password" if user else "restore_created", lg)}
 
 
 def _ad_snapshot() -> dict[str, Any] | None:
@@ -1854,6 +2079,7 @@ class RestoreIn(BaseModel):
     templates: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
     ad: dict[str, Any] | None = None
     privacy: dict[str, Any] | None = None
+    mail: dict[str, Any] | None = None
 
 
 def _uri_parts(uri: str) -> tuple[str, str, int, str, bool]:
@@ -1929,6 +2155,8 @@ def restore(body: RestoreIn, request: Request, s: Session = Depends(writable)) -
                 report.append({"name": name, "ok": done, "message": tr(key, lg)})
         if body.privacy and not privacy.load(DB)["updated"]:
             DB.set_internal(privacy.KEY, privacy.clean(body.privacy))
+        if body.mail and body.mail.get("host"):
+            report.append(_restore_mail(body.mail, lg))
         known = {t["name"].strip().lower() for t in DB.templates()}
         for t in body.templates:
             try:
@@ -2217,6 +2445,8 @@ async def cluster_peer_snapshot(request: Request) -> Response:
         raw = DB.get_internal("ad")
         if isinstance(raw, dict) and raw.get("bind_password"):
             snap["ad"]["bind_password_sealed"] = cluster.seal(c.key, str(raw["bind_password"]))
+    snap["access_sealed"] = cluster.seal(c.key, json.dumps(
+        {"snmp": DB.get_internal(monitor.KEY), "mail": DB.get_internal(mailer.KEY)}))
     return _signed(c.key, nonce, {**brief, "snapshot": snap})
 
 
@@ -2327,6 +2557,7 @@ def mirror(snap: dict[str, Any], key: bytes | None = None) -> list[dict[str, Any
         _mirror_ad(snap.get("ad"), key)
     if isinstance(snap.get("privacy"), dict):
         DB.set_internal(privacy.KEY, privacy.clean(snap["privacy"]))
+    _mirror_access(snap.get("access_sealed"), key)
     return report
 
 

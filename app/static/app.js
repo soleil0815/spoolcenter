@@ -511,7 +511,7 @@ try {
 } catch (e) { /* storage blocked */ }
 
 function printerMatches(p, words) {
-  const text = [p.display, p.name, p.model, p.driver_name, p.location, p.device_uri, (p.groups || []).join(" ")]
+  const text = [p.display, p.name, p.model, p.driver_name, p.location, p.device_uri, (p.device || {}).serial, (p.groups || []).join(" ")]
     .join(" ").toLowerCase();
   return words.every(w => text.includes(w));
 }
@@ -582,6 +582,16 @@ async function pagePrinters(main) {
   state.timer = setInterval(render, 15000);
 }
 
+function fmtNum(n) { return Number(n).toLocaleString(state.lang === "de" ? "de-DE" : "en-GB"); }
+
+/* Page counter, with what was printed lately once there is a count from an earlier day */
+function pagesText(p) {
+  const n = p.device && p.device.pages;
+  if (!Number.isInteger(n)) return "";
+  const l = p.lately;
+  return t("pg.total", { n: fmtNum(n) }) + (l ? " · " + (l.days > 1 ? t("pg.days", { n: fmtNum(l.pages), d: l.days }) : t("pg.day", { n: fmtNum(l.pages) })) : "");
+}
+
 function markerList(dev) {
   if (!dev || !dev.markers || !dev.markers.length) return null;
   return h("div", { class: "markers" }, dev.markers.map(m => {
@@ -590,7 +600,8 @@ function markerList(dev) {
     const low = known && m.level <= (m.low || 10) && !/waste/.test(m.type);
     const bar = h("div", { class: "bar" + (low ? " low" : "") }, h("i", { style: `width:${m.level === -3 ? 50 : pct}%` + (m.color ? `;background:${m.color}` : "") }));
     return h("div", { class: "marker" }, h("span", { class: "label", title: m.name }, m.name),
-      h("span", { class: "val" }, known ? m.level + " %" : m.level === -3 ? t("mk.present") : "?"), bar);
+      h("span", { class: "val" }, known ? m.level + " %" : m.level === -3 ? t("mk.present") : "?"), bar,
+      Number.isInteger(m.pages) ? h("span", { class: "rest" }, t("mk.pages", { n: fmtNum(m.pages) })) : null);
   }));
 }
 
@@ -614,6 +625,8 @@ function printerCard(p) {
     h("dt", {}, t("pr.device")), h("dd", {}, p.device_uri),
     showDriverName && p.driver_name ? [h("dt", {}, t("pr.driver")), h("dd", {}, p.driver_name)] : null,
     p.location ? [h("dt", {}, t("pr.location")), h("dd", {}, p.location)] : null,
+    pagesText(p) ? [h("dt", {}, t("pg.counter")), h("dd", {}, pagesText(p))] : null,
+    p.device && p.device.serial ? [h("dt", {}, t("pg.serial")), h("dd", {}, p.device.serial)] : null,
     groupChips(p.groups),
     defaultChips(p.defaults),
     h("dt", {}, t("pr.jobs")), h("dd", {}, p.queued ? t("pr.jobs_n", { n: p.queued }) : t("common.none")));
@@ -647,7 +660,7 @@ function printerRow(p) {
   menuBtn.addEventListener("click", ev => { ev.stopPropagation(); openMenu(menu, p); });
   return h("div", { class: "prow st-" + cls },
     h("div", { class: "who" }, h("div", { class: "title" }, p.display),
-      h("div", { class: "small muted" }, [p.name, p.model, p.location].filter(Boolean).join(" · "))),
+      h("div", { class: "small muted" }, [p.name, p.model, p.location, pagesText(p)].filter(Boolean).join(" · "))),
     h("div", { class: "chips" }, (p.groups || []).map(g => h("span", { class: "pill info" }, g))),
     h("span", { class: "pill " + cls }, text),
     h("span", { class: "small muted jobs" }, p.queued ? t("pr.jobs_n", { n: p.queued }) : ""),
@@ -1135,6 +1148,9 @@ async function editPrinterDialog(p) {
   const groups = groupsField(p.groups);
   const defs = defaultsFieldset(opts.choices || {}, opts.defaults || {});
   const isIpp = p.device_uri.startsWith("ipp");
+  let snmpOwn = null;
+  try { snmpOwn = snmpOwnFields(await api("GET", `/api/printers/${encodeURIComponent(p.name)}/snmp`)); }
+  catch (e) { /* the rest of the dialog works without it */ }
   const startDriver = opts.driver || (isIpp ? "everywhere" : "postscript");
   const picker = driverPicker({ ipp: isIpp, driverless: false, initial: startDriver, ppd: opts.ppd || "",
     first: opts.ppd ? { ppd: opts.ppd, name: opts.driver_name || opts.ppd } : null,      // the present one, also if the list lacks it
@@ -1147,7 +1163,7 @@ async function editPrinterDialog(p) {
     field(t("add.display"), display, t("edit.display_hint")),
     field(t("add.queue"), queue, t("edit.queue_hint")),
     field(t("edit.model"), model, t("edit.model_hint")),
-    field(t("add.location"), location), groups.el, picker.el, defs.el, shared.el,
+    field(t("add.location"), location), groups.el, picker.el, defs.el, shared.el, snmpOwn ? snmpOwn.el : null,
   ], [h("button", { class: "btn", onclick: () => d.close() }, t("common.cancel")), save]);
   save.addEventListener("click", () => busy(save, async () => {
     const drv = picker.value();
@@ -1164,6 +1180,11 @@ async function editPrinterDialog(p) {
         // only a change made by hand is stored; otherwise the model keeps following printer and driver
         model: model.value.trim() === (p.model || "") ? null : model.value.trim(),
       });
+      if (snmpOwn && snmpOwn.changed()) {
+        // the rest is saved already: with a new name the dialog must not send the old one again
+        try { await api("PUT", `/api/printers/${encodeURIComponent(res.name || newName)}/snmp`, snmpOwn.value()); }
+        catch (e) { toast(t("snmp.own_failed", { msg: e.message }), true); d.close(); go("printers"); return; }
+      }
       toast((res.skipped || []).length ? t("edit.skipped") : t("edit.saved"));
       d.close(); go("printers");
     } catch (e) { toast(e.message, true); }
@@ -1646,12 +1667,12 @@ async function pageSettings(main) {
       row(t("set.supplies"), t("set.every", { n: Math.round(s.poll_interval / 60) })),
       row(t("set.ad"), s.ldap.enabled ? t("set.ad_on", { url: s.ldap.url, group: s.ldap.group }) : t("set.ad_off"))));
 
-  const [clusterEl, adEl, oidcEl, tlsEl, tokensEl, privacyEl] = await Promise.all([clusterCard(row), adCard(s.file),
-    oidcCard(s.file), tlsCard(row, s.file), tokensCard(), privacyCard()]);
+  const [clusterEl, adEl, oidcEl, tlsEl, tokensEl, privacyEl, snmpEl, mailEl] = await Promise.all([clusterCard(row), adCard(s.file),
+    oidcCard(s.file), tlsCard(row, s.file), tokensCard(), privacyCard(), snmpCard(), mailCard()]);
   // One subject at a time, like Deployment. All panels stay in the page, so nothing typed gets lost.
   const panels = [["general", "set.general", [general, info]], ["signin", "set.tab_signin", [pwCard, oidcEl, tokensEl]],
     ["ad", "ad.title", [adEl]], ["tls", "tls.title", [tlsEl]], ["cluster", "cl.title", [clusterEl]],
-    ["privacy", "prv.title", [privacyEl]], ["backup", "set.tab_backup", [backup, diagCard()]]]
+    ["monitor", "mon.tab", [snmpEl, mailEl]], ["privacy", "prv.title", [privacyEl]], ["backup", "set.tab_backup", [backup, diagCard()]]]
     .map(([key, label, cards]) => [key, label, h("div", { class: "stack", id: "set-" + key, role: "tabpanel" }, cards)]);
   const tabs = tabBar(panels.map(([key, label]) => [t(label), "set-" + key]), idx => {
     panels.forEach(([, , el], i) => { el.hidden = i !== idx; });
@@ -1682,6 +1703,151 @@ function autoBackup(s) {
   show(s.auto_backup);
   return h("div", { style: "margin-top:16px;padding-top:14px;border-top:1px solid var(--line)" }, box.el,
     h("small", { class: "muted", style: "display:block;margin-top:4px" }, t("bak.hint")), state);
+}
+
+// ---------------------------------------------------- SNMP and e-mail ---
+
+const SNMP_AUTH = [["", "snmp.none"], ["sha1", "SHA-1"], ["sha256", "SHA-256"], ["sha512", "SHA-512"], ["md5", "MD5"]];
+const SNMP_PRIV = [["", "snmp.none"], ["aes", "AES-128"], ["des", "DES"]];
+function optionList(list) { return list.map(([v, l]) => [v, I18N.en[l] ? t(l) : l]); }
+
+/* One SNMP v3 user; stored passwords are never shown, an empty field keeps them */
+function snmpUserFields(u) {
+  const secret = set => h("input", { type: "password", maxlength: "128", autocomplete: "new-password", placeholder: set ? t("snmp.kept") : "" });
+  const user = h("input", { type: "text", value: u.user || "", maxlength: "32", autocomplete: "off", spellcheck: "false" });
+  const auth = select(optionList(SNMP_AUTH), u.auth || ""), priv = select(optionList(SNMP_PRIV), u.priv || "");
+  const authPw = secret(u.auth_password_set), privPw = secret(u.priv_password_set);
+  const authField = field(t("snmp.auth_pw"), authPw), privField = field(t("snmp.priv_pw"), privPw);
+  const privSel = field(t("snmp.priv"), priv);
+  const show = () => {
+    if (!auth.value) priv.value = "";
+    authField.classList.toggle("hidden", !auth.value);
+    privSel.classList.toggle("hidden", !auth.value);
+    privField.classList.toggle("hidden", !priv.value);
+  };
+  auth.addEventListener("change", show); priv.addEventListener("change", show); show();
+  return { el: h("div", { class: "dep-fields" }, field(t("snmp.user"), user), field(t("snmp.auth"), auth), authField, privSel, privField),
+    value: () => ({ user: user.value.trim(), auth: auth.value, auth_password: authPw.value, priv: priv.value, priv_password: privPw.value }) };
+}
+
+/* In the edit dialog: a printer with an access of its own */
+function snmpOwnFields(own) {
+  const mode = select([["default", t("snmp.own_default")], ["community", t("snmp.own_community")], ["v3", t("snmp.own_v3")], ["off", t("snmp.own_off")]], own.mode);
+  const community = h("input", { type: "text", value: own.community, maxlength: "64", autocomplete: "off", spellcheck: "false" });
+  const user = snmpUserFields(own.user), com = field(t("snmp.community"), community);
+  const show = () => { com.classList.toggle("hidden", mode.value !== "community"); user.el.classList.toggle("hidden", mode.value !== "v3"); };
+  mode.addEventListener("change", show); show();
+  const value = () => ({ mode: mode.value, community: mode.value === "community" ? community.value.trim() : "",
+    user: mode.value === "v3" ? user.value() : {} });
+  const start = JSON.stringify(value());
+  return { el: h("fieldset", {}, h("legend", {}, "SNMP"), field(t("snmp.own"), mode, t("snmp.own_hint")), com, user.el),
+    value, changed: () => JSON.stringify(value()) !== start };
+}
+
+async function snmpCard() {
+  const card = h("div", { class: "card pad", id: "snmp" });
+  const title = h("h2", { style: "margin-bottom:8px" }, t("snmp.title"));
+  let d;
+  try { d = await api("GET", "/api/snmp"); } catch (e) { card.append(title, h("div", { class: "note bad" }, e.message)); return card; }
+  const list = h("textarea", { rows: "3", maxlength: "400", spellcheck: "false", autocomplete: "off" });
+  list.value = d.communities.join("\n");
+  const users = [], box = h("div", {});
+  const add = h("button", { type: "button", class: "btn small", onclick: () => addUser({}, true) }, icon("plus"), t("snmp.add_user"));
+  function addUser(u, focus) {
+    const f = snmpUserFields(u);
+    const entry = { f, el: h("fieldset", {}, h("legend", {}, t("snmp.v3_user")), f.el,
+      h("button", { type: "button", class: "btn small danger", onclick: () => { users.splice(users.indexOf(entry), 1); entry.el.remove(); add.disabled = false; } }, t("snmp.del_user"))) };
+    users.push(entry); box.append(entry.el);
+    add.disabled = users.length >= d.max;
+    if (focus) f.el.querySelector("input").focus();
+  }
+  d.users.forEach(u => addUser(u));
+  const save = h("button", { class: "btn primary", disabled: readOnly() }, t("common.save"));
+  save.addEventListener("click", () => busy(save, async () => {
+    try {
+      await api("PUT", "/api/snmp", { communities: list.value.split("\n").map(x => x.trim()).filter(Boolean), users: users.map(u => u.f.value()) });
+      toast(t("set.saved")); go("settings");
+    } catch (e) { toast(e.message, true); }
+  }));
+  const host = h("input", { type: "text", maxlength: "255", placeholder: "192.0.2.10", autocomplete: "off", spellcheck: "false", "aria-label": t("snmp.test_host") });
+  const result = h("div", { "aria-live": "polite" });
+  const test = h("button", { class: "btn" }, t("snmp.test"));
+  test.addEventListener("click", () => busy(test, async () => {
+    if (!host.value.trim()) return host.focus();
+    try {
+      const r = await api("POST", "/api/snmp/test", { host: host.value.trim() });
+      const facts = [r.model || r.name, r.serial && t("pg.serial") + " " + r.serial, Number.isInteger(r.pages) && t("pg.total", { n: fmtNum(r.pages) }),
+        r.supplies ? t("snmp.supplies", { n: r.supplies }) : "", r.printer ? "" : t("snmp.no_printer")].filter(Boolean);
+      result.replaceChildren(h("div", { class: "note ok" }, t("snmp.answers") + " " + facts.join(" · ")));
+    } catch (e) { result.replaceChildren(h("div", { class: "note bad" }, e.message)); }
+  }));
+  card.append(title, h("p", { class: "muted small", style: "margin-top:0" }, t("snmp.text"), " ",
+      h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("monitor"); } }, t("help.link_monitor"))),
+    field(t("snmp.communities"), list, t("snmp.communities_hint", { n: d.max })),
+    h("div", { class: "field" }, h("span", {}, t("snmp.v3"))), box, add,
+    d.own.length ? h("p", { class: "small muted" }, t("snmp.own_list", { list: d.own.join(", ") })) : "",
+    h("div", { class: "row end" }, save),
+    h("div", { class: "field", style: "margin-top:16px" }, h("span", {}, t("snmp.test_title")), h("div", { class: "row", style: "flex-wrap:nowrap" }, host, test)), result);
+  return card;
+}
+
+async function mailCard() {
+  const card = h("div", { class: "card pad", id: "mail" });
+  const title = h("h2", { style: "margin-bottom:8px" }, t("mail.title"));
+  let d;
+  try { d = await api("GET", "/api/mail"); } catch (e) { card.append(title, h("div", { class: "note bad" }, e.message)); return card; }
+  const text = (value, extra) => h("input", { type: "text", value: value || "", maxlength: "255", autocomplete: "off", spellcheck: "false", ...extra });
+  const host = text(d.host, { placeholder: "mail.firma.local" }), port = text(String(d.port), { inputmode: "numeric", maxlength: "5" });
+  const security = select([["starttls", "STARTTLS"], ["tls", "TLS"], ["none", t("mail.sec_none")]], d.security);
+  security.addEventListener("change", () => { if (["25", "465", "587"].includes(port.value.trim())) port.value = { starttls: "587", tls: "465", none: "25" }[security.value]; });
+  const verify = sw(d.verify, null, t("mail.verify"));
+  const user = text(d.username), pw = h("input", { type: "password", maxlength: "255", autocomplete: "new-password", placeholder: d.password_set ? t("snmp.kept") : "" });
+  const sender = text(d.sender, { placeholder: "spoolcenter@firma.local" });
+  const to = h("textarea", { rows: "2", maxlength: "2600", spellcheck: "false", placeholder: "ticket@firma.local" });
+  to.value = d.recipients.join("\n");
+  const lang = select([["de", "Deutsch"], ["en", "English"]], d.configured ? d.lang : state.lang);
+  const report = select(["off", "daily", "weekly", "monthly"].map(x => [x, t("mail.rep_" + x)]), d.report);
+  const days = Array.from({ length: 7 }, (_, i) => [String(i), new Date(2024, 0, 1 + i).toLocaleDateString(state.lang === "de" ? "de-DE" : "en-GB", { weekday: "long" })]);
+  const weekday = select(days, String(d.weekday));
+  const hour = select(Array.from({ length: 24 }, (_, i) => [String(i), String(i).padStart(2, "0") + ":00"]), String(d.hour));
+  const dayField = field(t("mail.weekday"), weekday), hourField = field(t("mail.hour"), hour);
+  const supplies = sw(d.supplies, null, t("mail.supplies")), faults = sw(d.faults, null, t("mail.faults"));
+  const threshold = select([5, 10, 15, 20, 30].concat([5, 10, 15, 20, 30].includes(d.threshold) ? [] : [d.threshold]).map(n => [String(n), n + " %"]), String(d.threshold));
+  const limit = field(t("mail.threshold"), threshold);
+  const show = () => {
+    dayField.classList.toggle("hidden", report.value !== "weekly"); hourField.classList.toggle("hidden", report.value === "off");
+    limit.classList.toggle("hidden", !supplies.input.checked && report.value === "off"); verify.el.classList.toggle("hidden", security.value === "none");
+  };
+  [report, security, supplies.input].forEach(x => x.addEventListener("change", show)); show();
+  const save = h("button", { class: "btn primary", disabled: readOnly() }, t("common.save"));
+  const store = () => api("PUT", "/api/mail", { host: host.value.trim(), port: Number(port.value) || 0, security: security.value, verify: verify.input.checked,
+    username: user.value.trim(), password: pw.value, sender: sender.value.trim(), recipients: to.value.split(/[\n,;]/).map(x => x.trim()).filter(Boolean),
+    report: report.value, weekday: Number(weekday.value), hour: Number(hour.value), supplies: supplies.input.checked,
+    threshold: Number(threshold.value), faults: faults.input.checked, lang: lang.value });
+  save.addEventListener("click", () => busy(save, async () => {
+    try { await store(); toast(t("set.saved")); go("settings"); } catch (e) { toast(e.message, true); }
+  }));
+  const test = h("button", { class: "btn", disabled: readOnly() }, t("mail.test"));
+  test.addEventListener("click", () => busy(test, async () => {
+    try { await store(); await api("POST", "/api/mail/test"); toast(t("mail.sent")); go("settings"); } catch (e) { toast(e.message, true); }
+  }));
+  const del = d.configured ? h("button", { class: "btn danger", disabled: readOnly(), onclick: async () => {
+    if (!await confirmBox(t("mail.del"), t("mail.del_q"), t("mail.del"), true)) return;
+    try { await api("DELETE", "/api/mail"); toast(t("msg.deleted")); go("settings"); } catch (e) { toast(e.message, true); }
+  } }, t("mail.del")) : null;
+  card.append(title, h("p", { class: "muted small", style: "margin-top:0" }, t("mail.text")),
+    d.error ? h("div", { class: "note bad" }, t("mail.failed", { time: fmtTime(d.error_at) }) + " " + d.error) : "",
+    h("h3", { class: "prv-section" }, t("mail.what")),
+    h("div", { class: "dep-fields" }, field(t("mail.report"), report), dayField, hourField),
+    h("div", { class: "opts" }, supplies.el, h("div", {}, faults.el, h("small", { class: "muted" }, t("mail.faults_hint")))),
+    h("div", { class: "dep-fields", style: "margin-top:12px" }, limit, field(t("mail.lang"), lang)),
+    field(t("mail.to"), to, t("mail.to_hint")),
+    h("h3", { class: "prv-section" }, t("mail.server")),
+    h("div", { class: "dep-fields" }, field(t("mail.host"), host), field(t("mail.security"), security), field(t("mail.port"), port),
+      field(t("mail.sender"), sender), field(t("mail.user"), user, t("mail.user_hint")), field(t("mail.password"), pw)),
+    verify.el,
+    h("div", { class: "row end", style: "margin-top:14px" }, h("span", { class: "muted small grow" }, d.last_sent ? t("mail.last", { time: fmtTime(d.last_sent) }) : ""), del, test, save));
+  return card;
 }
 
 /* The data protection sheet: filled in from the settings, completed by hand, printed for the data protection officer.
@@ -2303,7 +2469,7 @@ function showCode(code, self) {
 // ------------------------------------------------------------------- help ---
 
 /* The manual (app/static/help/manual.<lang>.md), the same text as the PDF */
-const HELP_TOPICS = { privacy: { de: "datenschutzblatt", en: "data-protection-sheet" }, redundancy: { de: "redundanz-zwei-server", en: "redundancy-two-servers" },
+const HELP_TOPICS = { monitor: { de: "druckerdaten-und-e-mail", en: "printer-data-and-e-mail" }, privacy: { de: "datenschutzblatt", en: "data-protection-sheet" }, redundancy: { de: "redundanz-zwei-server", en: "redundancy-two-servers" },
   diagnose: { de: "diagnose", en: "diagnostics" },
   groups: { de: "drucker-nach-ad-gruppen-verteilen", en: "deploying-printers-by-ad-group" },
   ad: { de: "active-directory", en: "active-directory" },
