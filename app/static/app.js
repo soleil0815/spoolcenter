@@ -1646,12 +1646,12 @@ async function pageSettings(main) {
       row(t("set.supplies"), t("set.every", { n: Math.round(s.poll_interval / 60) })),
       row(t("set.ad"), s.ldap.enabled ? t("set.ad_on", { url: s.ldap.url, group: s.ldap.group }) : t("set.ad_off"))));
 
-  const [clusterEl, adEl, oidcEl, tlsEl, tokensEl] = await Promise.all([clusterCard(row), adCard(s.file), oidcCard(s.file),
-    tlsCard(row, s.file), tokensCard()]);
+  const [clusterEl, adEl, oidcEl, tlsEl, tokensEl, privacyEl] = await Promise.all([clusterCard(row), adCard(s.file),
+    oidcCard(s.file), tlsCard(row, s.file), tokensCard(), privacyCard()]);
   // One subject at a time, like Deployment. All panels stay in the page, so nothing typed gets lost.
   const panels = [["general", "set.general", [general, info]], ["signin", "set.tab_signin", [pwCard, oidcEl, tokensEl]],
     ["ad", "ad.title", [adEl]], ["tls", "tls.title", [tlsEl]], ["cluster", "cl.title", [clusterEl]],
-    ["backup", "set.tab_backup", [backup, diagCard()]]]
+    ["privacy", "prv.title", [privacyEl]], ["backup", "set.tab_backup", [backup, diagCard()]]]
     .map(([key, label, cards]) => [key, label, h("div", { class: "stack", id: "set-" + key, role: "tabpanel" }, cards)]);
   const tabs = tabBar(panels.map(([key, label]) => [t(label), "set-" + key]), idx => {
     panels.forEach(([, , el], i) => { el.hidden = i !== idx; });
@@ -1682,6 +1682,102 @@ function autoBackup(s) {
   show(s.auto_backup);
   return h("div", { style: "margin-top:16px;padding-top:14px;border-top:1px solid var(--line)" }, box.el,
     h("small", { class: "muted", style: "display:block;margin-top:4px" }, t("bak.hint")), state);
+}
+
+/* The data protection sheet: filled in from the settings, completed by hand, printed for the data protection officer.
+   What is typed but not saved yet stays when the page is drawn again (saving in another tab). */
+const privacyDraft = new Map();
+async function privacyCard() {
+  const card = h("div", { class: "card pad", id: "privacy" });
+  let d;
+  const draw = data => {
+    d = data;
+    const areas = new Map();
+    const row = f => {
+      const area = h("textarea", { maxlength: "4000", rows: "2", disabled: readOnly() });
+      const start = f.value || f.auto;
+      area.value = privacyDraft.has(f.key) ? privacyDraft.get(f.key) : start;
+      const flag = h("span", {});
+      const extra = h("div", { class: "prv-extra" });
+      const show = () => {
+        area.rows = Math.max(1, Math.min(14, area.value.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 95)), 0)));
+        const text = area.value.trim(), own = !!f.auto && !!text && text !== f.auto;
+        const [cls, label] = !text && !f.auto ? (f.needed ? ["warn", "prv.missing"] : [])
+          : f.changed ? ["warn", "prv.changed"] : own ? ["info", "prv.own"] : f.auto ? ["ok", "prv.auto"] : [];
+        flag.replaceChildren(...(label ? [h("span", { class: "pill " + cls }, t(label))] : []));
+        extra.replaceChildren(...(own ? [
+          f.changed ? h("div", { class: "prv-now" }, h("strong", {}, t("prv.now")), h("div", {}, f.auto)) : null,
+          readOnly() ? null : h("button", { type: "button", class: "btn small", onclick: () => { area.value = f.auto; touched(); area.focus(); } }, t("prv.reset")),
+        ].filter(Boolean) : []));
+      };
+      const touched = () => {
+        if (area.value === start) privacyDraft.delete(f.key); else privacyDraft.set(f.key, area.value);
+        show();
+      };
+      area.addEventListener("input", touched);
+      areas.set(f.key, area);
+      const id = "prv-" + f.key;
+      area.id = id;
+      if (f.hint) area.setAttribute("aria-describedby", id + "-hint");
+      show();
+      return h("div", { class: "field" }, h("div", { class: "prv-label" }, h("label", { for: id }, f.label), flag), area,
+        f.hint ? h("small", { id: id + "-hint" }, f.hint) : null, extra);
+    };
+    const save = h("button", { class: "btn", disabled: readOnly() }, t("common.save"));
+    const print = h("button", { class: "btn primary" }, icon("printer"), t("prv.print"));
+    // only own texts are stored; what equals the automatic text keeps following the settings
+    const store = async () => {
+      const values = {}, seen = {};
+      for (const f of d.fields) {
+        const text = areas.get(f.key).value.trim();
+        if (text && text !== f.auto) values[f.key] = text;
+        if (f.digest) seen[f.key] = f.digest;
+      }
+      const res = await api("PUT", "/api/privacy", { values, seen });
+      privacyDraft.clear();
+      draw(res);
+    };
+    save.addEventListener("click", () => busy(save, async () => {
+      try { await store(); toast(t("set.saved")); } catch (e) { toast(e.message, true); }
+    }));
+    print.addEventListener("click", () => busy(print, async () => {
+      try { if (!readOnly()) await store(); } catch (e) { toast(e.message, true); return; }
+      printPrivacy(d);
+    }));
+    card.replaceChildren(h("h2", { style: "margin-bottom:8px" }, t("prv.title")),
+      h("p", { class: "muted small", style: "margin-top:0" }, t("prv.text"), " ",
+        h("a", { href: "#help", onclick: e => { e.preventDefault(); openHelp("privacy"); } }, t("help.link_privacy"))),
+      d.notices.length ? h("div", { class: "note info", style: "margin-bottom:14px" }, h("strong", {}, t("prv.notices")),
+        h("ul", { style: "margin:6px 0 0;padding-left:20px" }, d.notices.map(n => h("li", {}, n)))) : "",
+      ...d.sections.map(s => h("section", {}, h("h3", { class: "prv-section" }, s.title), d.fields.filter(f => f.section === s.key).map(row))),
+      h("div", { class: "row end" }, h("span", { class: "muted small grow" }, d.updated ? t("prv.saved", { time: fmtTime(d.updated) }) : t("prv.never")), save, print));
+  };
+  try { draw(await api("GET", "/api/privacy")); }
+  catch (e) { card.replaceChildren(h("h2", { style: "margin-bottom:8px" }, t("prv.title")), h("div", { class: "note bad" }, e.message)); }
+  return card;
+}
+
+/* The sheet on paper (or as a PDF through the browser's print dialog); empty entries get lines to write on */
+function printPrivacy(d) {
+  document.querySelectorAll(".prv-sheet").forEach(x => x.remove());
+  const date = new Date().toLocaleDateString(state.lang === "de" ? "de-DE" : "en-GB", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const sheet = h("article", { class: "prv-sheet" },
+    h("header", {}, h("h1", {}, t("prv.sheet")), h("p", {}, t("prv.sheet_sub", { date, v: d.version }))),
+    d.sections.map((s, i) => h("section", {}, h("h2", {}, `${i + 1}. ${s.title}`),
+      h("dl", {}, d.fields.filter(f => f.section === s.key).map(f => {
+        const text = f.value || f.auto;
+        return h("div", {}, h("dt", {}, f.label), h("dd", { class: text ? "" : "blank" }, text,
+          f.key === "legal" && !f.value ? h("em", {}, t("prv.suggestion")) : null));
+      })))),
+    h("footer", {}, h("div", {}, t("prv.sign_controller")), h("div", {}, t("prv.sign_dpo"))));
+  document.body.append(sheet);
+  document.body.classList.add("prv-printing");
+  const title = document.title;
+  document.title = t("prv.file") + "-" + new Date().toISOString().slice(0, 10);     // the suggested name of a PDF
+  const done = () => { sheet.remove(); document.body.classList.remove("prv-printing"); document.title = title; };
+  // Not on "afterprint": iPhones report that before the page has been put on paper
+  setTimeout(() => ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, done, { once: true, capture: true })), 500);
+  window.print();
 }
 
 /* Next to the version: is there a newer one, when was that checked, and a button to look right now */
@@ -2207,7 +2303,7 @@ function showCode(code, self) {
 // ------------------------------------------------------------------- help ---
 
 /* The manual (app/static/help/manual.<lang>.md), the same text as the PDF */
-const HELP_TOPICS = { redundancy: { de: "redundanz-zwei-server", en: "redundancy-two-servers" },
+const HELP_TOPICS = { privacy: { de: "datenschutzblatt", en: "data-protection-sheet" }, redundancy: { de: "redundanz-zwei-server", en: "redundancy-two-servers" },
   diagnose: { de: "diagnose", en: "diagnostics" },
   groups: { de: "drucker-nach-ad-gruppen-verteilen", en: "deploying-printers-by-ad-group" },
   ad: { de: "active-directory", en: "active-directory" },

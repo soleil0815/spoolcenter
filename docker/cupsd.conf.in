@@ -4,6 +4,9 @@
 LogLevel @LOGLEVEL@
 AccessLogLevel config
 MaxLogSize 0
+# No page log: it would write user, computer and document name of every job to the container log, which
+# keeps them longer than JOB_HISTORY and even if document names are hidden
+PageLogFormat
 
 # Printing for clients, administration only through the local socket
 Port @PORT@

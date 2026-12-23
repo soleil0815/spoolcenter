@@ -9,6 +9,16 @@ from __future__ import annotations
 from typing import Any
 
 NEWS: list[dict[str, Any]] = [
+    {"version": "0.23",
+     "todo": {"en": [], "de": []},
+     "items": {
+         "en": ["Settings → Data protection: a sheet for the data protection officer (record of processing activities, Art. 30 "
+                "GDPR), filled in from your settings. Complete it, then print it or save it as a PDF.",
+                "User, computer and document name of print jobs are no longer written to the container log."],
+         "de": ["Einstellungen → Datenschutz: ein Blatt für die datenschutzbeauftragte Person (Verzeichnis von "
+                "Verarbeitungstätigkeiten, Art. 30 DSGVO), ausgefüllt aus deinen Einstellungen. Ergänzen, dann drucken oder "
+                "als PDF speichern.",
+                "Benutzer, Rechner und Dokumentname von Druckaufträgen stehen nicht mehr im Container-Protokoll."]}},
     {"version": "0.22",
      "todo": {"en": [], "de": []},
      "items": {

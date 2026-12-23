@@ -87,7 +87,8 @@ def config_file(snapshot: dict[str, Any], oidc: dict[str, str] | None = None, to
         out += [*rows, ""]
     head = ["# Spool Center – configuration file, written by Spool Center itself.",
             "# With it, an empty server sets itself up: see \"Setting up from a file\" in the manual.",
-            "# It contains no passwords. Templates of Deployment are only in the backup (JSON)."]
+            "# It contains no passwords. Templates of Deployment and the data protection sheet are only in the",
+            "# backup (JSON)."]
     if todo:
         head += ["#", "# To fill in before use:", *(f"#   - {x}" for x in todo)]
     return "\n".join([*head, "", "version = 1", "", *out]).rstrip() + "\n"

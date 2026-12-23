@@ -136,6 +136,8 @@ Alles Weitere im Handbuch: [Verteilung per Gruppenrichtlinie](app/static/help/ma
 - **Protokoll:** wer hat wann von welchem Rechner wie viele Seiten gedruckt
   (Rechnername per DNS oder Bonjour), als CSV exportierbar. Dokumentnamen sind
   standardmäßig ausgeblendet (Datenschutz).
+- **Datenschutzblatt:** ein Eintrag für das Verzeichnis von Verarbeitungstätigkeiten
+  (Art. 30 DSGVO), ausgefüllt aus den Einstellungen, zum Ergänzen und Ausdrucken.
 - **Sicherung:** Drucker, Voreinstellungen, Einstellungen und Vorlagen als Datei.
 - **Diagnose:** Befunde auf einen Blick und ein anonymisiertes Diagnosepaket (ZIP) zum
   Weitergeben, wenn du Hilfe brauchst – auch per Befehl: `docker exec spoolcenter spoolcenter-diagnose`.

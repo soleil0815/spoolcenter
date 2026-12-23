@@ -30,7 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import (addir, autobackup, cluster, config, configfile, device, diagnose, discover, gpo, hostnames, ipp,
-               macscript, news, oidc, snmp, tls, updates, winscript)
+               macscript, news, oidc, privacy, snmp, tls, updates, winscript)
 from .auth import SETUP_CODE_FILE, Auth, Session
 from .cups import DEFAULT_KEYS, DRIVERS, Cups, CupsError, driver_for, search_drivers
 from .db import Database
@@ -1664,6 +1664,7 @@ def config_snapshot() -> dict[str, Any]:
             "generation": DB.queue_generation(p["name"]),
             "groups": DB.queue_groups(p["name"]),
         })
+    sheet = privacy.load(DB)
     return {
         "format": "spoolcenter-backup",
         "version": 1,
@@ -1672,6 +1673,7 @@ def config_snapshot() -> dict[str, Any]:
         "printers": entries,
         "templates": [{k: v for k, v in t.items() if k != "id"} for t in DB.templates()],
         "ad": _ad_snapshot(),
+        **({"privacy": sheet} if sheet["updated"] else {}),
     }
 
 
@@ -1771,6 +1773,29 @@ def backup(s: Session = Depends(session)) -> Response:
                     headers={"Content-Disposition": f'attachment; filename="spoolcenter-{stamp}.json"'})
 
 
+# --- data protection sheet (record of processing activities) -----------------------------
+
+class PrivacyIn(BaseModel):
+    values: dict[str, str] = Field(default_factory=dict, max_length=len(privacy.KEYS))
+    seen: dict[str, str] = Field(default_factory=dict, max_length=len(privacy.KEYS))
+
+
+@app.get("/api/privacy")
+def get_privacy(request: Request, s: Session = Depends(session)) -> dict:
+    return privacy.view(sys.modules[__name__], lang(request))
+
+
+@app.put("/api/privacy")
+def put_privacy(body: PrivacyIn, request: Request, s: Session = Depends(writable)) -> dict:
+    """values: only the person's own texts; seen: the digests of the automatic texts they had in front of them."""
+    if any(len(v) > privacy.MAX_TEXT for v in body.values.values()):
+        raise AppError("privacy_too_long", n=privacy.MAX_TEXT)
+    privacy.save(DB, body.values, body.seen)
+    config_changed()
+    log.info("%s: data protection sheet saved", s.username)
+    return privacy.view(sys.modules[__name__], lang(request))
+
+
 # --- diagnostics ------------------------------------------------------------------------
 
 _DIAG_LOCK = threading.Lock()   # one diagnosis at a time (it asks CUPS and the server itself)
@@ -1814,6 +1839,7 @@ class RestoreIn(BaseModel):
     printers: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
     templates: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
     ad: dict[str, Any] | None = None
+    privacy: dict[str, Any] | None = None
 
 
 def _uri_parts(uri: str) -> tuple[str, str, int, str, bool]:
@@ -1887,6 +1913,8 @@ def restore(body: RestoreIn, request: Request, s: Session = Depends(writable)) -
                 done = bool(ad_conf().hosts)
                 key = ("restore_ad_password" if body.ad.get("bind_password_set") else "restore_created") if done else "restore_ad_bad"
                 report.append({"name": name, "ok": done, "message": tr(key, lg)})
+        if body.privacy and not privacy.load(DB)["updated"]:
+            DB.set_internal(privacy.KEY, privacy.clean(body.privacy))
         known = {t["name"].strip().lower() for t in DB.templates()}
         for t in body.templates:
             try:
@@ -2283,6 +2311,8 @@ def mirror(snap: dict[str, Any], key: bytes | None = None) -> list[dict[str, Any
     _mirror_templates([t for t in snap.get("templates") or [] if isinstance(t, dict)])
     if "ad" in snap:   # a partner of an older version sends no AD part: keep what is here
         _mirror_ad(snap.get("ad"), key)
+    if isinstance(snap.get("privacy"), dict):
+        DB.set_internal(privacy.KEY, privacy.clean(snap["privacy"]))
     return report
 
 
