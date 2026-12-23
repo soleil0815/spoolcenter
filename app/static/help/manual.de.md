@@ -111,7 +111,7 @@ podman logs spoolcenter 2>&1 | grep "setup code"
 
 **Freigabe:** Der Schalter **Im Netz freigegeben** macht die Warteschlange für die Clients sichtbar. Freigegebene Drucker kündigt Spool Center per Bonjour/AirPrint an. Nicht freigegebene Warteschlangen nehmen keine Aufträge aus dem Netz an.
 
-**Füllstände:** Toner, Trommel usw. erscheinen als Balken, wenn der Drucker sie per IPP meldet. Spool Center fragt sie alle fünf Minuten ab (`POLL_INTERVAL` in der `.env`).
+**Füllstände:** Toner, Trommel usw. erscheinen als Balken, wenn der Drucker sie per IPP meldet. Spool Center fragt sie alle fünf Minuten ab (`POLL_INTERVAL` in der `.env`). Nach einem Tonerwechsel dauert es also bis zu fünf Minuten, sofort geht es mit **Weitere Aktionen → Füllstände jetzt abfragen**. **Drucker neu einlesen …** ist dafür nicht nötig.
 
 **AD-Gruppen:** Beim Anlegen und unter **Bearbeiten …** lassen sich einem Drucker AD-Gruppen zuordnen. Leer heißt: Der Drucker ist für alle Rechner. Sonst richten ihn die Skripte unter **Verteilung** nur auf Rechnern ein, die in einer dieser Gruppen sind – siehe *Drucker nach AD-Gruppen verteilen*. Der Gruppenrichtlinien-Agent nutzt sie nur, wenn in der GPO **Zuordnung aus Spool Center** eingeschaltet ist; sonst zählt die Liste in der GPO (siehe *Verteilung per Gruppenrichtlinie*). Ist ein Dienstkonto eingerichtet (*Active Directory*), suchst du die Gruppen aus dem Verzeichnis aus, statt sie zu tippen.
 

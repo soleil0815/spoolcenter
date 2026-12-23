@@ -8,11 +8,13 @@ Print-Job (the document is read and thrown away; the job is reported as complete
 The levels are black, cyan, magenta, yellow (colour printer, four values) or black only (one value),
 optionally followed by a waste or drum level. Printer URI: ipp://<host>:<port>/ipp/print
 A seventh argument names attributes and document formats to leave out: "application/pdf,media-supported".
+SIM_REASONS=<file> lets the printer report the state reasons in that file, e.g. "toner-empty-warning".
 Only meant for test machines – it has no authentication and listens on the address given.
 """
 from __future__ import annotations
 
 import itertools
+import os
 import struct
 import sys
 import time
@@ -35,6 +37,12 @@ def _enc_value_ext(tag: int, value: object) -> bytes:
 
 
 ipp._enc_value = _enc_value_ext  # this process only: the simulator also sends resolutions
+
+
+def _reasons() -> list[str]:
+    """What the printer complains about: the content of the file named in SIM_REASONS, read for every question."""
+    path = os.environ.get("SIM_REASONS", "")
+    return (Path(path).read_text(encoding="utf-8").split() if path and Path(path).exists() else []) or ["none"]
 
 
 def printer_attrs(cfg: dict) -> list[tuple[int, str, object]]:
@@ -61,7 +69,7 @@ def printer_attrs(cfg: dict) -> list[tuple[int, str, object]]:
         (ipp.TAG_TEXT, "printer-location", cfg["location"]),
         (ipp.TAG_TEXT, "printer-make-and-model", cfg["model"]),
         (ipp.TAG_ENUM, "printer-state", 3),
-        (ipp.TAG_KEYWORD, "printer-state-reasons", "none"),
+        (ipp.TAG_KEYWORD, "printer-state-reasons", _reasons()),
         (ipp.TAG_BOOLEAN, "printer-is-accepting-jobs", True),
         (ipp.TAG_INTEGER, "printer-up-time", max(1, int(time.monotonic()))),
         (ipp.TAG_KEYWORD, "ipp-versions-supported", ["1.1", "2.0"]),

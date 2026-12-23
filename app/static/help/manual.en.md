@@ -111,7 +111,7 @@ podman logs spoolcenter 2>&1 | grep "setup code"
 
 **Sharing:** The switch **Shared on the network** makes the queue visible to clients. Spool Center announces shared printers via Bonjour/AirPrint. Queues that are not shared accept no jobs from the network.
 
-**Supply levels:** Toner, drum etc. appear as bars when the printer reports them via IPP. Spool Center queries them every five minutes (`POLL_INTERVAL` in `.env`).
+**Supply levels:** Toner, drum etc. appear as bars when the printer reports them via IPP. Spool Center queries them every five minutes (`POLL_INTERVAL` in `.env`). After a toner change it can therefore take up to five minutes; **More actions → Query supply levels now** does it at once. **Read printer again …** is not needed for that.
 
 **AD groups:** When adding a printer and under **Edit …**, a printer can get AD groups. Empty means: the printer is for all computers. Otherwise the scripts under **Deployment** only set it up on computers that are in one of these groups – see *Deploying printers by AD group*. The Group Policy agent only uses them with **Assignment from Spool Center** switched on in the GPO; otherwise the list in the GPO counts (see *Deployment by Group Policy*). With a service account set up (*Active Directory*), you pick the groups from the directory instead of typing them.
 
