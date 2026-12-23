@@ -482,7 +482,7 @@ def device_id_complete(device_id: str) -> bool:
 
 
 def _printers(m: Any, anon: Anonymizer) -> list[dict[str, Any]]:
-    from . import ipp
+    from . import device, ipp
     out = []
     for p in m.CUPS.printers():
         meta = m.DB.queue_meta(p["name"]) or {}
@@ -493,7 +493,7 @@ def _printers(m: Any, anon: Anonymizer) -> list[dict[str, Any]]:
             "driver_name": anon.scrub(p["model"]), "driver_ppd": anon.scrub(meta.get("ppd", "")),
             "model": anon.scrub(meta.get("model", "")),
             "generation": m.DB.queue_generation(p["name"]), "ad_groups": len(m.DB.queue_groups(p["name"])),
-            "state": p["state"], "reasons": p["reasons"],
+            "state": p["state"], "reasons": device.current_reasons(p, m.last_answer(p["name"])),
             "message": anon.scrub(p["message"]), "shared": p["shared"], "accepting": p["accepting"],
             "queued": p["queued"], "is_class": p["is_class"],
         }

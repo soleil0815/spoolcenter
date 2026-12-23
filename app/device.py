@@ -118,6 +118,17 @@ def state_text(pa: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def current_reasons(queue: dict[str, Any], dev: dict[str, Any] | None) -> list[str]:
+    """What the queue reports, without what is over. CUPS learns the printer's condition only while printing and
+    keeps it until the next job: "toner empty" would stay although the toner was changed long ago. An idle
+    printer that was asked itself knows better; only what CUPS says about the queue itself still counts then."""
+    reasons = list(queue.get("reasons") or [])
+    asked = bool(dev and dev.get("reachable") and dev.get("state") != "unknown")    # port 9100 tells nothing
+    if not asked or queue.get("state") == "processing" or queue.get("queued"):
+        return reasons
+    return [r for r in reasons if r.startswith(("cups-", "paused", "moving-to-paused", "hold-new-jobs"))]
+
+
 def _summary(host: str, port: int, path: str, tls: bool, pa: dict[str, Any]) -> dict[str, Any]:
     formats = [f for f in ipp.as_list(pa.get("document-format-supported")) if isinstance(f, str)]
     versions = [v for v in ipp.as_list(pa.get("ipp-versions-supported")) if isinstance(v, str)]

@@ -227,7 +227,7 @@ def _fake_main(tmp_path, monkeypatch):
     certs = tls.Certificates(str(data / "tls"))
     certs.ensure()
     monkeypatch.setattr(tls, "CERTS", certs)
-    return SimpleNamespace(CFG=cfg, DB=db, CUPS=cups, CLUSTER=store, SYNC=sync,
+    return SimpleNamespace(CFG=cfg, DB=db, CUPS=cups, last_answer=lambda name: None, CLUSTER=store, SYNC=sync,
                            config_revision=lambda: 123.0, queue_defaults=lambda name: {"sides": "one-sided"})
 
 

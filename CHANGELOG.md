@@ -6,6 +6,12 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- **Fixed: "Toner empty" stayed after changing the toner.** CUPS keeps what a printer reported during its last job until the
+  next one. While a printer is idle, only what the printer itself says now is shown – also for paper, covers and jams.
+- "Read printer again …" says that nothing was changed when a printer does not provide enough for driverless printing, and
+  that it is not needed after a toner change.
+- Manual: what AirPrint, Bonjour and IPP are called with other manufacturers, and what may be switched off.
+
 ## 0.23.0 – 2026-12-23
 
 - **Data protection sheet** (Settings → Data protection): an entry for the record of processing activities (Art. 30 GDPR),

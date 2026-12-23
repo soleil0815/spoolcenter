@@ -111,7 +111,7 @@ podman logs spoolcenter 2>&1 | grep "setup code"
 
 **Sharing:** The switch **Shared on the network** makes the queue visible to clients. Spool Center announces shared printers via Bonjour/AirPrint. Queues that are not shared accept no jobs from the network.
 
-**Supply levels:** Toner, drum etc. appear as bars when the printer reports them via IPP. Spool Center queries them every five minutes (`POLL_INTERVAL` in `.env`).
+**Supply levels:** Toner, drum etc. appear as bars when the printer reports them via IPP. Spool Center queries them every five minutes (`POLL_INTERVAL` in `.env`). After a toner change it can therefore take up to five minutes; **More actions → Query supply levels now** does it at once. **Read printer again …** is not needed for that.
 
 **AD groups:** When adding a printer and under **Edit …**, a printer can get AD groups. Empty means: the printer is for all computers. Otherwise the scripts under **Deployment** only set it up on computers that are in one of these groups – see *Deploying printers by AD group*. The Group Policy agent only uses them with **Assignment from Spool Center** switched on in the GPO; otherwise the list in the GPO counts (see *Deployment by Group Policy*). With a service account set up (*Active Directory*), you pick the groups from the directory instead of typing them.
 
@@ -154,6 +154,23 @@ What showed up with real devices – only what was tested. Other models of the s
 - The printer cannot do IPP. Connection **Socket** (port 9100), plus **driver by model**: search "1320", entry **"HP LaserJet 1320 Series, hpcups"**. Windows then offers two-sided printing (long and short edge).
 - **Mac:** Added via Bonjour, the Mac uses the generic PostScript driver. Then switch on the **duplex unit** once under *System Settings → Printers & Scanners → printer → Options & Supplies → Options*; afterwards "Two-Sided" appears in the print dialog. Alternatively add it in the **IP** tab: address of the Spool Center server, protocol **AirPrint**, queue `printers/NAME`. The Mac then takes over the driver from Spool Center and duplex is there right away. The easiest way is the **Mac script** from *Deployment*.
 - **iPhone and iPad** print via AirPrint through Spool Center, although the printer itself cannot do AirPrint.
+
+### AirPrint and IPP with other manufacturers
+
+Unlike the sections above, this comes from the manufacturers' documents and has not been tried out (as of December 2026).
+
+If the printers should not announce themselves on the network, one thing matters most: **IPP stays on.** Spool Center uses it for driverless printing and for supply levels. The announcement is made by Bonjour (mDNS), which may be off.
+
+| Manufacturer | What you find in the printer's web interface |
+|---|---|
+| Lexmark | According to the manufacturer, AirPrint is off as soon as IPP (port 631) or mDNS (port 5353) is off. So switch off mDNS only, never IPP. |
+| Xerox | As with Lexmark: AirPrint ends when IPP or Bonjour is off. Switch off Bonjour only. |
+| Canon (imageRUNNER and similar) | Separate switches: **Use AirPrint**, and **Use IPP** in the IPP print settings. |
+| Epson | Separate switches: **Enable AirPrint**, and **Enable IPP** among the protocols. |
+| HP | Depending on the model, separate entries for AirPrint, Bonjour, IPP and IPPS. |
+| Konica Minolta | Own settings for IPP, for accepting IPP jobs and for Bonjour. |
+
+Names and menus differ by model and firmware. Manufacturers do not describe which details a printer still reports with AirPrint off. So change the setting, then click **Query** in Spool Center. If it says **Driverless possible**, all is well. Otherwise switch AirPrint on again or take the suggested driver.
 
 ### In general
 

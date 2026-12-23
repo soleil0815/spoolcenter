@@ -121,6 +121,14 @@ MESSAGES: dict[str, tuple[str, str]] = {
                    "Manche Drucker (z. B. kleinere Lexmark-Modelle) tun das nur mit eingeschaltetem AirPrint – "
                    "bitte in seiner Weboberfläche nachsehen. Sonst „PostScript“ oder einen Treiber nach Modell "
                    "wählen."),
+    "reread_failed": ("Nothing was changed, the printer keeps printing as before. Reading it again did not work because "
+                      "it does not provide everything needed for driverless printing. Some printers (e.g. smaller "
+                      "Lexmark models) only do so with AirPrint switched on: switch it on for the reading. After a "
+                      "toner change this is not needed – choose “Query supply levels now” instead.",
+                      "Es wurde nichts geändert, der Drucker druckt weiter wie bisher. Das Einlesen ging nicht, weil er "
+                      "nicht alle Angaben für den treiberlosen Betrieb liefert. Manche Drucker (z. B. kleinere "
+                      "Lexmark-Modelle) tun das nur mit eingeschaltetem AirPrint: Schalte es zum Einlesen ein. Nach einem "
+                      "Tonerwechsel brauchst du das nicht – nimm dann „Füllstände jetzt abfragen“."),
     "printer_unreachable": ("CUPS cannot reach the printer. Is it switched on and reachable on the network?",
                             "CUPS erreicht den Drucker nicht. Ist er eingeschaltet und im Netz erreichbar?"),
     "selection_invalid": ("Invalid selection.", "Ungültige Auswahl."),

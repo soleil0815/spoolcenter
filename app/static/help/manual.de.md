@@ -111,7 +111,7 @@ podman logs spoolcenter 2>&1 | grep "setup code"
 
 **Freigabe:** Der Schalter **Im Netz freigegeben** macht die Warteschlange für die Clients sichtbar. Freigegebene Drucker kündigt Spool Center per Bonjour/AirPrint an. Nicht freigegebene Warteschlangen nehmen keine Aufträge aus dem Netz an.
 
-**Füllstände:** Toner, Trommel usw. erscheinen als Balken, wenn der Drucker sie per IPP meldet. Spool Center fragt sie alle fünf Minuten ab (`POLL_INTERVAL` in der `.env`).
+**Füllstände:** Toner, Trommel usw. erscheinen als Balken, wenn der Drucker sie per IPP meldet. Spool Center fragt sie alle fünf Minuten ab (`POLL_INTERVAL` in der `.env`). Nach einem Tonerwechsel dauert es also bis zu fünf Minuten, sofort geht es mit **Weitere Aktionen → Füllstände jetzt abfragen**. **Drucker neu einlesen …** ist dafür nicht nötig.
 
 **AD-Gruppen:** Beim Anlegen und unter **Bearbeiten …** lassen sich einem Drucker AD-Gruppen zuordnen. Leer heißt: Der Drucker ist für alle Rechner. Sonst richten ihn die Skripte unter **Verteilung** nur auf Rechnern ein, die in einer dieser Gruppen sind – siehe *Drucker nach AD-Gruppen verteilen*. Der Gruppenrichtlinien-Agent nutzt sie nur, wenn in der GPO **Zuordnung aus Spool Center** eingeschaltet ist; sonst zählt die Liste in der GPO (siehe *Verteilung per Gruppenrichtlinie*). Ist ein Dienstkonto eingerichtet (*Active Directory*), suchst du die Gruppen aus dem Verzeichnis aus, statt sie zu tippen.
 
@@ -154,6 +154,23 @@ Was sich mit echten Geräten gezeigt hat – nur Erprobtes. Andere Modelle derse
 - Der Drucker kann kein IPP. Anschluss **Socket** (Port 9100), dazu **Treiber nach Modell**: Suche „1320“, Eintrag **„HP LaserJet 1320 Series, hpcups“**. Damit bietet Windows beidseitigen Druck an (lange und kurze Seite).
 - **Mac:** Über Bonjour hinzugefügt, nimmt der Mac den allgemeinen PostScript-Treiber. Dann einmal unter *Systemeinstellungen → Drucker & Scanner → Drucker → Optionen & Füllstände → Optionen* die **Duplexeinheit** einschalten; danach steht „Doppelseitig“ im Druckdialog. Alternativ im Reiter **IP** hinzufügen: Adresse des Spool-Center-Servers, Protokoll **AirPrint**, Warteschlange `printers/NAME`. Dann übernimmt der Mac den Treiber von Spool Center, und Duplex ist gleich da. Am einfachsten geht das mit dem **Mac-Skript** aus *Verteilung*.
 - **iPhone und iPad** drucken per AirPrint über Spool Center, obwohl der Drucker selbst kein AirPrint kann.
+
+### AirPrint und IPP bei anderen Herstellern
+
+Anders als oben stammt das aus den Unterlagen der Hersteller und ist nicht erprobt (Stand Dezember 2026).
+
+Willst du nicht, dass sich die Drucker selbst im Netz ankündigen, zählt vor allem: **IPP bleibt an.** Darüber druckt Spool Center treiberlos und liest die Füllstände. Für die Ankündigung ist Bonjour (mDNS) zuständig, das darf aus sein.
+
+| Hersteller | Was man in der Weboberfläche des Druckers findet |
+|---|---|
+| Lexmark | Laut Hersteller ist AirPrint aus, sobald IPP (Port 631) oder mDNS (Port 5353) aus ist. Dann nur mDNS ausschalten, nie IPP. |
+| Xerox | Wie bei Lexmark: AirPrint endet, wenn IPP oder Bonjour aus ist. Nur Bonjour ausschalten. |
+| Canon (imageRUNNER und ähnliche) | Getrennte Schalter: **Use AirPrint** und bei den IPP-Druckeinstellungen **Use IPP**. |
+| Epson | Getrennte Schalter: **Enable AirPrint** und unter den Protokollen **Enable IPP**. |
+| HP | Je nach Modell getrennte Einträge für AirPrint, Bonjour, IPP und IPPS. |
+| Konica Minolta | Eigene Einstellungen für IPP, für das Annehmen von IPP-Aufträgen und für Bonjour. |
+
+Namen und Menüs unterscheiden sich je nach Modell und Firmware. Welche Angaben ein Drucker bei ausgeschaltetem AirPrint noch liefert, beschreiben die Hersteller nicht. Deshalb: umstellen, dann in Spool Center **Abfragen**. Steht dort **Treiberlos möglich**, passt es. Sonst AirPrint wieder einschalten oder den vorgeschlagenen Treiber nehmen.
 
 ### Allgemein
 

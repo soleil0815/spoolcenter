@@ -728,6 +728,12 @@ def queue_defaults(name: str) -> dict[str, str]:
     return defaults
 
 
+def last_answer(name: str) -> dict[str, Any] | None:
+    """What the printer itself said when it was last asked."""
+    with _markers_lock:
+        return _markers.get(name)
+
+
 def _enrich(printers: list[dict[str, Any]], request: Request) -> list[dict[str, Any]]:
     host, only_tls = public_host(request), encrypted_only()
     with _markers_lock:
@@ -737,6 +743,7 @@ def _enrich(printers: list[dict[str, Any]], request: Request) -> list[dict[str, 
         p["driver"] = driver_of(p, meta)[0]
         p["driver_name"] = p["model"]  # what CUPS reports is the driver's name
         dev = cache.get(p["name"]) or {}
+        p["reasons"] = device.current_reasons(p, dev)
         if meta.get("model"):
             p["model"] = meta["model"]
         elif dev.get("model"):
@@ -1030,7 +1037,14 @@ def reread_printer(name: str, s: Session = Depends(writable)) -> dict:
     try:
         if driver != "raw":
             before = _safe_options(name)
-            CUPS.change_driver(name, driver, ppd, current["device_uri"])
+            try:
+                CUPS.change_driver(name, driver, ppd, current["device_uri"])
+            except CupsError as exc:
+                # the old description is still in place; supply levels do not depend on it
+                threading.Thread(target=refresh_markers, args=([name],), daemon=True).start()
+                if exc.key == "ppd_failed":
+                    raise AppError("reread_failed") from exc
+                raise
             skipped = CUPS.apply_defaults(name, before)
         model = None   # the new device's model, if it tells (otherwise the stored one stays)
         parsed = device.parse_device_uri(current["device_uri"])
