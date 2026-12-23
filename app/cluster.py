@@ -610,6 +610,9 @@ def fingerprint(snapshot: dict[str, Any]) -> str:
     core = {k: snapshot.get(k) for k in ("settings", "printers", "templates")}
     if snapshot.get("ad"):   # only when set up: a partner of an older version has no such part
         core["ad"] = {k: v for k, v in snapshot["ad"].items() if k != "bind_password_sealed"}
+    for part in ("snmp", "mail"):        # secrets stay out; "rev" changes with every change
+        if snapshot.get(part):
+            core[part] = snapshot[part]
     if snapshot.get("privacy"):
         core["privacy"] = snapshot["privacy"]
     return hashlib.sha256(json.dumps(core, sort_keys=True, ensure_ascii=False).encode()).hexdigest()

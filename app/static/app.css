@@ -194,6 +194,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); outline
 .markers { display: grid; gap: 7px; }
 .marker { display: grid; grid-template-columns: 1fr 76px; gap: 3px 10px; align-items: center; font-size: 12.5px; }
 .marker .label { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mail .opts { align-items: start; }
+.marker .rest { grid-column: 1 / -1; margin-top: -2px; color: var(--muted); font-size: 12px; }
 .marker .val { text-align: right; font-variant-numeric: tabular-nums; }
 .bar { grid-column: 1 / -1; height: 6px; border-radius: 1px; background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--accent); }

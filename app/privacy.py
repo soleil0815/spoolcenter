@@ -109,7 +109,7 @@ def facts(m: Any) -> dict[str, Any]:
         "tokens": len(m.AUTH.tokens()),
         "printers": len(ways), "printers_encrypted": sum(w in ("ipps", "https") for w in ways),
         "backup": bool(m.SAVER.enabled), "redundancy": bool(m.CLUSTER.get().configured),
-        "updates": bool(m.UPDATES.possible),
+        "updates": bool(m.UPDATES.possible), "mails": len((m.mailer.load(m.DB) or {}).get("recipients") or []),
     }
 
 
@@ -179,6 +179,10 @@ def auto(f: dict[str, Any], lang: str) -> dict[str, str]:
             f["tokens"] and t(f"Programs with an API token: {f['tokens']}", f"Programme mit API-Token: {f['tokens']}"),
             t("The printers: they receive the document and, depending on the model, also the user name and document name",
               "Die Drucker: Sie erhalten das Dokument und je nach Modell auch Benutzername und Dokumentname"),
+            f["mails"] and t(f"E-mails about the printers to {f['mails']} recipient(s): state, supplies and page counters of the "
+                             "printers, no data about print jobs or users",
+                             f"E-Mails über die Drucker an {f['mails']} Empfänger: Zustand, Füllstände und Seitenzähler der "
+                             "Drucker, keine Angaben zu Druckaufträgen oder Benutzern"),
             f["redundancy"] and t("The second print server (redundancy): receives the configuration, no print jobs and no log",
                                   "Der zweite Druckserver (Redundanz): erhält die Konfiguration, keine Druckaufträge und kein Protokoll")]),
         "transfer": " ".join(x for x in [

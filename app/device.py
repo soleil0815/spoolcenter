@@ -33,7 +33,8 @@ PRINTER_ATTRS = [
 
 MARKER_ATTRS = ["printer-make-and-model", "printer-state", "printer-state-reasons", "printer-state-message",
                 "marker-names", "marker-types", "marker-colors", "marker-levels",
-                "marker-low-levels", "marker-high-levels"]
+                "marker-low-levels", "marker-high-levels",
+                "printer-impressions-completed", "printer-device-id", "printer-supply"]
 
 
 class DeviceError(AppError):
@@ -105,6 +106,25 @@ def markers(pa: dict[str, Any]) -> list[dict[str, Any]]:
             "level": level,          # -1/-2 unknown, -3 "some remaining"
             "low": lows[i] if i < len(lows) and _is_int(lows[i]) and 0 <= lows[i] <= 100 else 10,
         })
+    return out
+
+
+def counters(pa: dict[str, Any], found: list[dict[str, Any]]) -> dict[str, Any]:
+    """Page counter, serial number and supplies counted in pages, as far as the printer tells them over IPP."""
+    out: dict[str, Any] = {}
+    pages = pa.get("printer-impressions-completed")
+    if _is_int(pages) and pages > 0:
+        out["pages"], out["pages_from"] = pages, "ipp"
+    m = re.search(r"(?:^|;)\s*(?:SN|SERN|SERIALNUMBER):\s*([^;]{3,60})", str(pa.get("printer-device-id") or ""), re.I)
+    out["serial"] = "".join(c for c in m.group(1) if c.isprintable()).strip() if m else ""
+    # printer-supply (PWG 5100.13): "type=toner;maxcapacity=20000;level=1800;class=supplyThatIsConsumed;unit=impressions;…"
+    rows = [r.decode("utf-8", "replace") if isinstance(r, bytes) else str(r) for r in ipp.as_list(pa.get("printer-supply"))]
+    if len(rows) == len(found):
+        for row, marker in zip(rows, found):
+            field = dict(x.strip().split("=", 1) for x in row.split(";") if "=" in x)
+            if field.get("unit") == "impressions" and re.fullmatch(r"\d{1,9}", field.get("level", ""), re.ASCII) \
+                    and "filled" not in field.get("class", "").lower():
+                marker["pages"] = int(field["level"])
     return out
 
 
@@ -268,7 +288,8 @@ def poll_markers(uri: str) -> dict[str, Any] | None:
         pa = get_attributes(host, port, path, scheme == "ipps", MARKER_ATTRS, timeout=4)
     except ipp.IppError:
         return {"reachable": False, "markers": [], "state": "unknown", "reasons": [], "message": ""}
-    return {"reachable": True, "markers": markers(pa),
+    found = markers(pa)
+    return {"reachable": True, "markers": found, **counters(pa, found),
             "model": str(pa.get("printer-make-and-model") or "")[:120], **state_text(pa)}
 
 

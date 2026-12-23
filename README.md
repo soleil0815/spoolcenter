@@ -133,6 +133,8 @@ More in the manual: [Deployment by Group Policy](app/static/help/manual.en.md#de
 - **Log:** who printed how many pages when and from which computer (host name via DNS or Bonjour),
   exportable as CSV. Document names
   are hidden by default (privacy).
+- **Monitoring:** page counter, serial number and remaining pages by SNMP (v1, v2c, v3); reports and
+  immediate messages by e-mail, e.g. to a ticket system.
 - **Data protection sheet:** an entry for the record of processing activities (Art. 30
   GDPR), filled in from the settings, to complete and print.
 - **Backup:** printers, defaults, settings and templates as a file.
@@ -400,6 +402,6 @@ Security problems: see [SECURITY.md](SECURITY.md).
 
 - No classic Windows print server (Samba/Point and Print with drivers) –
   deliberately IPP without drivers only.
-- Supply levels only from printers that report them via IPP (no SNMP).
+- Supply levels only from printers that report them via IPP or SNMP.
 - Raw queues are not suitable for Windows clients using the IPP class driver.
 - CUPS 3 (without PPD files) will be supported once it is stable in Debian.

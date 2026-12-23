@@ -96,7 +96,7 @@ podman logs spoolcenter 2>&1 | grep "setup code"
 3. Click **Select** at the printer you want, check the details, **Create**. Then you are back in the list and can take the next one.
 
 - **Printers that are already set up** are skipped; the number is shown.
-- **Only the printing ports are checked:** 631 (IPP) and 9100 (raw printing). Only if one of them is open does Spool Center ask the device for its model and location, by IPP or SNMP (community `public`, read only). Nothing is ever sent to port 9100, so no paper comes out.
+- **Only the printing ports are checked:** 631 (IPP) and 9100 (raw printing). Only if one of them is open does Spool Center ask the device for its model and location, by IPP or SNMP (usually community `public`, read only, see *Printer data and e-mail*). Nothing is ever sent to port 9100, so no paper comes out.
 - **"Unknown device (port 9100 open)"** means: the device does not tell what it is. It may be a printer with SNMP switched off, but also a server with a monitoring program.
 - **Other subnets:** router and firewall must let the server in: TCP 631 and 9100, for the model of older printers also UDP 161.
 - **Limits:** at most 4096 addresses at once (a `/20`), only private networks and the server's own ones, IPv4 only. Printers in deep sleep or switched off are not found.
@@ -338,7 +338,7 @@ Do not start the script from a share: running as SYSTEM, a computer that is only
 
 ## Settings
 
-The settings are divided into tabs: **General**, **Sign-in and API** (admin password, OpenID Connect, API tokens), **Active Directory**, **HTTPS certificate**, **Redundancy**, **Data protection** and **Backup and diagnostics**. The first three of the following points are under **General**.
+The settings are divided into tabs: **General**, **Sign-in and API** (admin password, OpenID Connect, API tokens), **Active Directory**, **HTTPS certificate**, **Redundancy**, **Monitoring** (SNMP and e-mail), **Data protection** and **Backup and diagnostics**. The first three of the following points are under **General**.
 
 **Server address for clients:** host name or IP under which Windows computers and Macs reach this server. It is used in the printer addresses and in the Windows and Mac scripts. Empty means: the address from the browser – or, with redundancy, the shared address.
 
@@ -503,7 +503,7 @@ Requests and answers are JSON. The log shows the token with its name (`token:NAM
 
 ## Backup
 
-Under **Settings → Backup and diagnostics**, **Download backup** saves printers (with their AD groups), defaults, settings, Active Directory, data protection sheet and templates as a JSON file – without passwords.
+Under **Settings → Backup and diagnostics**, **Download backup** saves printers (with their AD groups), defaults, settings, Active Directory, data protection sheet, e-mail settings and templates as a JSON file – without passwords.
 
 **Restore backup …** creates missing printers and templates; existing ones stay unchanged. Driverless printers must be reachable, because Spool Center queries them when creating them. Active Directory is restored if none is set up here yet; you enter the password of the service account again. The result shows what happened.
 
@@ -516,6 +516,54 @@ For the backup to survive a failure of the server, it belongs on another device.
 **A new server from the backup:** put `spoolcenter.toml` into the folder `config` next to `docker-compose.yml`, enter `CONFIG_FILE`, add the missing passwords and start. Or start empty and restore `spoolcenter.json` in the web interface.
 
 For a complete backup (with admin account and log), back up the folder `./data` – preferably with the container stopped.
+
+## Printer data and e-mail
+
+Under **Settings → Monitoring** you decide how Spool Center asks the printers by SNMP and whether it sends e-mails.
+
+### What the overview shows
+
+- **Counter:** how many pages the printer has printed in total, and how many of them in the last 30 days. The history starts on the first day Spool Center read the counter; until then the shorter time is shown.
+- **Serial number**, which the search field finds as well.
+- **Enough for about … pages:** only if the printer counts its supplies in pages. It is the printer's own estimate. Many models report percentages only, then the line is missing.
+
+State and supply levels still come by IPP. Page counter, serial number and remaining pages usually come by SNMP. Printers without IPP (port 9100) now show supply levels too if they answer to SNMP. A printer connected to a router by USB usually tells nothing.
+
+### Setting up SNMP
+
+In most networks there is nothing to do: the usual community `public` is entered.
+
+1. **Another community:** enter it under **Communities**, one per line, at most five. Spool Center tries them on every device.
+2. **SNMP v3:** **Add user**, at most five. Name, methods and passwords must be the same in the printer. Choose SHA-256 and AES-128 if the printer can do it; MD5 and DES are only there for old devices. Passwords need at least eight characters.
+3. **Save**, then enter the address of a printer under **Try it** and click **Test**.
+
+**A printer with its own access:** under **More actions → Edit …**, at the very bottom in **SNMP**. There you can also switch SNMP off for a single printer.
+
+**Switching SNMP off completely:** empty the list of communities and remove all users.
+
+A community travels through the network unencrypted and is hardly a protection. What matters is to switch off **writing** by SNMP in the printer (often the community `private`). Spool Center only reads.
+
+### Setting up e-mails
+
+Everything is off until you switch it on.
+
+1. **Report about all printers:** daily, weekly or on the first of the month, at the time you choose (time zone `TZ` in `.env`).
+2. **Tell me at once when supplies run low:** one e-mail as soon as a level reaches the limit. The next one comes only after the supply was replaced and runs low again.
+3. **Tell me at once about faults:** paper jam, paper empty, cover open and the like. Only what is there in two queries in a row is reported, so after about five to ten minutes. A printer that is switched off is no fault.
+4. **Recipients:** a person or your ticket system. Immediate messages come one per printer, so each becomes a ticket of its own.
+5. Enter the **mail server**, then **Save and send report now**.
+
+| Encryption | Usual port |
+|---|---|
+| STARTTLS | 587 |
+| TLS | 465 |
+| None | 25, only for internal servers without sign-in |
+
+Spool Center sends a password only over an encrypted connection. If an e-mail does not get through, this page shows the reason, and Spool Center tries again after 15 minutes.
+
+The e-mails contain printer name, location, model, state, supply levels, counter and serial number. They say nothing about print jobs or users.
+
+**Backup and redundancy:** the e-mail settings are in the backup (JSON), the password is not. SNMP access is left out completely, because it consists of passwords. Neither is in the configuration file. With redundancy, everything goes to the second server encrypted, and only the active server sends e-mails.
 
 ## Data protection sheet
 
@@ -631,8 +679,8 @@ If the partner cannot be reached when you remove the pairing, Spool Center tells
 |---|---|
 | Printers: address, driver, name, location, AD groups, sharing, defaults (tray, paper, duplex, colour), paused / not accepting jobs | Admin account and password – best use the same password on both servers |
 | Settings (address for clients, hide document names, OUs with printer groups) and Active Directory from the web interface (service account password encrypted) | All values of `.env`, also an Active Directory set there |
-| Templates for the deployment scripts (Windows and Mac), entries of the data protection sheet | Sign-ins: after a switch you sign in again |
-| | Print jobs, log, supply levels (each server queries the printers itself) |
+| Templates for the deployment scripts (Windows and Mac), entries of the data protection sheet, SNMP and e-mail | Sign-ins: after a switch you sign in again |
+| | Print jobs, log, supply levels and page counters (each server queries the printers itself) |
 
 If the passive server's configuration ever differs from the active one's (e.g. after a crash), it notices by itself and repairs it.
 

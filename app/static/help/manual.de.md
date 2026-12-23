@@ -96,7 +96,7 @@ podman logs spoolcenter 2>&1 | grep "setup code"
 3. Beim gewünschten Drucker **Auswählen** klicken, Angaben prüfen, **Anlegen**. Danach bist du wieder in der Liste und kannst gleich den nächsten nehmen.
 
 - **Schon eingerichtete Drucker** werden übersprungen; darunter steht, wie viele es sind.
-- **Geprüft werden nur die Druckports** 631 (IPP) und 9100 (Rohdruck). Erst wenn einer davon offen ist, fragt Spool Center das Gerät per IPP oder SNMP (Community `public`, nur lesend) nach Modell und Standort. An Port 9100 wird nie etwas gesendet, es kommt also kein Papier.
+- **Geprüft werden nur die Druckports** 631 (IPP) und 9100 (Rohdruck). Erst wenn einer davon offen ist, fragt Spool Center das Gerät per IPP oder SNMP (üblicherweise Community `public`, nur lesend, siehe *Druckerdaten und E-Mail*) nach Modell und Standort. An Port 9100 wird nie etwas gesendet, es kommt also kein Papier.
 - **„Unbekanntes Gerät (Port 9100 offen)“** heißt: Das Gerät verrät nicht, was es ist. Das kann ein Drucker mit ausgeschaltetem SNMP sein, aber auch ein Server mit einem Überwachungsprogramm.
 - **Andere Subnetze:** Router und Firewall müssen den Server dorthin lassen: TCP 631 und 9100, für das Modell älterer Drucker auch UDP 161.
 - **Grenzen:** höchstens 4096 Adressen auf einmal (ein `/20`), nur private Netze und die eigenen Netze des Servers, nur IPv4. Drucker, die tief schlafen oder ausgeschaltet sind, findet die Suche nicht.
@@ -338,7 +338,7 @@ Das Skript nicht von einer Freigabe starten: Als SYSTEM kommt ein Rechner, der n
 
 ## Einstellungen
 
-Die Einstellungen sind in Reiter aufgeteilt: **Allgemein**, **Anmeldung und API** (Admin-Passwort, OpenID Connect, API-Token), **Active Directory**, **HTTPS-Zertifikat**, **Redundanz**, **Datenschutz** sowie **Sicherung und Diagnose**. Die ersten drei der folgenden Punkte stehen unter **Allgemein**.
+Die Einstellungen sind in Reiter aufgeteilt: **Allgemein**, **Anmeldung und API** (Admin-Passwort, OpenID Connect, API-Token), **Active Directory**, **HTTPS-Zertifikat**, **Redundanz**, **Überwachung** (SNMP und E-Mail), **Datenschutz** sowie **Sicherung und Diagnose**. Die ersten drei der folgenden Punkte stehen unter **Allgemein**.
 
 **Adresse des Servers für Clients:** Hostname oder IP, unter der Windows-Rechner und Macs diesen Server erreichen. Sie steht in den Druckeradressen und in den Skripten für Windows und Mac. Leer bedeutet: die Adresse aus dem Browser – bzw. mit Redundanz die gemeinsame Adresse.
 
@@ -503,7 +503,7 @@ Gesendet und geantwortet wird JSON. Im Protokoll steht das Token mit seinem Name
 
 ## Sicherung
 
-Unter **Einstellungen → Sicherung und Diagnose** lädt **Sicherung herunterladen** Drucker (mit ihren AD-Gruppen), Standardwerte, Einstellungen, Active Directory, Datenschutzblatt und Vorlagen als JSON-Datei herunter – ohne Passwörter.
+Unter **Einstellungen → Sicherung und Diagnose** lädt **Sicherung herunterladen** Drucker (mit ihren AD-Gruppen), Standardwerte, Einstellungen, Active Directory, Datenschutzblatt, E-Mail-Einstellungen und Vorlagen als JSON-Datei herunter – ohne Passwörter.
 
 **Sicherung einspielen …** legt fehlende Drucker und Vorlagen an; vorhandene bleiben unverändert. Treiberlose Drucker müssen dabei erreichbar sein, denn Spool Center fragt sie beim Anlegen ab. Active Directory wird übernommen, wenn hier noch keines eingerichtet ist; das Passwort des Dienstkontos trägst du neu ein. Das Ergebnis zeigt, was passiert ist.
 
@@ -516,6 +516,54 @@ Damit die Sicherung einen Ausfall des Servers überlebt, gehört sie auf ein and
 **Neuer Server aus der Sicherung:** `spoolcenter.toml` in den Ordner `config` neben der `docker-compose.yml` legen, `CONFIG_FILE` eintragen, die fehlenden Passwörter ergänzen und starten. Oder leer starten und in der Oberfläche `spoolcenter.json` einspielen.
 
 Für eine vollständige Sicherung (mit Admin-Konto und Protokoll) sicherst du den Ordner `./data` – am besten bei gestopptem Container.
+
+## Druckerdaten und E-Mail
+
+Unter **Einstellungen → Überwachung** legst du fest, wie Spool Center die Drucker per SNMP fragt und ob es E-Mails verschickt.
+
+### Was die Übersicht zeigt
+
+- **Zähler:** wie viele Seiten der Drucker insgesamt gedruckt hat und wie viele davon in den letzten 30 Tagen. Der Verlauf beginnt mit dem ersten Tag, an dem Spool Center den Zähler gelesen hat; bis dahin steht dort die kürzere Zeit.
+- **Seriennummer**, auch über das Suchfeld zu finden.
+- **Reicht für etwa … Seiten:** nur wenn der Drucker sein Material in Seiten zählt. Es ist seine eigene Schätzung. Viele Modelle melden nur Prozent, dann fehlt die Zeile.
+
+Zustand und Füllstände kommen wie bisher per IPP. Seitenzähler, Seriennummer und Restseiten kommen meist per SNMP. Drucker ohne IPP (Port 9100) zeigen jetzt auch Füllstände, wenn sie auf SNMP antworten. Hängt ein Drucker per USB an einem Router, verrät der meist nichts.
+
+### SNMP einrichten
+
+In den meisten Netzen ist nichts zu tun: Eingetragen ist die übliche Community `public`.
+
+1. **Andere Community:** Trag sie unter **Communitys** ein, eine pro Zeile, höchstens fünf. Spool Center probiert sie bei jedem Gerät durch.
+2. **SNMP v3:** **Benutzer hinzufügen**, höchstens fünf. Name, Verfahren und Passwörter müssen genauso im Drucker stehen. Wähle SHA-256 und AES-128, wenn der Drucker es kann; MD5 und DES sind nur für alte Geräte da. Passwörter brauchen mindestens acht Zeichen.
+3. **Speichern**, dann unter **Ausprobieren** die Adresse eines Druckers eintragen und auf **Testen** klicken.
+
+**Ein Drucker mit eigenem Zugang:** Unter **Weitere Aktionen → Bearbeiten …** ganz unten im Feld **SNMP**. Dort lässt sich SNMP für einen einzelnen Drucker auch abschalten.
+
+**SNMP ganz abschalten:** Leere die Liste der Communitys und entferne alle Benutzer.
+
+Eine Community geht unverschlüsselt durchs Netz und ist kaum ein Schutz. Wichtig ist, am Drucker das **Schreiben** per SNMP abzuschalten (oft die Community `private`). Spool Center liest nur.
+
+### E-Mails einrichten
+
+Alles ist aus, bis du es einschaltest.
+
+1. **Bericht über alle Drucker:** täglich, wöchentlich oder am Monatsersten, zur gewählten Uhrzeit (Zeitzone `TZ` in der `.env`).
+2. **Sofort melden, wenn Material knapp wird:** eine E-Mail, sobald ein Füllstand die Grenze erreicht. Die nächste kommt erst, wenn das Material getauscht wurde und wieder knapp wird.
+3. **Störungen sofort melden:** Papierstau, Papier leer, Klappe offen und Ähnliches. Gemeldet wird erst, was bei zwei Abfragen nacheinander da ist, also nach etwa fünf bis zehn Minuten. Ein ausgeschalteter Drucker ist keine Störung.
+4. **Empfänger:** eine Person oder dein Ticketsystem. Sofortmeldungen kommen einzeln je Drucker, so wird jede ein eigenes Ticket.
+5. **Mailserver** eintragen, dann **Speichern und Bericht jetzt senden**.
+
+| Verschlüsselung | Üblicher Port |
+|---|---|
+| STARTTLS | 587 |
+| TLS | 465 |
+| Keine | 25, nur für interne Server ohne Anmeldung |
+
+Ein Passwort schickt Spool Center nur über eine verschlüsselte Verbindung. Kommt eine E-Mail nicht durch, steht der Grund auf dieser Seite, und Spool Center versucht es nach 15 Minuten wieder.
+
+Die E-Mails enthalten Druckername, Standort, Modell, Zustand, Füllstände, Zähler und Seriennummer. Über Druckaufträge und Benutzer steht nichts darin.
+
+**Sicherung und Redundanz:** Die E-Mail-Einstellungen sind in der Sicherung (JSON), das Passwort nicht. SNMP-Zugänge fehlen dort ganz, weil sie selbst Passwörter sind. In der Konfigurationsdatei steht beides nicht. Bei Redundanz gehen alle Angaben verschlüsselt auf den zweiten Server, und nur der aktive Server verschickt E-Mails.
 
 ## Datenschutzblatt
 
@@ -631,8 +679,8 @@ Ist der Partner beim Lösen nicht erreichbar, sagt Spool Center Bescheid. Kommt 
 |---|---|
 | Drucker: Adresse, Treiber, Name, Standort, AD-Gruppen, Freigabe, Standardwerte (Fach, Papier, Duplex, Farbe), angehalten / nimmt keine Aufträge an | Admin-Konto und Passwort – am besten auf beiden Servern dasselbe Passwort |
 | Einstellungen (Adresse für Clients, Dokumentnamen ausblenden, OUs mit Druckergruppen) und Active Directory aus der Weboberfläche (Passwort des Dienstkontos verschlüsselt) | Alle Werte der `.env`, auch ein dort eingetragenes Active Directory |
-| Vorlagen für die Verteilungsskripte (Windows und Mac), Angaben im Datenschutzblatt | Anmeldungen: Nach einem Wechsel meldest du dich neu an |
-| | Druckaufträge, Protokoll, Füllstände (jeder Server fragt die Drucker selbst ab) |
+| Vorlagen für die Verteilungsskripte (Windows und Mac), Angaben im Datenschutzblatt, SNMP und E-Mail | Anmeldungen: Nach einem Wechsel meldest du dich neu an |
+| | Druckaufträge, Protokoll, Füllstände und Seitenzähler (jeder Server fragt die Drucker selbst ab) |
 
 Weicht die Konfiguration des passiven Servers einmal von der des aktiven ab (z. B. nach einem Absturz), merkt er das selbst und repariert sie.
 

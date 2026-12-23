@@ -13,7 +13,7 @@ from app.db import Database
 
 FACTS = {"history": (30, "d"), "log_details": False, "allow": [], "hidden": True, "encrypted_only": True, "https": True,
          "own_certificate": True, "idle_hours": 8, "ad_group": "", "oidc_host": "", "oidc_group": "", "tokens": 0, "printers": 3,
-         "printers_encrypted": 3, "backup": False, "redundancy": False, "updates": True}
+         "printers_encrypted": 3, "backup": False, "redundancy": False, "updates": True, "mails": 0}
 
 
 @pytest.fixture()

@@ -54,6 +54,13 @@ CREATE TABLE IF NOT EXISTS api_tokens (
     expires INTEGER NOT NULL DEFAULT 0,
     last_used INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS pages (
+    name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    day TEXT NOT NULL,
+    total INTEGER NOT NULL,
+    PRIMARY KEY (name, source, day)
+);
 CREATE TABLE IF NOT EXISTS internal (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -187,6 +194,8 @@ class Database:
         # a leftover row under the new name (queue removed outside Spool Center) would block the rename
         self.execute("DELETE FROM queues WHERE name = ? AND name != ?", (new, old))
         self.execute("UPDATE queues SET name = ? WHERE name = ?", (new, old))
+        from . import monitor
+        monitor.rename(self, old, new)
         for t in self.templates():
             printers = t.get("printers") or []
             if old not in printers and t.get("default") != old:
@@ -202,6 +211,8 @@ class Database:
         # Windows and Mac scripts set the (possibly different) printer up anew on the computers
         self.set_internal(f"gone_generation:{name.lower()}", self.queue_generation(name))
         self.execute("DELETE FROM queues WHERE name = ?", (name,))
+        from . import monitor
+        monitor.rename(self, name, None)
 
     def continue_generation(self, name: str) -> None:
         """A queue (new or renamed) under the name of a deleted one: its version counts on from there."""

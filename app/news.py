@@ -9,6 +9,19 @@ from __future__ import annotations
 from typing import Any
 
 NEWS: list[dict[str, Any]] = [
+    {"version": "0.24",
+     "todo": {"en": [], "de": []},
+     "items": {
+         "en": ["The overview shows page counter and serial number, and with some printers how many pages are left. For this, "
+                "Spool Center asks the printers by SNMP (read only, community public).",
+                "Settings → Monitoring: other SNMP communities and SNMP v3, and e-mails about the printers – as a report, or at "
+                "once when supplies run low or there is a fault. E-mail is off until you switch it on.",
+                "“Toner empty” no longer stays after changing the toner."],
+         "de": ["Die Übersicht zeigt Seitenzähler und Seriennummer, bei manchen Druckern auch die Restseiten. Dafür fragt Spool "
+                "Center die Drucker per SNMP (nur lesend, Community public).",
+                "Einstellungen → Überwachung: andere SNMP-Communitys und SNMP v3, dazu E-Mails über die Drucker – als Bericht oder "
+                "sofort, wenn Material knapp wird oder etwas klemmt. E-Mail ist aus, bis du sie einschaltest.",
+                "„Toner leer“ bleibt nach dem Tonerwechsel nicht mehr stehen."]}},
     {"version": "0.23",
      "todo": {"en": [], "de": []},
      "items": {
