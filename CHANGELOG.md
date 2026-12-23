@@ -6,6 +6,8 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+## 0.23.0 – 2026-12-23
+
 - **Data protection sheet** (Settings → Data protection): an entry for the record of processing activities (Art. 30 GDPR),
   filled in from the present settings – what is stored, for how long, who can sign in, what is encrypted. Complete or
   correct it, then print it or save it as a PDF for the management or the data protection officer. Entries that have
