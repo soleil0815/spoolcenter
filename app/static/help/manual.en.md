@@ -321,7 +321,7 @@ Do not start the script from a share: running as SYSTEM, a computer that is only
 
 ## Settings
 
-The settings are divided into tabs: **General**, **Sign-in and API** (admin password, OpenID Connect, API tokens), **Active Directory**, **HTTPS certificate**, **Redundancy** and **Backup and diagnostics**. The first three of the following points are under **General**.
+The settings are divided into tabs: **General**, **Sign-in and API** (admin password, OpenID Connect, API tokens), **Active Directory**, **HTTPS certificate**, **Redundancy**, **Data protection** and **Backup and diagnostics**. The first three of the following points are under **General**.
 
 **Server address for clients:** host name or IP under which Windows computers and Macs reach this server. It is used in the printer addresses and in the Windows and Mac scripts. Empty means: the address from the browser – or, with redundancy, the shared address.
 
@@ -486,11 +486,11 @@ Requests and answers are JSON. The log shows the token with its name (`token:NAM
 
 ## Backup
 
-Under **Settings → Backup and diagnostics**, **Download backup** saves printers (with their AD groups), defaults, settings, Active Directory and templates as a JSON file – without passwords.
+Under **Settings → Backup and diagnostics**, **Download backup** saves printers (with their AD groups), defaults, settings, Active Directory, data protection sheet and templates as a JSON file – without passwords.
 
 **Restore backup …** creates missing printers and templates; existing ones stay unchanged. Driverless printers must be reachable, because Spool Center queries them when creating them. Active Directory is restored if none is set up here yet; you enter the password of the service account again. The result shows what happened.
 
-**Download as configuration file** gives you the same setup as `spoolcenter.toml`. With it, an empty server sets itself up when it starts (see *Setting up from a file*). Passwords, keys and certificates are not included; what is missing is written at the top of the file. Templates of Deployment are only in the JSON backup.
+**Download as configuration file** gives you the same setup as `spoolcenter.toml`. With it, an empty server sets itself up when it starts (see *Setting up from a file*). Passwords, keys and certificates are not included; what is missing is written at the top of the file. Templates of Deployment and the data protection sheet are only in the JSON backup.
 
 **Save automatically:** switched on, Spool Center writes both – `spoolcenter.json` and `spoolcenter.toml` – to the folder `data/backup` on the server shortly after every change, and also keeps the last 20 versions with the date in their names. Whether it works is shown right below the switch.
 
@@ -499,6 +499,22 @@ For the backup to survive a failure of the server, it belongs on another device.
 **A new server from the backup:** put `spoolcenter.toml` into the folder `config` next to `docker-compose.yml`, enter `CONFIG_FILE`, add the missing passwords and start. Or start empty and restore `spoolcenter.json` in the web interface.
 
 For a complete backup (with admin account and log), back up the folder `./data` – preferably with the container stopped.
+
+## Data protection sheet
+
+Under **Settings → Data protection** there is a sheet for your management or the data protection officer: an entry for the record of processing activities under Art. 30 GDPR. What Spool Center knows itself is already filled in.
+
+1. **Please fill in:** these fields still need something only you know, e.g. name and address of the organisation.
+2. **Automatic:** these texts come from the present settings, e.g. time limits for deletion, encryption and who may sign in. When the settings change, the text changes too. If something does not fit, simply write over it.
+3. **Save and print** opens the browser's print dialog. There you can also choose **Save as PDF**. Empty fields get lines to fill in by hand, and there is room for signatures at the bottom.
+
+**Checking it later:** if something has changed since you last saved, the field says **changed since last saved**. If you have a text of your own there, you see below it what applies according to the present settings. **Use the automatic text** discards yours. With **Save** you confirm the present state.
+
+**Points somebody might ask about** lists what may be noticed in a review, e.g. connections without encryption. This box is not printed.
+
+The **legal basis** is only a suggestion. The sheet helps with filling in and does not replace legal advice. What printers store themselves and how long Docker or Podman keeps the container log is something Spool Center cannot know – that belongs under **Further measures on site**.
+
+What you enter is part of the backup (JSON) and, with redundancy, is copied to the second server. It is not in the configuration file or the diagnostic package.
 
 ## Diagnostics
 
@@ -598,7 +614,7 @@ If the partner cannot be reached when you remove the pairing, Spool Center tells
 |---|---|
 | Printers: address, driver, name, location, AD groups, sharing, defaults (tray, paper, duplex, colour), paused / not accepting jobs | Admin account and password – best use the same password on both servers |
 | Settings (address for clients, hide document names, OUs with printer groups) and Active Directory from the web interface (service account password encrypted) | All values of `.env`, also an Active Directory set there |
-| Templates for the deployment scripts (Windows and Mac) | Sign-ins: after a switch you sign in again |
+| Templates for the deployment scripts (Windows and Mac), entries of the data protection sheet | Sign-ins: after a switch you sign in again |
 | | Print jobs, log, supply levels (each server queries the printers itself) |
 
 If the passive server's configuration ever differs from the active one's (e.g. after a crash), it notices by itself and repairs it.

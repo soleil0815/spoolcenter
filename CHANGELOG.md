@@ -6,6 +6,14 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- **Data protection sheet** (Settings → Data protection): an entry for the record of processing activities (Art. 30 GDPR),
+  filled in from the present settings – what is stored, for how long, who can sign in, what is encrypted. Complete or
+  correct it, then print it or save it as a PDF for the management or the data protection officer. Entries that have
+  changed since the last time are marked. Part of the backup and copied to the second server with redundancy.
+- **Fixed: names in the container log.** CUPS wrote user, computer and document name of every print job to the container log
+  (`docker logs`), even with document names hidden and longer than `JOB_HISTORY`. It no longer does; the log in the web
+  interface is unchanged. Older lines go when the container is recreated by the update, unless logs are collected elsewhere.
+
 ## 0.22.0 – 2026-12-22
 
 - **Configuration file: only the address of a printer** (`address = "192.0.2.10"`). Spool Center asks the printer itself

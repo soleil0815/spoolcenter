@@ -321,7 +321,7 @@ Das Skript nicht von einer Freigabe starten: Als SYSTEM kommt ein Rechner, der n
 
 ## Einstellungen
 
-Die Einstellungen sind in Reiter aufgeteilt: **Allgemein**, **Anmeldung und API** (Admin-Passwort, OpenID Connect, API-Token), **Active Directory**, **HTTPS-Zertifikat**, **Redundanz** sowie **Sicherung und Diagnose**. Die ersten drei der folgenden Punkte stehen unter **Allgemein**.
+Die Einstellungen sind in Reiter aufgeteilt: **Allgemein**, **Anmeldung und API** (Admin-Passwort, OpenID Connect, API-Token), **Active Directory**, **HTTPS-Zertifikat**, **Redundanz**, **Datenschutz** sowie **Sicherung und Diagnose**. Die ersten drei der folgenden Punkte stehen unter **Allgemein**.
 
 **Adresse des Servers für Clients:** Hostname oder IP, unter der Windows-Rechner und Macs diesen Server erreichen. Sie steht in den Druckeradressen und in den Skripten für Windows und Mac. Leer bedeutet: die Adresse aus dem Browser – bzw. mit Redundanz die gemeinsame Adresse.
 
@@ -486,11 +486,11 @@ Gesendet und geantwortet wird JSON. Im Protokoll steht das Token mit seinem Name
 
 ## Sicherung
 
-Unter **Einstellungen → Sicherung und Diagnose** lädt **Sicherung herunterladen** Drucker (mit ihren AD-Gruppen), Standardwerte, Einstellungen, Active Directory und Vorlagen als JSON-Datei herunter – ohne Passwörter.
+Unter **Einstellungen → Sicherung und Diagnose** lädt **Sicherung herunterladen** Drucker (mit ihren AD-Gruppen), Standardwerte, Einstellungen, Active Directory, Datenschutzblatt und Vorlagen als JSON-Datei herunter – ohne Passwörter.
 
 **Sicherung einspielen …** legt fehlende Drucker und Vorlagen an; vorhandene bleiben unverändert. Treiberlose Drucker müssen dabei erreichbar sein, denn Spool Center fragt sie beim Anlegen ab. Active Directory wird übernommen, wenn hier noch keines eingerichtet ist; das Passwort des Dienstkontos trägst du neu ein. Das Ergebnis zeigt, was passiert ist.
 
-**Als Konfigurationsdatei herunterladen** liefert dieselbe Einrichtung als `spoolcenter.toml`. Damit richtet sich ein leerer Server beim Start selbst ein (siehe *Einrichtung aus einer Datei*). Passwörter, Schlüssel und Zertifikate sind nicht drin; was fehlt, steht oben in der Datei. Vorlagen der Verteilung gibt es nur in der JSON-Sicherung.
+**Als Konfigurationsdatei herunterladen** liefert dieselbe Einrichtung als `spoolcenter.toml`. Damit richtet sich ein leerer Server beim Start selbst ein (siehe *Einrichtung aus einer Datei*). Passwörter, Schlüssel und Zertifikate sind nicht drin; was fehlt, steht oben in der Datei. Vorlagen der Verteilung und das Datenschutzblatt gibt es nur in der JSON-Sicherung.
 
 **Automatisch sichern:** Eingeschaltet schreibt Spool Center beides – `spoolcenter.json` und `spoolcenter.toml` – kurz nach jeder Änderung in den Ordner `data/backup` auf dem Server und behält zusätzlich die letzten 20 Stände mit Datum im Namen. Ob es klappt, steht gleich unter dem Schalter.
 
@@ -499,6 +499,22 @@ Damit die Sicherung einen Ausfall des Servers überlebt, gehört sie auf ein and
 **Neuer Server aus der Sicherung:** `spoolcenter.toml` in den Ordner `config` neben der `docker-compose.yml` legen, `CONFIG_FILE` eintragen, die fehlenden Passwörter ergänzen und starten. Oder leer starten und in der Oberfläche `spoolcenter.json` einspielen.
 
 Für eine vollständige Sicherung (mit Admin-Konto und Protokoll) sicherst du den Ordner `./data` – am besten bei gestopptem Container.
+
+## Datenschutzblatt
+
+Unter **Einstellungen → Datenschutz** gibt es ein Blatt für deine Leitung oder die datenschutzbeauftragte Person: einen Eintrag für das Verzeichnis von Verarbeitungstätigkeiten nach Art. 30 DSGVO. Was Spool Center selbst weiß, steht schon drin.
+
+1. **Bitte ausfüllen:** Bei diesen Feldern fehlt noch etwas, das nur du weißt, z. B. Name und Anschrift der Einrichtung.
+2. **Automatisch:** Diese Texte kommen aus den jetzigen Einstellungen, z. B. Löschfristen, Verschlüsselung und wer sich anmelden darf. Ändern sich die Einstellungen, ändert sich der Text mit. Passt etwas nicht, überschreib ihn einfach.
+3. **Speichern und drucken** öffnet den Druckdialog des Browsers. Dort kannst du auch **Als PDF speichern** wählen. Leere Felder bekommen Linien zum Ausfüllen von Hand, unten ist Platz für Unterschriften.
+
+**Später abgleichen:** Hat sich seit dem letzten Speichern etwas geändert, steht am Feld **seit dem Speichern geändert**. Hast du dort einen eigenen Text, siehst du darunter, was nach den jetzigen Einstellungen gilt. **Automatischen Text nehmen** verwirft deinen Text. Mit **Speichern** bestätigst du den jetzigen Stand.
+
+Unter **Danach könnte jemand fragen** steht, was bei einer Prüfung auffallen kann, z. B. unverschlüsselte Verbindungen. Dieser Kasten wird nicht mitgedruckt.
+
+Die **Rechtsgrundlage** ist nur ein Vorschlag. Das Blatt hilft beim Ausfüllen und ersetzt keine Rechtsberatung. Was Drucker selbst speichern und wie lange Docker oder Podman das Container-Protokoll aufhebt, kann Spool Center nicht wissen – das gehört unter **Weitere Maßnahmen vor Ort**.
+
+Deine Angaben sind in der Sicherung (JSON) enthalten und gehen bei Redundanz mit auf den zweiten Server. In der Konfigurationsdatei und im Diagnosepaket stehen sie nicht.
 
 ## Diagnose
 
@@ -598,7 +614,7 @@ Ist der Partner beim Lösen nicht erreichbar, sagt Spool Center Bescheid. Kommt 
 |---|---|
 | Drucker: Adresse, Treiber, Name, Standort, AD-Gruppen, Freigabe, Standardwerte (Fach, Papier, Duplex, Farbe), angehalten / nimmt keine Aufträge an | Admin-Konto und Passwort – am besten auf beiden Servern dasselbe Passwort |
 | Einstellungen (Adresse für Clients, Dokumentnamen ausblenden, OUs mit Druckergruppen) und Active Directory aus der Weboberfläche (Passwort des Dienstkontos verschlüsselt) | Alle Werte der `.env`, auch ein dort eingetragenes Active Directory |
-| Vorlagen für die Verteilungsskripte (Windows und Mac) | Anmeldungen: Nach einem Wechsel meldest du dich neu an |
+| Vorlagen für die Verteilungsskripte (Windows und Mac), Angaben im Datenschutzblatt | Anmeldungen: Nach einem Wechsel meldest du dich neu an |
 | | Druckaufträge, Protokoll, Füllstände (jeder Server fragt die Drucker selbst ab) |
 
 Weicht die Konfiguration des passiven Servers einmal von der des aktiven ab (z. B. nach einem Absturz), merkt er das selbst und repariert sie.

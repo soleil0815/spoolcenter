@@ -179,7 +179,12 @@ if ("lpadmin -p" not in mac or "'SpoolCenter-ci-hp'" not in mac or "/printers/ci
 secure = call("POST", "/api/script", {"title": "CI", "printers": ["ci-hp"], "tls": True})
 if "https://" not in secure["machine"] or "https://" in script["machine"]:
     sys.exit("FAIL: Windows script with/without IPPS")
+sheet = call("GET", "/api/privacy")
+assert "30" in next(f["auto"] for f in sheet["fields"] if f["key"] == "retention") and not sheet["updated"]
+sheet = call("PUT", "/api/privacy", {"values": {"controller": "Example Ltd"}, "seen": {f["key"]: f["digest"] for f in sheet["fields"]}})
+assert sheet["updated"] and not any(f["changed"] for f in sheet["fields"])
 backup = call("GET", "/api/backup")
+assert backup["privacy"]["values"] == {"controller": "Example Ltd"}
 call("DELETE", "/api/printers/ci-hp")
 report = call("POST", "/api/restore", backup)["report"]
 if not any(r["name"] == "ci-hp" and r["ok"] for r in report):

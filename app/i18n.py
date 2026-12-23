@@ -30,6 +30,8 @@ MESSAGES: dict[str, tuple[str, str]] = {
     "password_current_wrong": ("The current password is not correct.", "Das aktuelle Passwort stimmt nicht."),
     "password_ad": ("Passwords of AD accounts are changed in Active Directory.",
                     "Das Passwort von AD-Konten wird im Active Directory geändert."),
+    "privacy_too_long": ("One of the texts is too long (at most {n} characters).",
+                         "Einer der Texte ist zu lang (höchstens {n} Zeichen)."),
     # --- CUPS / queues ---
     "cups_unreachable": ("CUPS is not reachable: {detail}", "CUPS ist nicht erreichbar: {detail}"),
     "cups_error": ("CUPS refused: {detail}", "CUPS hat abgelehnt: {detail}"),
