@@ -71,6 +71,14 @@ $Printed = @(Select-String $Requests -Pattern DOCUMENT).Count
 for ($i = 0; $i -lt 60 -and @(Select-String $Requests -Pattern DOCUMENT).Count -le $Printed; $i++) { Start-Sleep 1 }
 Assert 'and prints' (@(Select-String $Requests -Pattern DOCUMENT).Count -gt $Printed)
 
+Set-ItemProperty $Policy PrintPort 631 -Type DWord
+Set-ItemProperty $Policy Encrypted 0 -Type DWord
+schtasks.exe /Run /TN '\Spool Center\Printers'
+Run 'two runs at the same time, the address has changed'
+for ($i = 0; $i -lt 60 -and (Get-ScheduledTask -TaskPath '\Spool Center\' -TaskName Printers).State -eq 'Running'; $i++) { Start-Sleep 1 }
+Get-Content $Log -Tail 14
+Assert 'one printer, both without an error' (@((Names) -eq $Name).Count -eq 1 -and @(Devices).Count -eq 1 -and $Out -match 'errors: 0' -and -not (@(Get-Content $Log -Tail 14) -match 'ERROR'))
+
 Remove-Item "$Policy\Printers" -Recurse
 Run 'removed from the policy'
 function State { "  printers: $((Names) -join '; ')"; "  devices: $(@(Devices | ForEach-Object InstanceId) -join '; ')"; "  registry: $(@(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers', 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports' | ForEach-Object PSChildName) -join '; ')" }

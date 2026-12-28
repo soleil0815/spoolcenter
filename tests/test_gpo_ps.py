@@ -538,6 +538,17 @@ def test_a_repair_that_does_not_help_is_not_repeated_the_same_day(tmp_path):
     assert "NEW: Labor" in st["out"], st["out"]
 
 
+def test_a_second_run_waits_for_the_first_but_not_forever(tmp_path):
+    from datetime import datetime, timedelta
+    state = "HKLM:\\SOFTWARE\\SpoolCenter\\Agent"
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    for minutes in (1, 30):                      # still running (the stand-in does not really wait), broken off
+        pc.state["reg"].setdefault(state, {})["Running"] = (datetime.now() - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
+        st = pc.run()
+        assert st["code"] == 0 and st["reg"][state]["Running"] == "", st["out"]
+
+
 def test_windows_without_ipp_addresses_says_so(tmp_path):
     pc = Pc(tmp_path)
     pc.policy(listed={"lab": ""})

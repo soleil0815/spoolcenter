@@ -349,6 +349,18 @@ if (-not $Check) {{
 
 # --- what this computer should have -------------------------------------------------------------------
 if (-not (Test-Path -Path $Key) -and -not $Check) {{ New-Item -Path $Key -Force | Out-Null }}
+# Only one run at a time: the scheduled task and a run started by Group Policy can meet, and both would add
+# and remove the same printers. The second one waits; a run that broke off counts for ten minutes at most.
+if (-not $Check) {{
+    foreach ($Try in 1..120) {{
+        $Since = "$(Get-Value $StateKey 'Running')"
+        if (-not $Since -or $Since -lt ('{{0:yyyy-MM-dd HH:mm:ss}}' -f (Get-Date).AddMinutes(-10))) {{ break }}
+        Start-Sleep -Seconds 5
+    }}
+    if (-not (Test-Path -Path $StateKey)) {{ New-Item -Path $StateKey -Force | Out-Null }}
+    New-ItemProperty -Path $StateKey -Name Running -Value ('{{0:yyyy-MM-dd HH:mm:ss}}' -f (Get-Date)) -PropertyType String -Force | Out-Null
+}}
+
 $Managed = @{{}}
 foreach ($Sub in @(Get-ChildItem -Path $Key -ErrorAction SilentlyContinue)) {{
     $Managed[$Sub.PSChildName] = @{{ Entry = "$(Get-Value $Sub.PSPath 'Entry')"; Queue = "$(Get-Value $Sub.PSPath 'Queue')" }}
@@ -556,7 +568,10 @@ foreach ($OldName in @($Managed.Keys | Sort-Object)) {{
     }}
 }}
 
-if (-not $Check) {{ Write-Log "{t["done"]}" }}
+if (-not $Check) {{
+    New-ItemProperty -Path $StateKey -Name Running -Value '' -PropertyType String -Force | Out-Null
+    Write-Log "{t["done"]}"
+}}
 if ($Errors -gt 0) {{ exit 1 }} else {{ exit 0 }}
 """
 

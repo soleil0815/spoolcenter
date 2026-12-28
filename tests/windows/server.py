@@ -84,6 +84,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     secure = ThreadingHTTPServer(("0.0.0.0", 632), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(HERE / "crt.pem", HERE / "key.pem")
     secure.socket = context.wrap_socket(secure.socket, server_side=True)
     threading.Thread(target=secure.serve_forever, daemon=True).start()

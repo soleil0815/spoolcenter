@@ -11,6 +11,7 @@ added by the patch-day workflow.
 - **Fixed: a printer could not be set up again** ("already exists", `0x80070010`), although it was nowhere to be seen – after
   removing or renewing a printer that had been used. Windows kept its port and pairing. The agent and the Windows script now
   restart the print spooler right before they remove a printer, and clear what earlier removals left behind.
+- Two runs of the agent at the same time (scheduled task and Group Policy) no longer get in each other's way.
 - **Fixed: with an empty printer list in the policy the agent stopped** and did not remove its printers.
 - The agent's log shows the error code and the Windows version, and says so when a Windows is too old (Server 2019 and older).
 - The agent is now tested on real Windows Server 2022 and 2025 with every change.
