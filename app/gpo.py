@@ -273,7 +273,7 @@ function Remove-Tasks {{
 
 # --- policy -------------------------------------------------------------------------------------------
 # The list of printers (queue name -> AD groups) is read with reg.exe: value names of a key without
-# reflection, also in Constrained Language Mode
+# .NET tricks, also in Constrained Language Mode
 function Read-PolicyList {{
     $Out = @{{}}
     # a program that writes an error ends the script in Windows PowerShell 5.1, even with 2>$null
