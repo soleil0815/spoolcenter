@@ -73,11 +73,13 @@ Assert 'and prints' (@(Select-String $Requests -Pattern DOCUMENT).Count -gt $Pri
 
 Set-ItemProperty $Policy PrintPort 631 -Type DWord
 Set-ItemProperty $Policy Encrypted 0 -Type DWord
+$Before = @(Get-Content $Log).Count
 schtasks.exe /Run /TN '\Spool Center\Printers'
 Run 'two runs at the same time, the address has changed'
-for ($i = 0; $i -lt 60 -and (Get-ScheduledTask -TaskPath '\Spool Center\' -TaskName Printers).State -eq 'Running'; $i++) { Start-Sleep 1 }
-Get-Content $Log -Tail 14
-Assert 'one printer, both without an error' (@((Names) -eq $Name).Count -eq 1 -and @(Devices).Count -eq 1 -and $Out -match 'errors: 0' -and -not (@(Get-Content $Log -Tail 14) -match 'ERROR'))
+for ($i = 0; $i -lt 90 -and @((Get-Content $Log | Select-Object -Skip $Before) -match 'Done, errors').Count -lt 2; $i++) { Start-Sleep 1 }
+$Lines = @(Get-Content $Log | Select-Object -Skip $Before); $Lines
+Assert 'both ran through without an error' (@($Lines -match 'Done, errors: 0').Count -eq 2)
+Assert 'one of them renewed the printer, there is one' (@($Lines -cmatch '  NEW: ').Count -eq 1 -and @((Names) -eq $Name).Count -eq 1 -and @(Devices).Count -eq 1)
 
 Remove-Item "$Policy\Printers" -Recurse
 Run 'removed from the policy'
