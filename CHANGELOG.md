@@ -1,10 +1,12 @@
 # Changelog
 
-All notable changes to Spool Center. The release workflow turns the section
-"Unreleased" into the next version; security updates (`<version>-s<n>`) are
-added by the patch-day workflow.
+All notable changes to Spool Center. Security updates (`<version>-s<n>`: same
+program, newer packages) are listed on the
+[release page](https://github.com/soleil0815/spoolcenter/releases).
 
 ## Unreleased
+
+## 0.24.1 – 2026-12-28
 
 - **Group Policy agent (version 5): printers on Windows Server 2022 and Windows 10.** There Windows gives a new printer its own
   name first; the agent did not recognise it and reported an error. Replace `spoolcenter-agent.ps1` in the share.

@@ -208,7 +208,7 @@ New versions are published by hand (release workflow). Once a month, on **patch 
 the image of the newest release is rebuilt with the latest Debian and Python packages, tested and published as
 `<version>-s<n>` – only if something actually changed. The published image is scanned for known
 vulnerabilities every day; a HIGH/CRITICAL vulnerability with a fix starts this security update right away instead
-of waiting for patch day (if the fix is not available yet, nothing is published and the next day tries again). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+of waiting for patch day (if the fix is not available yet, nothing is published and the next day tries again). Security updates are listed on the [release page](https://github.com/soleil0815/spoolcenter/releases).
 
 ### Requirements
 
