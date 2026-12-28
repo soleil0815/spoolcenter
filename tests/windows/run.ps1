@@ -13,6 +13,7 @@ function Run([string]$What) {
     Write-Host "--- $What"
     $script:Out = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $Agent 2>&1 | Out-String
     Write-Host $script:Out
+    Write-Host "  address: $(Address)"
 }
 "Windows $([Environment]::OSVersion.Version), driver at the start: $(@(Get-CimInstance Win32_PrinterDriver | Where-Object Name -like 'Microsoft IPP Class*').Count)"
 $Start = Get-Date

@@ -25,9 +25,19 @@ function Reset-Spooler {
     Restart-Service -Name Spooler -Force -WarningAction SilentlyContinue
 }
 function Get-IppDevice { return @(Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'SWD\IPP\*' }) }
+# UUID of the IPP device behind the port of a queue ('' for other ports). The container is not enough: a queue
+# the agent put on the port itself has one of its own.
+function Get-QueueUuid($Queue) {
+    if ("$($Queue.PortName)" -notlike 'WSD-*') { return '' }
+    $Path = Join-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports' $Queue.PortName
+    return "$((Get-ItemProperty -LiteralPath $Path -Name 'Printer UUID' -ErrorAction SilentlyContinue).'Printer UUID')"
+}
 function Remove-SpoolPrinter([string]$Name, [string]$Url) {
     $Ids = @()
     $Containers = @()
+    $Own = ''
+    foreach ($q in @(Get-CimInstance -ClassName Win32_Printer | Where-Object { $_.Name -eq $Name })) { $Own = Get-QueueUuid $q }
+    $Own = if ($Own) { "SWD\IPP\$Own" } else { '' }
     foreach ($d in @(Get-PnpDevice -Class PrintQueue -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -eq $Name })) {
         $Ids += $d.InstanceId
         $c = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_ContainerId -ErrorAction SilentlyContinue).Data
@@ -41,7 +51,7 @@ function Remove-SpoolPrinter([string]$Name, [string]$Url) {
         foreach ($Try in 1..15) {
             Start-Sleep -Seconds 1
             $Still = @(Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'SWD\IPP\*' -or $Ids -contains $_.InstanceId } | Where-Object {
-                $Containers -contains "$((Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_ContainerId -ErrorAction SilentlyContinue).Data)" })
+                $_.InstanceId -eq $Own -or $Containers -contains "$((Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_ContainerId -ErrorAction SilentlyContinue).Data)" })
             if ($Still.Count -eq 0) { break }
         }
     }
@@ -51,10 +61,14 @@ function Remove-SpoolPrinter([string]$Name, [string]$Url) {
         $c = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_ContainerId -ErrorAction SilentlyContinue).Data
         if ($c) { $Busy += "$c" }
     }
+    foreach ($q in @(Get-CimInstance -ClassName Win32_Printer | Where-Object { $_.Name -ne $Name })) {
+        $u = Get-QueueUuid $q
+        if ($u) { $Busy += "SWD\IPP\$u" }
+    }
     foreach ($d in @(Get-IppDevice)) {
         $c = "$((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_ContainerId -ErrorAction SilentlyContinue).Data)"
-        if ($c -and $Busy -contains $c) { continue }
-        $Match = $c -and $Containers -contains $c
+        if (($c -and $Busy -contains $c) -or $Busy -contains $d.InstanceId) { continue }
+        $Match = $d.InstanceId -eq $Own -or ($c -and $Containers -contains $c)
         if (-not $Match -and $Url) {
             foreach ($p in @(Get-PnpDeviceProperty -InstanceId $d.InstanceId -ErrorAction SilentlyContinue)) {
                 if (@($p.Data) -contains $Url) { $Match = $true }
@@ -129,6 +143,9 @@ function Find-SelfNamed([string]$Name, [string]$Url) {
             if (@($p.Data) -contains $Url) { $Hit = $true }
         }
         if (-not $Hit) { continue }
+        foreach ($q in @(Get-CimInstance -ClassName Win32_Printer)) {
+            if ($q.Name -ne $Name -and "SWD\IPP\$(Get-QueueUuid $q)" -eq $d.InstanceId) { return "$($q.Name)" }
+        }
         $c = "$((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_ContainerId -ErrorAction SilentlyContinue).Data)"
         foreach ($q in @(Get-PnpDevice -Class PrintQueue -ErrorAction SilentlyContinue)) {
             if ($q.FriendlyName -eq $Name) { continue }
