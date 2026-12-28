@@ -211,8 +211,8 @@ selbst, und über den Server wird nichts übertragen.
 Neue Versionen werden von Hand veröffentlicht (Release-Workflow). Einmal im Monat, am **Patchday** (zweiter
 Dienstag), wird das Image des neuesten Releases mit den aktuellen Debian- und Python-Paketen neu gebaut,
 getestet und als `<version>-s<n>` veröffentlicht – nur wenn sich tatsächlich etwas geändert hat. Das
-veröffentlichte Image wird täglich auf bekannte Schwachstellen geprüft. Änderungen stehen in
-[CHANGELOG.md](CHANGELOG.md).
+veröffentlichte Image wird täglich auf bekannte Schwachstellen geprüft. Sicherheitsupdates stehen auf der
+[Release-Seite](https://github.com/soleil0815/spoolcenter/releases).
 
 ### Voraussetzungen
 

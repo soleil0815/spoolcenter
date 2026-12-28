@@ -676,8 +676,8 @@ def test_zone_ids_and_trailing_newlines_are_refused():
 def test_release_pushes_the_tag_before_the_images():
     for wf in (".github/workflows/ci.yml", ".github/workflows/security-update.yml"):
         text = _read(wf)
-        assert "git push --atomic origin" in text
-        assert text.index("git push --atomic origin") < text.index("sh .github/scripts/publish.sh"), wf
+        assert "git push origin" in text
+        assert text.index("git push origin") < text.index("sh .github/scripts/publish.sh"), wf
 
 
 def test_bonjour_host_warns_about_root_on_the_host_bus():

@@ -5,8 +5,9 @@
 #   Nothing is published.
 # Release – by hand only: Actions → CI → Run workflow on main, "release" = patch / minor / major. The version
 #   is the highest release tag + 1 (first release: 0.2.0). Same checks, Trivy findings stop the release, then
-#   the tested images are published as <version>, <major>.<minor> and latest, CHANGELOG.md "Unreleased" becomes
-#   the new version on main, tag v<version> and a GitHub release are created.
+#   the tested images are published as <version>, <major>.<minor> and latest, and
+#   tag v<version> and a GitHub release are created. main is not written to (it only takes pull requests): the
+#   CHANGELOG.md section "## <version> – <date>" has to be there before, see .github/scripts/changelog.sh.
 # Security updates on patch day: security-update.yml. Daily scan of the published image: image-scan.yml.
 #
 # Security of this workflow: actions pinned to commit SHAs, no permissions by default and only what each job
@@ -88,6 +89,9 @@ jobs:
           if git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
             echo "::error title=Release::tag v${version} exists already"; exit 1
           fi
+          # main only takes pull requests: the changelog section of the version comes with one, not from here
+          sh .github/scripts/changelog.sh notes "$version" > /dev/null || {
+            echo "::error title=Release::CHANGELOG.md has no section \"## ${version} – <date>\" – add it with a pull request"; exit 1; }
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "minor=${version%.*}" >> "$GITHUB_OUTPUT"
           echo "::notice title=Release::publishing ${version}"
@@ -188,7 +192,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write   # changelog commit on main, tag, release page
+      contents: write   # tag, release page
       packages: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
@@ -207,30 +211,27 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Tag first, images after: if main moved meanwhile or the tag exists, the push fails and nothing is
-      # published (before, the images were already out under a version that then got no tag).
-      - name: Changelog and tag
+      # Tag first, images after: if the tag exists, the push fails and nothing is published (before, the
+      # images were already out under a version that then got no tag).
+      - name: Notes and tag
         run: |
           set -eu
           notes="${RUNNER_TEMP}/notes.md"
-          sh .github/scripts/changelog.sh notes > "$notes"
-          [ -s "$notes" ] || echo "- Maintenance release." > "$notes"
+          sh .github/scripts/changelog.sh notes "$VERSION" > "$notes"
           # A re-run after a failed image push: the tag of this very build is already there – go on
           if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null 2>&1; then
             git fetch -q origin "refs/tags/v${VERSION}:refs/tags/v${VERSION}"
-            if [ "$(git rev-parse "v${VERSION}^{commit}^")" = "$(git rev-parse HEAD)" ]; then
+            if [ "$(git rev-parse "v${VERSION}^{commit}")" = "$(git rev-parse HEAD)" ]; then
               echo "::notice title=Release::tag v${VERSION} was pushed by an earlier attempt – publishing its images"
               exit 0
             fi
             echo "::error title=Release::tag v${VERSION} exists for another commit – nothing is published"
             exit 1
           fi
-          sh .github/scripts/changelog.sh release "$VERSION" "$(date -u +%F)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -q -am "Release ${VERSION}"
           git tag -a "v${VERSION}" -m "Spool Center ${VERSION}"
-          git push --atomic origin "HEAD:refs/heads/main" "refs/tags/v${VERSION}"
+          git push origin "refs/tags/v${VERSION}"
       - name: Push the tested images
         run: sh .github/scripts/publish.sh "$IMAGE" "${RUNNER_TEMP}/images" "$VERSION" "$VERSION" "$MINOR" latest
       - name: Release page
