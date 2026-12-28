@@ -183,7 +183,12 @@ $LogDir = Join-Path $env:SystemRoot 'Logs\\SpoolCenter'
 $Log = Join-Path $LogDir '{t["log"]}'
 function Write-Log([string]$Text) {{
     $Line = '{{0:yyyy-MM-dd HH:mm:ss}}  {{1}}' -f (Get-Date), $Text
-    if (-not $Check -and -not $UserDefault) {{ Add-Content -Path $Log -Value $Line -Encoding UTF8 }}
+    if (-not $Check -and -not $UserDefault) {{
+        # a second run may be writing just now; the log is no reason to stop
+        foreach ($Try in 1..10) {{
+            try {{ Add-Content -Path $Log -Value $Line -Encoding UTF8; break }} catch {{ Start-Sleep -Milliseconds 200 }}
+        }}
+    }}
     Write-Output $Line
 }}
 
