@@ -9,6 +9,9 @@ program, newer packages) are listed on the
 - **Group Policy agent (version 6):** on Windows Server 2022 a printer was not recognised if its queue name was already taken,
   e.g. by a printer added by hand: Windows then calls it "name (Copy 1)". The agent now recognises its printers by their address
   only and gives them the right name. Slow computers get more time after a repair.
+- If Windows does not manage to install the queue of an IPP printer (seen on one Server 2022: device and port were there, but
+  no printer), the agent puts the queue on that port itself.
+- The log says so when the agent waits for another run.
 
 ## 0.24.1 – 2026-12-28
 

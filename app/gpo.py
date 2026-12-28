@@ -85,6 +85,7 @@ TEXT = {
         "only_encrypted": "Spool Center only accepts encrypted printing: using https://",
         "later": "WAITING: $Name - renewing it did not work today, next attempt tomorrow",
         "too_old": "This Windows cannot set up printers by their IPP address (Windows Server 2019 and older): see the manual, Windows servers",
+        "waiting": "Another run of the agent is active or broke off: waiting, ten minutes at most",
         "not_created": "Windows did not create the printer",
         "done": "Done, errors: $Errors",
         "default_set": "Default printer: $Name",
@@ -146,6 +147,7 @@ TEXT = {
         "only_encrypted": "Spool Center nimmt nur verschluesselte Druckauftraege an: nehme https://",
         "later": "WARTET: $Name - das Erneuern hat heute nicht geklappt, naechster Versuch morgen",
         "too_old": "Dieses Windows kann keine Drucker ueber ihre IPP-Adresse einrichten (Windows Server 2019 und aelter): siehe Handbuch, Windows-Server",
+        "waiting": "Ein anderer Lauf des Agenten ist aktiv oder wurde abgebrochen: warte hoechstens zehn Minuten",
         "not_created": "Windows hat den Drucker nicht angelegt",
         "done": "Fertig, Fehler: $Errors",
         "default_set": "Standarddrucker: $Name",
@@ -360,6 +362,7 @@ if (-not $Check) {{
     foreach ($Try in 1..120) {{
         $Since = "$(Get-Value $StateKey 'Running')"
         if (-not $Since -or $Since -lt ('{{0:yyyy-MM-dd HH:mm:ss}}' -f (Get-Date).AddMinutes(-10))) {{ break }}
+        if ($Try -eq 1) {{ Write-Log "{t["waiting"]}" }}
         Start-Sleep -Seconds 5
     }}
     if (-not (Test-Path -Path $StateKey)) {{ New-Item -Path $StateKey -Force | Out-Null }}

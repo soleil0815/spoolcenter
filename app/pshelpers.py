@@ -85,10 +85,19 @@ function Remove-SpoolPrinter([string]$Name, [string]$Url) {
 # per IPP device, so there is no second one to mix it up with. If nothing was set up, the IPP device
 # Windows may have left behind (a printer without a queue in the settings) is removed again.
 #
-# Repair-SpoolPrinter: takes away what an earlier removal left behind (see Reset-Spooler): the device association
-# service brings the IPP device of the pairing back, which names the printer (UUID); then the ports of that
-# printer no queue uses are deleted, together with a queue that hangs in deletion. Also registers the driver, in case Windows could not do that itself.
-# Afterwards Windows creates the queue but still answers "already exists" - Rename-SelfNamed finds it.
+# Connect-SpoolPort: puts the queue on the IPP port Windows already has for this very address. Needed when the
+# IPP device and its port are there but no queue: after an earlier removal (see Reset-Spooler), or when Windows
+# fails to install the queue itself (seen on a Windows Server 2022: "Class installer: failed(0x00000002)" in
+# setupapi.dev.log for every IPP printer). The result is the same as a queue Windows made: checked for printing,
+# two-sided, colour and restarts (tests/windows). Never for another address: https must stay https.
+#
+# Clear-OldPairing: the same device paired under another address (http instead of https) and without a queue.
+# With a queue on its port it can be removed properly, and Windows forgets the pairing.
+#
+# Repair-SpoolPrinter: the last resort. The device association service brings back the IPP device of a pairing
+# whose device was removed; if the queue cannot be put on its port, ports of that printer no queue uses are
+# deleted, together with a queue that hangs in deletion. Afterwards Windows creates the queue but still
+# answers "already exists" - Rename-SelfNamed finds it.
 #
 # Get-Problem: the message of an error with its code. Windows often only says "an error occurred, see the
 # error details"; the code is what can be looked up.
@@ -141,21 +150,52 @@ function Rename-SelfNamed([string]$Name, [string]$Url) {
 function Get-SpoolPath([string]$Address) {   # server and queue, without the scheme and the port
     return ($Address -replace '^https?://', '' -replace '^([^/:]+):\d+/', '$1/')
 }
-function Repair-SpoolPrinter([string]$Url) {
-    if (-not @(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_PrinterDriver | Where-Object { $_.Name -eq 'Microsoft IPP Class Driver' })) {
-        try {
-            $null = Invoke-CimMethod -Namespace root/StandardCimv2 -ClassName MSFT_PrinterDriver -MethodName Add -Arguments @{ Name = 'Microsoft IPP Class Driver' }
-        } catch { $null = $_ }
-    }
-    Restart-Service -Name DeviceAssociationService -Force -WarningAction SilentlyContinue -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 3
+function Register-IppDriver {
+    if (@(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_PrinterDriver | Where-Object { $_.Name -eq 'Microsoft IPP Class Driver' })) { return }
+    try {
+        $null = Invoke-CimMethod -Namespace root/StandardCimv2 -ClassName MSFT_PrinterDriver -MethodName Add -Arguments @{ Name = 'Microsoft IPP Class Driver' }
+    } catch { $null = $_ }
+}
+# UUIDs of the IPP devices with this address; -Similar: with another scheme or port, but not this address
+function Get-SpoolUuid([string]$Url, [switch]$Similar) {
     $Path = Get-SpoolPath $Url
-    $Uuids = @()
     foreach ($d in @(Get-IppDevice)) {
-        foreach ($p in @(Get-PnpDeviceProperty -InstanceId $d.InstanceId -ErrorAction SilentlyContinue)) {
-            foreach ($v in @($p.Data)) { if ("$v" -like '*://*' -and (Get-SpoolPath "$v") -eq $Path) { $Uuids += ($d.InstanceId -split '\\')[-1] } }
-        }
+        $Urls = @(Get-PnpDeviceProperty -InstanceId $d.InstanceId -ErrorAction SilentlyContinue | ForEach-Object { $_.Data } | Where-Object { "$_" -like '*://*' })
+        $Match = if ($Similar) { $Urls -notcontains $Url -and @($Urls | Where-Object { (Get-SpoolPath "$_") -eq $Path }).Count -gt 0 } else { $Urls -contains $Url }
+        if ($Match) { ($d.InstanceId -split '\\')[-1] }
     }
+}
+function Add-QueueOnPort([string]$Name, [string[]]$Uuids, [string]$Location) {
+    if ($Uuids.Count -eq 0) { return $false }
+    $Used = @(Get-CimInstance -ClassName Win32_Printer | ForEach-Object { $_.PortName })
+    $Queue = @{ Name = $Name; DriverName = 'Microsoft IPP Class Driver' }
+    if ($Location) { $Queue.Location = $Location }
+    foreach ($k in @(Get-ChildItem -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports' -ErrorAction SilentlyContinue)) {
+        $Uuid = "$((Get-ItemProperty -LiteralPath $k.PSPath -Name 'Printer UUID' -ErrorAction SilentlyContinue).'Printer UUID')"
+        if ($Uuids -notcontains $Uuid -or $Used -contains $k.PSChildName) { continue }
+        Register-IppDriver
+        $Queue.PortName = $k.PSChildName
+        try {
+            $null = Invoke-CimMethod -Namespace root/StandardCimv2 -ClassName MSFT_Printer -MethodName AddByExistingPort -Arguments $Queue
+        } catch { $null = $_ }
+        if (Test-Printer $Name) { return $true }
+    }
+    return $false
+}
+function Connect-SpoolPort([string]$Name, [string]$Url, [string]$Location) {
+    return (Add-QueueOnPort $Name @(Get-SpoolUuid $Url) $Location)
+}
+function Clear-OldPairing([string]$Name, [string]$Url) {
+    $Old = "$Name (old)"
+    if (Add-QueueOnPort $Old @(Get-SpoolUuid $Url -Similar) '') { $null = Remove-SpoolPrinter $Old ''; Start-Sleep -Seconds 3 }
+}
+function Repair-SpoolPrinter([string]$Name, [string]$Url, [string]$Location) {
+    Register-IppDriver
+    Restart-Service -Name DeviceAssociationService -Force -WarningAction SilentlyContinue -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 5
+    if (Connect-SpoolPort $Name $Url $Location) { return }
+    Clear-OldPairing $Name $Url
+    $Uuids = @(Get-SpoolUuid $Url) + @(Get-SpoolUuid $Url -Similar)
     if ($Uuids.Count -eq 0) { return }
     Stop-Service -Name Spooler -Force -WarningAction SilentlyContinue
     try {
@@ -188,6 +228,7 @@ function Add-SpoolPrinter([string]$Name, [string]$Url, [string]$Location) {
     $Found = Find-SelfNamed $Name $Other
     if ($Found) { $null = Remove-SpoolPrinter $Found $Other; Start-Sleep -Seconds 3 }
     if (Rename-SelfNamed $Name $Url) { return $true }
+    if (Connect-SpoolPort $Name $Url $Location) { return $true }
     $NewPrinter = @{ Name = $Name; IppURL = $Url }
     if ($Location) { $NewPrinter.Location = $Location }
     # a repair restarts the spooler: for the same printer once a day at most, if it did not help
@@ -198,7 +239,8 @@ function Add-SpoolPrinter([string]$Name, [string]$Url, [string]$Location) {
             if ("$((Get-ItemProperty -LiteralPath $Mark -Name Day -ErrorAction SilentlyContinue).Day)" -eq $Day) { break }
             $null = New-Item -Path 'HKLM:\SOFTWARE\SpoolCenter\Repair' -Name $Name -Force
             $null = New-ItemProperty -LiteralPath $Mark -Name Day -Value $Day -PropertyType String -Force
-            Repair-SpoolPrinter $Url
+            Repair-SpoolPrinter $Name $Url $Location
+            if (Test-Printer $Name) { Remove-Item -LiteralPath $Mark -Recurse; return $true }
         }
         $Problem = $null
         try {
@@ -206,15 +248,16 @@ function Add-SpoolPrinter([string]$Name, [string]$Url, [string]$Location) {
         } catch { $Problem = $_ }
         # after a repair Windows sets the device up from scratch, which takes longer on a slow computer
         $Tries = if ($Round -eq 2) { 20 } else { 5 }
-        for ($Try = 0; $Try -lt $Tries; $Try++) {
-            if ((Test-Printer $Name) -or (Rename-SelfNamed $Name $Url)) {
+        for ($Try = 1; $Try -le $Tries; $Try++) {
+            $Done = (Test-Printer $Name) -or (Rename-SelfNamed $Name $Url)
+            if (-not $Done -and $Try -eq $Tries) { $Done = Connect-SpoolPort $Name $Url $Location }
+            if ($Done) {
                 if ($Round -eq 2) { Remove-Item -LiteralPath $Mark -Recurse }
                 return $true
             }
             Start-Sleep -Seconds 2
         }
     }
-    $null = Remove-SpoolPrinter $Name $Url
     if ($Problem) { throw $Problem }
     return $false
 }
