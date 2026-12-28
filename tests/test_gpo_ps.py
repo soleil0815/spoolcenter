@@ -61,9 +61,15 @@ function pnputil.exe {
 }
 
 function Join-Path { "$($args[0])\$($args[1])" }
+function Get-CimClass { param($Namespace, $ClassName, $ErrorAction) $M = if ($env:T_OLD_WINDOWS) { 'DeviceURL' } else { 'IppUrl' }
+    [pscustomobject]@{ CimClassMethods = @([pscustomobject]@{ Name = 'AddByAdaptivePort'; Parameters = @([pscustomobject]@{ Name = 'Name' }, [pscustomobject]@{ Name = $M }) }) } }
 function Add-Content { }
+function Restart-Service { param($Name, [switch]$Force, $WarningAction, $ErrorAction) $null = $global:Calls.Add("restart $Name") }
+function Stop-Service { param($Name, [switch]$Force, $WarningAction) }
+function Start-Service { param($Name) }
 function Get-CimInstance {
-    param([string]$ClassName)
+    param([string]$ClassName, [string]$Namespace)
+    if ($ClassName -ne 'Win32_Printer') { return }
     foreach ($n in @($global:Printers)) { [pscustomobject]@{ Name = $n } }
 }
 function Invoke-WebRequest {
@@ -81,6 +87,13 @@ function Add-FakePrinter($Arguments) {
         }
         throw 'The specified printer already exists.'
     }
+    # Windows Server 2022: always named like the queue, the address in small letters
+    if ($env:T_QUEUE_NAMED) {
+        $Own = ($Arguments.IppURL -split '/')[-1]
+        $null = $global:Printers.Add($Own)
+        Add-FakeDevices $Own $Arguments.IppURL.ToLower()
+        return
+    }
     if ($env:T_ADD_FAILS -and $Arguments.IppURL -like $env:T_ADD_FAILS) { throw 'The specified printer already exists.' }
     $null = $global:Printers.Add($Arguments.Name)
     Add-FakeDevices $Arguments.Name $Arguments.IppURL
@@ -93,6 +106,7 @@ function Invoke-CimMethod {
     param($Namespace, $ClassName, $MethodName, $Arguments)
     if ($MethodName -eq 'RenamePrinter') { foreach ($o in $input) { Rename-FakePrinter $o.Name $Arguments.NewPrinterName }; return }
     if ($MethodName -eq 'SetDefaultPrinter') { foreach ($o in $input) { $null = $global:Calls.Add("default $($o.Name)") }; return }
+    if ($ClassName -ne 'MSFT_Printer') { return }
     $null = $global:Calls.Add("add $($Arguments.Name) $($Arguments.IppURL)")
     Add-FakePrinter $Arguments
 }
@@ -196,6 +210,9 @@ class Pc:
 
     def policy(self, server="druck.firma.local", listed=None, all_shared=False, interval=None, encrypted=False):
         self.listed = listed or {}
+        self.state["reg"].pop(POLICY + "\\Printers", None)
+        if self.listed:
+            self.state["reg"][POLICY + "\\Printers"] = {}
         if server is None:
             self.state["reg"].pop(POLICY, None)
             return
@@ -490,6 +507,42 @@ def test_a_self_named_queue_with_the_other_scheme_is_replaced(tmp_path):
     st = pc.run()
     assert st["printers"] == ["Fremd @ andere", "Labor"], st["out"]
     assert [d["url"] for d in st["pnp"] if d["url"]] == [HTTPS]
+
+
+def test_server_2022_names_the_printer_like_the_queue(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    st = pc.run(T_QUEUE_NAMED="1")
+    assert st["printers"] == ["Labor"] and "rename lab Labor" in st["calls"] and "ERROR" not in st["out"], st["out"]
+    assert "OK: Labor" in pc.run(T_QUEUE_NAMED="1")["out"]
+
+
+def test_the_spooler_restarts_right_before_a_queue_is_deleted(tmp_path):
+    # otherwise Windows keeps the port of a printer that was printed on, and refuses to set it up again
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    assert not [c for c in pc.run()["calls"] if c.startswith("restart")]
+    pc.policy(listed={"lab": ""}, encrypted=True)
+    calls = pc.run()["calls"]
+    assert calls[calls.index("remove Labor") - 1] == "restart Spooler", calls
+
+
+def test_a_repair_that_does_not_help_is_not_repeated_the_same_day(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    st = pc.run(T_ADD_FAILS="http*")
+    assert "restart DeviceAssociationService" in st["calls"] and st["code"] == 1, st["out"]
+    st = pc.run(T_ADD_FAILS="http*")
+    assert not [c for c in st["calls"] if c.startswith("restart")] and "ERROR: Labor" in st["out"], st["out"]
+    st = pc.run()
+    assert "NEW: Labor" in st["out"], st["out"]
+
+
+def test_windows_without_ipp_addresses_says_so(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    st = pc.run(T_OLD_WINDOWS="1")
+    assert "Windows Server 2019 and older" in st["out"] and not [c for c in st["calls"] if c.startswith(("add", "restart"))], st["out"]
 
 
 def test_failed_renewal_brings_the_old_printer_back_and_waits_a_day(tmp_path):

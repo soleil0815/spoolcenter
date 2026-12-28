@@ -87,12 +87,18 @@ function pnputil.exe {
 }
 
 function Join-Path { "$($args[0])\$($args[1])" }
+function Get-CimClass { param($Namespace, $ClassName, $ErrorAction) $M = if ($env:T_OLD_WINDOWS) { 'DeviceURL' } else { 'IppUrl' }
+    [pscustomobject]@{ CimClassMethods = @([pscustomobject]@{ Name = 'AddByAdaptivePort'; Parameters = @([pscustomobject]@{ Name = 'Name' }, [pscustomobject]@{ Name = $M }) }) } }
 function Add-Content { }
+function Restart-Service { param($Name, [switch]$Force, $WarningAction, $ErrorAction) $null = $global:Calls.Add("restart $Name") }
+function Stop-Service { param($Name, [switch]$Force, $WarningAction) }
+function Start-Service { param($Name) }
 function Get-CimInstance {
-    param([string]$ClassName)
+    param([string]$ClassName, [string]$Namespace)
     if ($ClassName -eq 'Win32_ComputerSystem') {
         return [pscustomobject]@{ PartOfDomain = ($env:T_DOMAIN -eq '1'); Domain = 'firma.local' }
     }
+    if ($ClassName -ne 'Win32_Printer') { return }
     foreach ($n in @($global:Printers)) { [pscustomobject]@{ Name = $n } }
 }
 function Invoke-WebRequest {
@@ -122,6 +128,7 @@ function Start-Sleep { }
 function Invoke-CimMethod {
     param($Namespace, $ClassName, $MethodName, $Arguments)
     if ($MethodName -eq 'RenamePrinter') { foreach ($o in $input) { Rename-FakePrinter $o.Name $Arguments.NewPrinterName }; return }
+    if ($ClassName -ne 'MSFT_Printer') { return }
     $null = $global:Calls.Add("add $($Arguments.Name)")
     Add-FakePrinter $Arguments
 }

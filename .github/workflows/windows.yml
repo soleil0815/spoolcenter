@@ -1,0 +1,53 @@
+# The Group Policy agent on real Windows servers: tests/windows/run.ps1 sets up a printer, prints, switches to
+# https and removes it again. Runs when something it depends on changes; the unit tests in ci.yml only use
+# stand-ins. Read-only, publishes nothing.
+name: Windows
+
+on:
+  pull_request:
+    paths: &paths
+      - app/gpo.py
+      - app/pshelpers.py
+      - app/ipp.py
+      - tests/windows/**
+      - .github/workflows/windows.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent:
+    name: Agent on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Certificate and agent
+        shell: bash
+        run: |
+          MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
+            -addext subjectAltName=DNS:localhost -keyout tests/windows/key.pem -out tests/windows/crt.pem
+          python -c "from app import gpo; open('agent.ps1', 'w', encoding='utf-8-sig').write(gpo.agent_script('en'))"
+      - name: Set up, print, remove
+        shell: powershell
+        run: |
+          Import-Certificate -FilePath tests\windows\crt.pem -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          $null = Start-Process python -ArgumentList 'tests\windows\server.py' -RedirectStandardOutput requests.txt -RedirectStandardError server-error.txt -NoNewWindow -PassThru
+          Start-Sleep 4; Get-Content server-error.txt
+          & powershell.exe -NoProfile -File tests\windows\run.ps1 -Agent "$PWD\agent.ps1" -Requests "$PWD\requests.txt"
+          exit $LASTEXITCODE

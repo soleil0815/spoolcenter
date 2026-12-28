@@ -6,6 +6,16 @@ added by the patch-day workflow.
 
 ## Unreleased
 
+- **Group Policy agent (version 5): printers on Windows Server 2022 and Windows 10.** There Windows gives a new printer its own
+  name first; the agent did not recognise it and reported an error. Replace `spoolcenter-agent.ps1` in the share.
+- **Fixed: a printer could not be set up again** ("already exists", `0x80070010`), although it was nowhere to be seen – after
+  removing or renewing a printer that had been used. Windows kept its port and pairing. The agent and the Windows script now
+  restart the print spooler right before they remove a printer, and clear what earlier removals left behind.
+- **Fixed: with an empty printer list in the policy the agent stopped** and did not remove its printers.
+- The agent's log shows the error code and the Windows version, and says so when a Windows is too old (Server 2019 and older).
+- The agent is now tested on real Windows Server 2022 and 2025 with every change.
+- Manual: new section "Windows servers and Windows 10".
+
 ## 0.24.0 – 2026-12-23
 
 - **Printer data:** the overview shows page counter (with the last 30 days), serial number and, if the printer counts its
