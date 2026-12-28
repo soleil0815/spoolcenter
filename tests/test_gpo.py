@@ -56,7 +56,7 @@ def test_agent_stays_in_the_constrained_language_and_avoids_flagged_words():
         text = gpo.agent_script(lang)
         for word in ("[System.", "New-Object", "ComObject", "Add-Type", "Bypass", "Properties", "GetMethod",
                      "InvokeMember", "Reflection", "FromBase64String", "IntPtr", "Marshal", "Get-ItemPropertyValue"):
-            assert word not in text, (lang, word)
+            assert word.lower() not in text.lower(), (lang, word)   # Windows ignores case, also in comments
         assert not re.search(r"\.\$[A-Za-z(]", text.replace('"', "'"))   # no member named through a variable
         # "$Name:" would be read as a scope-qualified variable (a parse error) – as fixed in the scripts before
         bad = [m for m in re.findall(r"\$([A-Za-z_]+):", text) if m.lower() not in ("env", "global", "script")]

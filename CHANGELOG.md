@@ -6,11 +6,17 @@ program, newer packages) are listed on the
 
 ## Unreleased
 
+## 0.24.2 – 2026-12-29
+
 - **Group Policy agent (version 6):** on Windows Server 2022 a printer was not recognised if its queue name was already taken,
   e.g. by a printer added by hand: Windows then calls it "name (Copy 1)". The agent now recognises its printers by their address
   only and gives them the right name. Slow computers get more time after a repair.
-- If Windows does not manage to install the queue of an IPP printer (seen on one Server 2022: device and port were there, but
-  no printer), the agent puts the queue on that port itself.
+- If Windows cannot install the queue of an IPP printer itself (seen and reproduced on Server 2022 with a second, newer package
+  of the IPP Class Driver, event 215 with `0x80070002`), the agent puts the queue on the port with the installed driver. Colour
+  and two-sided printing are kept.
+- Windows Server 2019 and older, and as the last resort elsewhere: the agent uses the older internet port of Windows and says so
+  in the log. Needs the Internet Printing Client; two-sided printing is usually missing there. Not tested on Server 2019 itself.
+- The agent and the Windows script check at the end whether the printers they set up are still there.
 - Removing a printer also removes its Windows port if Windows leaves it behind.
 - The log says so when the agent waits for another run.
 

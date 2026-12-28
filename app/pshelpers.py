@@ -24,7 +24,7 @@ function Reset-Spooler {
     }
     Restart-Service -Name Spooler -Force -WarningAction SilentlyContinue
 }
-# Does this IPP device carry the address? As text on the left: a device also has properties that are just $true,
+# Does this IPP device carry the address? The address on the left: a device also has values that are just $true,
 # and "$true -eq 'http://...'" is true in PowerShell. That made every device match, and setting up one printer
 # removed the one before it.
 function Test-DeviceUrl([string]$Id, [string]$Url) {
