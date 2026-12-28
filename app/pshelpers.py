@@ -24,6 +24,16 @@ function Reset-Spooler {
     }
     Restart-Service -Name Spooler -Force -WarningAction SilentlyContinue
 }
+# Does this IPP device carry the address? As text on the left: a device also has properties that are just $true,
+# and "$true -eq 'http://...'" is true in PowerShell. That made every device match, and setting up one printer
+# removed the one before it.
+function Test-DeviceUrl([string]$Id, [string]$Url) {
+    if (-not $Url) { return $false }
+    foreach ($p in @(Get-PnpDeviceProperty -InstanceId $Id -ErrorAction SilentlyContinue)) {
+        foreach ($Value in @($p.Data)) { if ($Url -eq "$Value") { return $true } }
+    }
+    return $false
+}
 function Get-IppDevice { return @(Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'SWD\IPP\*' }) }
 # UUID of the IPP device behind the port of a queue ('' for other ports). The container is not enough: a queue
 # the agent put on the port itself has one of its own.
@@ -88,11 +98,7 @@ function Remove-SpoolPrinter([string]$Name, [string]$Url) {
         $c = "$((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_ContainerId -ErrorAction SilentlyContinue).Data)"
         if (($c -and $Busy -contains $c) -or $Busy -contains $d.InstanceId) { continue }
         $Match = $d.InstanceId -eq $Own -or ($c -and $Containers -contains $c)
-        if (-not $Match -and $Url) {
-            foreach ($p in @(Get-PnpDeviceProperty -InstanceId $d.InstanceId -ErrorAction SilentlyContinue)) {
-                if (@($p.Data) -contains $Url) { $Match = $true }
-            }
-        }
+        if (-not $Match) { $Match = Test-DeviceUrl $d.InstanceId $Url }
         if ($Match) { $Ids += $d.InstanceId }
     }
     $Left = @()
@@ -125,9 +131,14 @@ function Remove-SpoolPrinter([string]$Name, [string]$Url) {
 #
 # Connect-SpoolPort: puts the queue on the IPP port Windows already has for this very address. Needed when the
 # IPP device and its port are there but no queue: after an earlier removal (see Reset-Spooler), or when Windows
-# fails to install the queue itself (seen on a Windows Server 2022: "Class installer: failed(0x00000002)" in
-# setupapi.dev.log for every IPP printer). The result is the same as a queue Windows made: checked for printing,
+# fails to install the queue itself. Reproduced on Windows Server 2022: a second, newer package of the "Microsoft
+# IPP Class Driver" in the driver store. Windows picks it for the new device and fails (event 215, 0x80070002),
+# while the registered driver, named here, works. The result is the same as a queue Windows made: checked for printing,
 # two-sided, colour and restarts (tests/windows). Never for another address: https must stay https.
+#
+# Add-DirectPrinter: the last way, over the older internet port of Windows (the address itself is the port). Works
+# without an IPP device, so also on Windows Server 2019 and older, but needs the feature "Internet Printing
+# Client", and Windows does not learn from the printer whether it can print two-sided.
 #
 # Clear-OldPairing: the same device paired under another address (http instead of https) and without a queue.
 # With a queue on its port it can be removed properly, and Windows forgets the pairing.
@@ -162,11 +173,7 @@ function Test-PrintUrl([string]$Url) {
 }
 function Find-SelfNamed([string]$Name, [string]$Url) {
     foreach ($d in @(Get-IppDevice)) {
-        $Hit = $false
-        foreach ($p in @(Get-PnpDeviceProperty -InstanceId $d.InstanceId -ErrorAction SilentlyContinue)) {
-            if (@($p.Data) -contains $Url) { $Hit = $true }
-        }
-        if (-not $Hit) { continue }
+        if (-not (Test-DeviceUrl $d.InstanceId $Url)) { continue }
         foreach ($q in @(Get-CimInstance -ClassName Win32_Printer)) {
             if ($q.Name -ne $Name -and "SWD\IPP\$(Get-QueueUuid $q)" -eq $d.InstanceId) { return "$($q.Name)" }
         }
@@ -201,7 +208,7 @@ function Register-IppDriver {
 function Get-SpoolUuid([string]$Url, [switch]$Similar) {
     $Path = Get-SpoolPath $Url
     foreach ($d in @(Get-IppDevice)) {
-        $Urls = @(Get-PnpDeviceProperty -InstanceId $d.InstanceId -ErrorAction SilentlyContinue | ForEach-Object { $_.Data } | Where-Object { "$_" -like '*://*' })
+        $Urls = @(Get-PnpDeviceProperty -InstanceId $d.InstanceId -ErrorAction SilentlyContinue | ForEach-Object { $_.Data } | ForEach-Object { "$_" } | Where-Object { "$_" -like '*://*' })
         $Match = if ($Similar) { $Urls -notcontains $Url -and @($Urls | Where-Object { (Get-SpoolPath "$_") -eq $Path }).Count -gt 0 } else { $Urls -contains $Url }
         if ($Match) { ($d.InstanceId -split '\\')[-1] }
     }
@@ -226,6 +233,17 @@ function Add-QueueOnPort([string]$Name, [string[]]$Uuids, [string]$Location) {
 function Connect-SpoolPort([string]$Name, [string]$Url, [string]$Location) {
     return (Add-QueueOnPort $Name @(Get-SpoolUuid $Url) $Location)
 }
+# $script:Direct tells the caller that this way was used
+function Add-DirectPrinter([string]$Name, [string]$Url, [string]$Location) {
+    Register-IppDriver
+    $Queue = @{ Name = $Name; PortName = $Url; DriverName = 'Microsoft IPP Class Driver' }
+    if ($Location) { $Queue.Location = $Location }
+    try {
+        $null = Invoke-CimMethod -Namespace root/StandardCimv2 -ClassName MSFT_Printer -MethodName AddByExistingPort -Arguments $Queue
+    } catch { $null = $_ }
+    $script:Direct = Test-Printer $Name
+    return $script:Direct
+}
 function Clear-OldPairing([string]$Name, [string]$Url) {
     $Old = "$Name (old)"
     if (Add-QueueOnPort $Old @(Get-SpoolUuid $Url -Similar) '') { $null = Remove-SpoolPrinter $Old ''; Start-Sleep -Seconds 3 }
@@ -248,7 +266,11 @@ function Test-IppSupport {   # Windows Server 2019 and older cannot set up a pri
     return [bool]@($Method | ForEach-Object { $_.Parameters } | Where-Object { $_.Name -eq 'IppURL' }).Count
 }
 function Add-SpoolPrinter([string]$Name, [string]$Url, [string]$Location) {
-    if (-not (Test-IppSupport)) { throw $TooOld }
+    $script:Direct = $false
+    if (-not (Test-IppSupport)) {
+        if (Add-DirectPrinter $Name $Url $Location) { return $true }
+        throw $TooOld
+    }
     # the same printer with the other scheme under a name of Windows' own: out of the way first
     $Other = if ($Url -like 'https:*') { $Url -replace '^https:', 'http:' } else { $Url -replace '^http:', 'https:' }
     $Found = Find-SelfNamed $Name $Other
@@ -284,6 +306,7 @@ function Add-SpoolPrinter([string]$Name, [string]$Url, [string]$Location) {
             Start-Sleep -Seconds 2
         }
     }
+    if (Add-DirectPrinter $Name $Url $Location) { return $true }
     if ($Problem) { throw $Problem }
     return $false
 }

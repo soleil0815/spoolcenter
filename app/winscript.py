@@ -66,6 +66,8 @@ TEXT = {
         "bad_url_https": "  Encrypted (IPPS): the server needs a certificate this computer trusts (certificate authority by Group Policy), issued for exactly the name in the address",
         "restored": "KEPT: $($p.Name) could not be renewed and prints to its old address again",
         "too_old": "This Windows cannot set up printers by their IPP address (Windows Server 2019 and older): see the manual, Windows servers",
+        "direct": "NOTE: $($p.Name) was set up over the older internet port of Windows. Windows does not offer two-sided printing there: see the manual, Windows servers",
+        "vanished": "ERROR: $Name was set up, but Windows removed it again",
         "not_created": "Windows did not create the printer",
         "default_fail": "Could not set the default printer: $($_.Exception.Message)",
         "check": "CHECK ONLY - nothing is changed",
@@ -122,6 +124,8 @@ TEXT = {
         "bad_url_https": "  Verschluesselt (IPPS): Der Server braucht ein Zertifikat, dem dieser Rechner vertraut (Zertifizierungsstelle per Gruppenrichtlinie), ausgestellt auf genau den Namen in der Adresse",
         "restored": "BEHALTEN: $($p.Name) liess sich nicht erneuern und druckt wieder an die alte Adresse",
         "too_old": "Dieses Windows kann keine Drucker ueber ihre IPP-Adresse einrichten (Windows Server 2019 und aelter): siehe Handbuch, Windows-Server",
+        "direct": "HINWEIS: $($p.Name) wurde ueber den aelteren Internet-Anschluss von Windows eingerichtet. Beidseitigen Druck bietet Windows dort nicht an: siehe Handbuch, Windows-Server",
+        "vanished": "FEHLER: $Name wurde eingerichtet, Windows hat ihn aber wieder entfernt",
         "not_created": "Windows hat den Drucker nicht angelegt",
         "default_fail": "Standarddrucker konnte nicht gesetzt werden: $($_.Exception.Message)",
         "check": "NUR PRUEFEN - es wird nichts geaendert",
@@ -241,6 +245,7 @@ function Remove-Ours([string]$DevName, [string]$OldEntry) {{
 }}
 
 $Errors = 0
+$Created = @()
 Write-Log "{t["start"]}"
 if ($Check) {{ Write-Log "{t["check"]}" }}
 
@@ -366,7 +371,9 @@ foreach ($p in $Printers) {{
         if (-not (Add-SpoolPrinter $p.Name $p.Url $p.Location)) {{ throw "{t["not_created"]}" }}
         $Sub = New-Item -Path $Key -Name $p.Name -Force
         New-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -Value $Entry -PropertyType String -Force | Out-Null
+        $Created += $p.Name
         Write-Log "{t["new"]}"
+        if ($script:Direct) {{ Write-Log "{t["direct"]}" }}
     }} catch {{
         $Errors++
         Write-Log "{t["error"]}"
@@ -374,6 +381,13 @@ foreach ($p in $Printers) {{
             try {{ if (Add-SpoolPrinter $p.Name $OldUrl $p.Location) {{ Write-Log "{t["restored"]}" }} }} catch {{ Write-Log "{t["error"]}" }}
         }}
     }}
+}}
+
+# Said "NEW", but gone again: must not end with "errors: 0"
+foreach ($Name in $Created) {{
+    if (Test-Printer $Name) {{ continue }}
+    $Errors++
+    Write-Log "{t["vanished"]}"
 }}
 
 if ($RemoveUnlisted) {{

@@ -6,6 +6,7 @@ GET /printers.json is the printer list the Group Policy agent asks for.
 """
 import itertools
 import json
+import re
 import ssl
 import struct
 import sys
@@ -21,8 +22,11 @@ sys.path.insert(0, str(HERE.parent.parent))
 from app import ipp  # noqa: E402
 
 ANSWER = (HERE / "answer.bin").read_bytes()
+UUID = re.search(rb"urn:uuid:[0-9a-fA-F-]{36}", ANSWER).group()
 LIST = {"format": "spoolcenter-printers", "version": 1, "agent_version": 1, "printers": [
     {"queue": "Lexmark-XC9235", "display": "Printer Room 1", "location": "2nd floor", "generation": 1, "groups": []}]}
+MORE = [{"queue": f"Lexmark-XC923{n}", "display": f"Printer Room {n}", "location": "", "generation": 1, "groups": []}
+        for n in (6, 7)]
 job_ids = itertools.count(1)
 
 
@@ -45,7 +49,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.note("")
         if self.path == "/printers.json":
-            self.answer("application/json", json.dumps(LIST).encode())
+            more = MORE if (HERE / "more").exists() else []      # run.ps1 creates it
+            self.answer("application/json", json.dumps({**LIST, "printers": LIST["printers"] + more}).encode())
         else:
             self.answer("text/html", b"<html>ok</html>")
 
@@ -64,7 +69,11 @@ class Handler(BaseHTTPRequestHandler):
         _, _, op, request_id = struct.unpack(">BBHI", data[:8])
         if op == ipp.OP_GET_PRINTER_ATTRIBUTES:
             self.note("attributes")
-            self.answer("application/ipp", ANSWER[:4] + struct.pack(">I", request_id) + ANSWER[8:])
+            body, last = ANSWER[8:], self.path[-1:].encode()
+            if last in b"67":                        # more printers: other name, other UUID
+                body = body.replace(b"XC9235", b"XC923" + last).replace(UUID, UUID[:-1] + last)
+            # the version of the request, like CUPS: the older internet port of Windows asks with 1.0
+            self.answer("application/ipp", data[:2] + ANSWER[2:4] + struct.pack(">I", request_id) + body)
             return
         groups = []
         if op in (0x02, 0x05, 0x06, 0x09):       # Print-Job, Create-Job, Send-Document, Get-Job-Attributes

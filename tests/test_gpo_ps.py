@@ -51,6 +51,7 @@ function Get-PnpDeviceProperty {
     if (-not $d) { return }
     if ($KeyName) { return [pscustomobject]@{ KeyName = $KeyName; Data = $d.container } }
     [pscustomobject]@{ KeyName = 'DEVPKEY_Device_ContainerId'; Data = $d.container }
+    [pscustomobject]@{ KeyName = 'DEVPKEY_Device_IsPresent'; Data = $true }      # not every property is text
     if ($d.url) { [pscustomobject]@{ KeyName = '{A35996AB-11CF-4935-8B61-A6761081ECDF} 12'; Data = $d.url } }
 }
 function pnputil.exe {
@@ -107,6 +108,12 @@ function Invoke-CimMethod {
     if ($MethodName -eq 'RenamePrinter') { foreach ($o in $input) { Rename-FakePrinter $o.Name $Arguments.NewPrinterName }; return }
     if ($MethodName -eq 'SetDefaultPrinter') { foreach ($o in $input) { $null = $global:Calls.Add("default $($o.Name)") }; return }
     if ($ClassName -ne 'MSFT_Printer') { return }
+    if ($MethodName -eq 'AddByExistingPort') {
+        $null = $global:Calls.Add("direct $($Arguments.Name) $($Arguments.PortName) $($Arguments.DriverName)")
+        if (-not $env:T_INTERNET_PORT) { throw 'The specified port does not exist.' }
+        $null = $global:Printers.Add($Arguments.Name)
+        return
+    }
     $null = $global:Calls.Add("add $($Arguments.Name) $($Arguments.IppURL)")
     Add-FakePrinter $Arguments
 }
@@ -600,3 +607,24 @@ def test_default_printer_is_set_again_after_printers_were_set_up(tmp_path):
     assert [c for c in st["calls"] if c.startswith("schtasks /Run") and c.endswith("Default printer")], st["calls"]
     st = pc.run()
     assert not [c for c in st["calls"] if c.startswith("schtasks")], st["calls"]
+
+
+def test_a_new_printer_leaves_the_others_alone(tmp_path):
+    # version 6 before its release took every IPP device for the one with the address: the printer set up last remained
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": "", "alle": ""})
+    pc.run()
+    pc.policy(listed={"lab": "", "alle": "", "chef": ""})
+    st = pc.run()
+    assert st["printers"] == ["Alle", "Chef", "Labor"], st["out"]
+    assert not [c for c in st["calls"] if c.startswith(("remove", "rename", "pnputil"))], st["calls"]
+
+
+def test_the_internet_port_is_the_last_way(tmp_path):
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    st = pc.run(T_OLD_WINDOWS="1", T_INTERNET_PORT="1")
+    assert st["printers"] == ["Labor"] and "NOTE: Labor" in st["out"] and "errors: 0" in st["out"], st["out"]
+    assert "direct Labor http://druck.firma.local:631/printers/lab Microsoft IPP Class Driver" in st["calls"]
+    st = pc.run(T_OLD_WINDOWS="1", T_INTERNET_PORT="1")
+    assert "OK: Labor" in st["out"] and not [c for c in st["calls"] if c.startswith("direct")], st["out"]

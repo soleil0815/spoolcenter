@@ -130,9 +130,36 @@ Remove-Item 'HKLM:\SOFTWARE\SpoolCenter\Agent\Printers' -Recurse
 Run 'take over the copy'
 Assert 'it has the right name again' (((Names) -contains $Name) -and -not ((Names) -like '*(Copy*') -and $Out -match 'errors: 0')
 Remove-Printer -Name 'Lexmark-XC9235'
+"--- three printers: each new one must leave the others alone"
+$null = New-Item "$PSScriptRoot\more" -ItemType File
+Set-ItemProperty $Policy AllShared 0 -Type DWord
+$null = New-Item "$Policy\Printers" -Force
+$Three = 'Printer Room 1', 'Printer Room 6', 'Printer Room 7'
+foreach ($n in 5, 6, 7) { Set-ItemProperty "$Policy\Printers" "Lexmark-XC923$n" '' }
+Run 'three printers'
+Assert 'all three are there' (@($Three | Where-Object { (Names) -contains $_ }).Count -eq 3 -and $Out -match 'errors: 0')
+Run 'three printers, second run'
+Assert 'nothing to do' (([regex]::Matches($Out, '  OK: ')).Count -eq 3 -and $Out -match 'errors: 0')
+Start-Sleep 20
+Assert 'and they stay' (@($Three | Where-Object { (Names) -contains $_ }).Count -eq 3 -and @(Devices).Count -eq 3)
+"--- the older internet port, the last way"
+$null = Install-WindowsFeature Internet-Print-Client
+Restart-Service Spooler -Force; Start-Sleep 5
+$AgentText = [IO.File]::ReadAllText($Agent)
+$Old = "$PSScriptRoot\old-windows.ps1"
+[IO.File]::WriteAllText($Old, ($AgentText -replace "'IppURL' \}\)\.Count", "'NoSuch' }).Count"), (New-Object Text.UTF8Encoding $true))
+Get-CimInstance Win32_Printer | Where-Object Name -eq 'Printer Room 7' | Remove-CimInstance
+Start-Sleep 5
+$Agent, $Keep = $Old, $Agent
+Run 'as on Windows Server 2019'
+$Agent = $Keep
+Assert 'set up over the address as port' ($Out -match 'NOTE: Printer Room 7' -and (Get-CimInstance Win32_Printer | Where-Object Name -eq 'Printer Room 7').PortName -like 'https://*')
+$Name = 'Printer Room 7'
+Assert 'and prints' ((PrintedTo) -eq '632')
+$Name = 'Printer Room 1'
 "--- uninstall"
 $Out = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $Agent -Uninstall 2>&1 | Out-String; $Out
-Assert 'printer and tasks are gone' (-not ((Names) -contains $Name) -and @(Get-ScheduledTask -TaskPath '\Spool Center\' -ErrorAction SilentlyContinue).Count -eq 0)
+Assert 'printers and tasks are gone' (-not ((Names) -like 'Printer Room*') -and @(Get-ScheduledTask -TaskPath '\Spool Center\' -ErrorAction SilentlyContinue).Count -eq 0)
 
 "--- Windows event log: scripts Windows finds suspicious (event 4104, warning)"
 $Events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PowerShell/Operational'; Id = 4104; Level = 3; StartTime = $Start } -ErrorAction SilentlyContinue |
