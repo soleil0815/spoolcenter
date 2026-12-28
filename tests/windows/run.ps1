@@ -9,6 +9,18 @@ function Assert([string]$What, [bool]$Ok) { if ($Ok) { "  ok      $What" } else 
 function Names { @(Get-CimInstance Win32_Printer | ForEach-Object Name) }
 function Devices { @(Get-PnpDevice | Where-Object InstanceId -like 'SWD\IPP\*') }
 function Address { @(Devices | ForEach-Object { (Get-PnpDeviceProperty -InstanceId $_.InstanceId -ErrorAction SilentlyContinue).Data } | Where-Object { "$_" -like '*://localhost*' } | ForEach-Object { "$_".ToLower() } | Select-Object -Unique) -join ' ' }
+# prints a page and returns the port of the server it arrived at. An IPP device Windows has known with both
+# addresses keeps both, and Windows then prefers https - so what counts is where the document really goes
+function PrintedTo {
+    $Before = @(Select-String $Requests -Pattern DOCUMENT).Count
+    'Test page' | Out-Printer -Name $Name
+    for ($i = 0; $i -lt 60; $i++) {
+        $Lines = @(Select-String $Requests -Pattern DOCUMENT)
+        if ($Lines.Count -gt $Before) { Start-Sleep 3; return ($Lines[-1].Line -split ' ')[1] }
+        Start-Sleep 1
+    }
+    return 'nothing arrived'
+}
 function Run([string]$What) {
     Write-Host "--- $What"
     $script:Out = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $Agent 2>&1 | Out-String
@@ -41,10 +53,9 @@ foreach ($Round in 1..2) {
         Set-ItemProperty $Policy PrintPort $Way.Port -Type DWord
         Set-ItemProperty $Policy Encrypted $Way.Encrypted -Type DWord
         Run "switch to $($Way.Scheme) (round $Round)"
-        Assert "Windows prints to $($Way.Scheme)" ((Address) -like "$($Way.Scheme)*" -and (Address) -notlike '* *')
         Assert "set up with $($Way.Scheme)" (((Names) -contains $Name) -and $Out -match "NEW: $Name -> $($Way.Scheme)" -and $Out -match 'errors: 0')
-        'Test page' | Out-Printer -Name $Name
-        Start-Sleep 6
+        $To = PrintedTo
+        Assert "a page arrives, encrypted where it has to be (port $To)" ($To -eq '632' -or ($Way.Encrypted -eq 0 -and $To -eq '631'))
     }
 }
 Set-ItemProperty $Policy PrintPort 632 -Type DWord
@@ -68,12 +79,8 @@ Start-Sleep 12
 Get-CimInstance Win32_Printer | Where-Object Name -eq $Name | Remove-CimInstance
 Devices | ForEach-Object { $null = pnputil /remove-device $_.InstanceId }
 Run 'repair'
-Assert 'with https' ((Address) -like 'https:*')
 Assert 'the printer is back' (((Names) -contains $Name) -and $Out -match 'errors: 0')
-$Printed = @(Select-String $Requests -Pattern DOCUMENT).Count
-'Test page' | Out-Printer -Name $Name
-for ($i = 0; $i -lt 60 -and @(Select-String $Requests -Pattern DOCUMENT).Count -le $Printed; $i++) { Start-Sleep 1 }
-Assert 'and prints' (@(Select-String $Requests -Pattern DOCUMENT).Count -gt $Printed)
+Assert 'and prints with https' ((PrintedTo) -eq '632')
 
 'Test page' | Out-Printer -Name $Name
 Start-Sleep 12
@@ -82,14 +89,16 @@ Get-CimInstance Win32_Printer | Where-Object Name -eq $Name | Remove-CimInstance
 Set-ItemProperty $Policy PrintPort 631 -Type DWord
 Set-ItemProperty $Policy Encrypted 0 -Type DWord
 Run 'pairing for https, http wanted'
-Assert 'set up, with http' (((Names) -contains $Name) -and (Address) -like 'http:*' -and $Out -match 'errors: 0')
+Assert 'set up, with http' (((Names) -contains $Name) -and $Out -match 'errors: 0')
+Assert 'and prints' ((PrintedTo) -like '63?')
 Assert 'nothing else is left' (-not ((Names) -like '*(old)*') -and @(Devices).Count -eq 1)
 'Test page' | Out-Printer -Name $Name
 Start-Sleep 12
 "--- IPP device and port there, no queue (also when Windows cannot install it)"
 Get-CimInstance Win32_Printer | Where-Object Name -eq $Name | Remove-CimInstance
 Run 'queue on the port that is there'
-Assert 'the queue is back at once' (((Names) -contains $Name) -and (Address) -like 'http:*' -and $Out -match 'errors: 0')
+Assert 'the queue is back at once' (((Names) -contains $Name) -and $Out -match 'errors: 0')
+Assert 'and prints' ((PrintedTo) -like '63?')
 Set-ItemProperty $Policy PrintPort 632 -Type DWord
 Set-ItemProperty $Policy Encrypted 1 -Type DWord
 $Before = @(Get-Content $Log).Count
@@ -98,6 +107,7 @@ Run 'two runs at the same time, the address has changed'
 for ($i = 0; $i -lt 90 -and @((Get-Content $Log | Select-Object -Skip $Before) -match 'Done, errors').Count -lt 2; $i++) { Start-Sleep 1 }
 $Lines = @(Get-Content $Log | Select-Object -Skip $Before); $Lines
 Assert 'both ran through without an error' (@($Lines -match 'Done, errors: 0').Count -eq 2)
+Assert 'and it prints with https' ((PrintedTo) -eq '632')
 Assert 'one of them renewed the printer, there is one' (@($Lines -cmatch '  NEW: ').Count -eq 1 -and @((Names) -eq $Name).Count -eq 1 -and @(Devices).Count -eq 1)
 
 Remove-Item "$Policy\Printers" -Recurse

@@ -32,6 +32,25 @@ function Get-QueueUuid($Queue) {
     $Path = Join-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports' $Queue.PortName
     return "$((Get-ItemProperty -LiteralPath $Path -Name 'Printer UUID' -ErrorAction SilentlyContinue).'Printer UUID')"
 }
+# ports of these IPP devices that no queue uses: the spooler only forgets them while it is stopped
+function Clear-SpoolPort([string[]]$Uuids) {
+    Stop-Service -Name Spooler -Force -WarningAction SilentlyContinue
+    try {
+        # a queue Windows has not finished deleting is called "name,0" and holds the port (names cannot contain a comma)
+        $Used = @()
+        $Dying = @()
+        foreach ($k in @(Get-ChildItem -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers' -ErrorAction SilentlyContinue)) {
+            $Port = "$((Get-ItemProperty -LiteralPath $k.PSPath -Name Port -ErrorAction SilentlyContinue).Port)"
+            if ($k.PSChildName -match ',\d+$') { $Dying += @{ Path = $k.PSPath; Port = $Port } } else { $Used += $Port }
+        }
+        foreach ($k in @(Get-ChildItem -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports' -ErrorAction SilentlyContinue)) {
+            $Uuid = "$((Get-ItemProperty -LiteralPath $k.PSPath -Name 'Printer UUID' -ErrorAction SilentlyContinue).'Printer UUID')"
+            if ($Uuids -notcontains $Uuid -or $Used -contains $k.PSChildName) { continue }
+            foreach ($q in $Dying) { if ($q.Port -eq $k.PSChildName) { Remove-Item -LiteralPath $q.Path -Recurse } }
+            Remove-Item -LiteralPath $k.PSPath -Recurse
+        }
+    } finally { Start-Service -Name Spooler }
+}
 function Remove-SpoolPrinter([string]$Name, [string]$Url) {
     $Ids = @()
     $Containers = @()
@@ -82,6 +101,11 @@ function Remove-SpoolPrinter([string]$Name, [string]$Url) {
         $null = & pnputil.exe /remove-device $Id
         if ($LASTEXITCODE -ne 0) { $Left += $Id }
     }
+    # a queue the agent put on the port itself: Windows Server 2022 leaves the port behind
+    $Gone = @($Ids | Where-Object { $_ -like 'SWD\IPP\*' -and $Left -notcontains $_ } | ForEach-Object { ($_ -split '\\')[-1] })
+    $Unused = @(Get-ChildItem -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports' -ErrorAction SilentlyContinue |
+        Where-Object { $Gone -contains "$((Get-ItemProperty -LiteralPath $_.PSPath -Name 'Printer UUID' -ErrorAction SilentlyContinue).'Printer UUID')" })
+    if ($Unused.Count -gt 0) { Clear-SpoolPort $Gone }
     return $Left
 }
 """
@@ -214,22 +238,7 @@ function Repair-SpoolPrinter([string]$Name, [string]$Url, [string]$Location) {
     Clear-OldPairing $Name $Url
     $Uuids = @(Get-SpoolUuid $Url) + @(Get-SpoolUuid $Url -Similar)
     if ($Uuids.Count -eq 0) { return }
-    Stop-Service -Name Spooler -Force -WarningAction SilentlyContinue
-    try {
-        # a queue Windows has not finished deleting is called "name,0" and holds the port (names cannot contain a comma)
-        $Used = @()
-        $Dying = @()
-        foreach ($k in @(Get-ChildItem -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers' -ErrorAction SilentlyContinue)) {
-            $Port = "$((Get-ItemProperty -LiteralPath $k.PSPath -Name Port -ErrorAction SilentlyContinue).Port)"
-            if ($k.PSChildName -match ',\d+$') { $Dying += @{ Path = $k.PSPath; Port = $Port } } else { $Used += $Port }
-        }
-        foreach ($k in @(Get-ChildItem -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports' -ErrorAction SilentlyContinue)) {
-            $Uuid = "$((Get-ItemProperty -LiteralPath $k.PSPath -Name 'Printer UUID' -ErrorAction SilentlyContinue).'Printer UUID')"
-            if ($Uuids -notcontains $Uuid -or $Used -contains $k.PSChildName) { continue }
-            foreach ($q in $Dying) { if ($q.Port -eq $k.PSChildName) { Remove-Item -LiteralPath $q.Path -Recurse } }
-            Remove-Item -LiteralPath $k.PSPath -Recurse
-        }
-    } finally { Start-Service -Name Spooler }
+    Clear-SpoolPort $Uuids
     Start-Sleep -Seconds 3
 }
 function Test-IppSupport {   # Windows Server 2019 and older cannot set up a printer by its IPP address
