@@ -6,6 +6,10 @@ program, newer packages) are listed on the
 
 ## Unreleased
 
+- **Group Policy agent (version 6):** on Windows Server 2022 a printer was not recognised if its queue name was already taken,
+  e.g. by a printer added by hand: Windows then calls it "name (Copy 1)". The agent now recognises its printers by their address
+  only and gives them the right name. Slow computers get more time after a repair.
+
 ## 0.24.1 – 2026-12-28
 
 - **Group Policy agent (version 5): printers on Windows Server 2022 and Windows 10.** There Windows gives a new printer its own

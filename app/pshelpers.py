@@ -80,9 +80,9 @@ function Remove-SpoolPrinter([string]$Name, [string]$Url) {
 # Add-SpoolPrinter: when a printer is set up again soon after it was removed (new address, http -> https),
 # Windows 11 creates it, but under a name of its own ("QUEUE @ SERVER"), and reports "the printer already
 # exists" - now and at every further attempt. Windows Server 2022 never uses the wanted name: the printer
-# is always called like the queue in the address. Such a queue is recognised by the address of its IPP
-# device and gets the right name. $Before: the queues before the printer was added - every new one that
-# belongs to the address is ours, whatever Windows calls it. If nothing was set up, the IPP device
+# is called like the queue in the address, or "name (Copy 1)" if that is taken. So the name says nothing:
+# the queue is recognised by the address of its IPP device and gets the right name. Windows keeps one queue
+# per IPP device, so there is no second one to mix it up with. If nothing was set up, the IPP device
 # Windows may have left behind (a printer without a queue in the settings) is removed again.
 #
 # Repair-SpoolPrinter: takes away what an earlier removal left behind (see Reset-Spooler): the device association
@@ -113,8 +113,7 @@ function Test-PrintUrl([string]$Url) {
     }
     return $ProbeResults[$Base]
 }
-function Find-SelfNamed([string]$Name, [string]$Url, $Before) {
-    $QueueName = ($Url -split '/')[-1]
+function Find-SelfNamed([string]$Name, [string]$Url) {
     foreach ($d in @(Get-IppDevice)) {
         $Hit = $false
         foreach ($p in @(Get-PnpDeviceProperty -InstanceId $d.InstanceId -ErrorAction SilentlyContinue)) {
@@ -124,8 +123,6 @@ function Find-SelfNamed([string]$Name, [string]$Url, $Before) {
         $c = "$((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_ContainerId -ErrorAction SilentlyContinue).Data)"
         foreach ($q in @(Get-PnpDevice -Class PrintQueue -ErrorAction SilentlyContinue)) {
             if ($q.FriendlyName -eq $Name) { continue }
-            $New = $null -ne $Before -and @($Before) -notcontains $q.FriendlyName
-            if (-not $New -and $q.FriendlyName -ne $QueueName -and $q.FriendlyName -notlike '* @ *') { continue }
             $qc = "$((Get-PnpDeviceProperty -InstanceId $q.InstanceId -KeyName DEVPKEY_Device_ContainerId -ErrorAction SilentlyContinue).Data)"
             if ($c -and $qc -eq $c) { return "$($q.FriendlyName)" }
         }
@@ -135,8 +132,8 @@ function Find-SelfNamed([string]$Name, [string]$Url, $Before) {
 function Test-Printer([string]$Name) {
     return [bool]@(Get-CimInstance -ClassName Win32_Printer | Where-Object { $_.Name -eq $Name }).Count
 }
-function Rename-SelfNamed([string]$Name, [string]$Url, $Before) {
-    $Found = Find-SelfNamed $Name $Url $Before
+function Rename-SelfNamed([string]$Name, [string]$Url) {
+    $Found = Find-SelfNamed $Name $Url
     if (-not $Found -or -not (Test-Printer $Found)) { return $false }
     $null = @(Get-CimInstance -ClassName Win32_Printer | Where-Object { $_.Name -eq $Found }) | Invoke-CimMethod -MethodName RenamePrinter -Arguments @{ NewPrinterName = $Name }
     return (Test-Printer $Name)
@@ -204,12 +201,13 @@ function Add-SpoolPrinter([string]$Name, [string]$Url, [string]$Location) {
             Repair-SpoolPrinter $Url
         }
         $Problem = $null
-        $Before = @(Get-CimInstance -ClassName Win32_Printer | ForEach-Object { $_.Name })
         try {
             $null = Invoke-CimMethod -Namespace root/StandardCimv2 -ClassName MSFT_Printer -MethodName AddByAdaptivePort -Arguments $NewPrinter
         } catch { $Problem = $_ }
-        foreach ($Try in 1..5) {
-            if ((Test-Printer $Name) -or (Rename-SelfNamed $Name $Url $Before)) {
+        # after a repair Windows sets the device up from scratch, which takes longer on a slow computer
+        $Tries = if ($Round -eq 2) { 20 } else { 5 }
+        for ($Try = 0; $Try -lt $Tries; $Try++) {
+            if ((Test-Printer $Name) -or (Rename-SelfNamed $Name $Url)) {
                 if ($Round -eq 2) { Remove-Item -LiteralPath $Mark -Recurse }
                 return $true
             }

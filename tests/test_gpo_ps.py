@@ -517,6 +517,18 @@ def test_server_2022_names_the_printer_like_the_queue(tmp_path):
     assert "OK: Labor" in pc.run(T_QUEUE_NAMED="1")["out"]
 
 
+def test_a_printer_windows_called_copy_1_gets_the_right_name(tmp_path):
+    # Windows Server 2022: the name of the queue was taken by a printer somebody had added by hand
+    pc = Pc(tmp_path)
+    pc.policy(listed={"lab": ""})
+    http = HTTPS.replace("https", "http")
+    pc.state["printers"] = ["lab (Copy 1)", "lab"]
+    pc.state["pnp"] = [{"id": "SWD\\PRINTENUM\\1", "cls": "PrintQueue", "name": "lab (Copy 1)", "container": "{1}", "url": ""},
+                       {"id": "SWD\\IPP\\1", "cls": "SoftwareDevice", "name": "lab", "container": "{1}", "url": http}]
+    st = pc.run(T_ADD_FAILS="http*")
+    assert sorted(st["printers"]) == ["Labor", "lab"] and "NEW: Labor" in st["out"], st["out"]
+
+
 def test_the_spooler_restarts_right_before_a_queue_is_deleted(tmp_path):
     # otherwise Windows keeps the port of a printer that was printed on, and refuses to set it up again
     pc = Pc(tmp_path)

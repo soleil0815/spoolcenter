@@ -89,9 +89,18 @@ Assert 'printer and IPP device are gone' (-not ((Names) -contains $Name) -and @(
 $Ports = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports' -ErrorAction SilentlyContinue)
 Assert 'and no port is left' ($Ports.Count -eq 0)
 
+"--- the name of the queue is taken by a printer added by hand"
+Add-Printer -Name 'Lexmark-XC9235' -DriverName 'Microsoft IPP Class Driver' -PortName 'FILE:'
 Set-ItemProperty $Policy AllShared 1 -Type DWord
 Run 'every shared printer, no list in the policy'
 Assert 'set up without a list' (((Names) -contains $Name) -and $Out -match 'errors: 0')
+Assert 'the other one is untouched, no copy is left' (((Names) -contains 'Lexmark-XC9235') -and -not ((Names) -like '*(Copy*'))
+"--- what agent 5 left: a copy Windows named, unknown to the agent"
+Get-CimInstance Win32_Printer | Where-Object Name -eq $Name | Invoke-CimMethod -MethodName RenamePrinter -Arguments @{ NewPrinterName = 'Lexmark-XC9235 (Copy 1)' } | Out-Null
+Remove-Item 'HKLM:\SOFTWARE\SpoolCenter\Agent\Printers' -Recurse
+Run 'take over the copy'
+Assert 'it has the right name again' (((Names) -contains $Name) -and -not ((Names) -like '*(Copy*') -and $Out -match 'errors: 0')
+Remove-Printer -Name 'Lexmark-XC9235'
 "--- uninstall"
 $Out = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $Agent -Uninstall 2>&1 | Out-String; $Out
 Assert 'printer and tasks are gone' (-not ((Names) -contains $Name) -and @(Get-ScheduledTask -TaskPath '\Spool Center\' -ErrorAction SilentlyContinue).Count -eq 0)

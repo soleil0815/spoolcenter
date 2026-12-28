@@ -27,7 +27,7 @@ import io
 import zipfile
 
 from .pshelpers import PROBE_PRINT_URL, REMOVE_PRINTER
-AGENT_VERSION = 5
+AGENT_VERSION = 6
 NAMESPACE = "SpoolCenter.Policies.SpoolCenter"
 
 TEXT = {
