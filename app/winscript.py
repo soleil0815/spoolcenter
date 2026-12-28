@@ -50,10 +50,10 @@ TEXT = {
         "renew": "RENEW: $($p.Name) (address or printer changed)",
         "readd": "MISSING: $($p.Name) was removed, installing it again",
         "new": "NEW: $($p.Name) -> $($p.Url)",
-        "error": "ERROR: $($p.Name): $($_.Exception.Message)",
+        "error": "ERROR: $($p.Name): $(Get-Problem $_)",
         "removed": "REMOVED: $OldName",
         "device_left": "NOTE: $($DevName) - Windows could not remove the device $($Left -join ', '); remove it in Device Manager (Software devices)",
-        "remove_error": "ERROR removing $($OldName): $($_.Exception.Message)",
+        "remove_error": "ERROR removing $($OldName): $(Get-Problem $_)",
         "done": "Done, errors: $Errors",
         "comment_registry": "# The script notes its printers in the registry (one key per printer, value Entry = marker and\n"
                             "# address). Windows replaces the printer comment with data from the printer, so the comment\n"
@@ -65,6 +65,7 @@ TEXT = {
         "bad_url_426": "NOT POSSIBLE YET: $($p.Name) - the server only accepts encrypted printing: create this script again",
         "bad_url_https": "  Encrypted (IPPS): the server needs a certificate this computer trusts (certificate authority by Group Policy), issued for exactly the name in the address",
         "restored": "KEPT: $($p.Name) could not be renewed and prints to its old address again",
+        "too_old": "This Windows cannot set up printers by their IPP address (Windows Server 2019 and older): see the manual, Windows servers",
         "not_created": "Windows did not create the printer",
         "default_fail": "Could not set the default printer: $($_.Exception.Message)",
         "check": "CHECK ONLY - nothing is changed",
@@ -105,10 +106,10 @@ TEXT = {
         "renew": "ERNEUERN: $($p.Name) (Adresse oder Drucker geaendert)",
         "readd": "FEHLT: $($p.Name) wurde entfernt, wird neu eingerichtet",
         "new": "NEU: $($p.Name) -> $($p.Url)",
-        "error": "FEHLER: $($p.Name): $($_.Exception.Message)",
+        "error": "FEHLER: $($p.Name): $(Get-Problem $_)",
         "removed": "ENTFERNT: $OldName",
         "device_left": "HINWEIS: $($DevName) - Windows konnte das Geraet $($Left -join ', ') nicht entfernen; im Geraete-Manager (Softwaregeraete) entfernen",
-        "remove_error": "FEHLER beim Entfernen: $($OldName): $($_.Exception.Message)",
+        "remove_error": "FEHLER beim Entfernen: $($OldName): $(Get-Problem $_)",
         "done": "Fertig, Fehler: $Errors",
         "comment_registry": "# Das Skript merkt sich seine Drucker in der Registry (ein Schlüssel je Drucker, Wert Entry =\n"
                             "# Kennung und Adresse). Den Kommentar des Druckers ersetzt Windows durch Angaben vom Drucker,\n"
@@ -120,6 +121,7 @@ TEXT = {
         "bad_url_426": "NOCH NICHT MOEGLICH: $($p.Name) - der Server nimmt nur verschluesselte Druckauftraege an: dieses Skript neu erzeugen",
         "bad_url_https": "  Verschluesselt (IPPS): Der Server braucht ein Zertifikat, dem dieser Rechner vertraut (Zertifizierungsstelle per Gruppenrichtlinie), ausgestellt auf genau den Namen in der Adresse",
         "restored": "BEHALTEN: $($p.Name) liess sich nicht erneuern und druckt wieder an die alte Adresse",
+        "too_old": "Dieses Windows kann keine Drucker ueber ihre IPP-Adresse einrichten (Windows Server 2019 und aelter): siehe Handbuch, Windows-Server",
         "not_created": "Windows hat den Drucker nicht angelegt",
         "default_fail": "Standarddrucker konnte nicht gesetzt werden: $($_.Exception.Message)",
         "check": "NUR PRUEFEN - es wird nichts geaendert",
@@ -228,7 +230,8 @@ function Write-Log([string]$Text) {{
     if (-not $Check) {{ Add-Content -Path $Log -Value $Line -Encoding UTF8 }}
     Write-Output $Line
 }}
-{REMOVE_PRINTER}{PROBE_PRINT_URL}
+{REMOVE_PRINTER}$TooOld = "{t["too_old"]}"
+{PROBE_PRINT_URL}
 # Removes a printer of this script completely (entry: "marker | address | version")
 function Remove-Ours([string]$DevName, [string]$OldEntry) {{
     $Parts = "$OldEntry".Split('|')

@@ -1,0 +1,107 @@
+# Runs the real Group Policy agent on a real Windows (Windows PowerShell 5.1, administrator) against
+# tests/windows/server.py: set up over http, print, switch to https, run as SYSTEM through the scheduled
+# task, remove again. Ends with exit code 1 when something is not as it should be.
+param([string]$Agent, [string]$Requests)
+$Name = 'Printer Room 1'
+$Policy = 'HKLM:\SOFTWARE\Policies\SpoolCenter'
+$script:Bad = 0
+function Assert([string]$What, [bool]$Ok) { if ($Ok) { "  ok      $What" } else { "  FAILED  $What"; $script:Bad++ } }
+function Names { @(Get-CimInstance Win32_Printer | ForEach-Object Name) }
+function Devices { @(Get-PnpDevice | Where-Object InstanceId -like 'SWD\IPP\*') }
+function Run([string]$What) {
+    Write-Host "--- $What"
+    $script:Out = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $Agent 2>&1 | Out-String
+    Write-Host $script:Out
+}
+"Windows $([Environment]::OSVersion.Version), driver at the start: $(@(Get-CimInstance Win32_PrinterDriver | Where-Object Name -like 'Microsoft IPP Class*').Count)"
+$Start = Get-Date
+
+$null = New-Item "$Policy\Printers" -Force
+Set-ItemProperty $Policy Server 'localhost'
+Set-ItemProperty $Policy PrintPort 631 -Type DWord
+Set-ItemProperty $Policy InfoUrl 'http://localhost:631/printers.json'
+Set-ItemProperty "$Policy\Printers" 'Lexmark-XC9235' ''
+
+Run 'set up'
+Assert 'the printer has the name from Spool Center' ((Names) -contains $Name)
+Assert 'and no second one under a name of Windows' (-not ((Names) -like '*Lexmark*') -and -not ((Names) -like '*IPP*'))
+Assert 'no error in the log' ($Out -match 'errors: 0')
+Run 'nothing to do'
+Assert 'the second run changes nothing' ($Out -match "OK: $Name")
+
+'Test page' | Out-Printer -Name $Name
+for ($i = 0; $i -lt 60 -and -not (Select-String $Requests -Pattern DOCUMENT -Quiet); $i++) { Start-Sleep 1 }
+Assert 'a print job arrives' (Select-String $Requests -Pattern DOCUMENT -Quiet)
+
+# back and forth, printed on each time: this is what used to end in "already exists"
+foreach ($Round in 1..2) {
+    foreach ($Way in @{ Port = 632; Encrypted = 1; Scheme = 'https:' }, @{ Port = 631; Encrypted = 0; Scheme = 'http:' }) {
+        Set-ItemProperty $Policy PrintPort $Way.Port -Type DWord
+        Set-ItemProperty $Policy Encrypted $Way.Encrypted -Type DWord
+        Run "switch to $($Way.Scheme) (round $Round)"
+        Assert "set up with $($Way.Scheme)" (((Names) -contains $Name) -and $Out -match "NEW: $Name -> $($Way.Scheme)" -and $Out -match 'errors: 0')
+        'Test page' | Out-Printer -Name $Name
+        Start-Sleep 6
+    }
+}
+Set-ItemProperty $Policy PrintPort 632 -Type DWord
+Set-ItemProperty $Policy Encrypted 1 -Type DWord
+Run 'switch to https'
+Assert 'the printer is there, set up with https' (((Names) -contains $Name) -and $Out -match "NEW: $Name -> https:")
+Assert 'one IPP device, the old one is gone' (@(Devices).Count -eq 1)
+
+"--- as SYSTEM through the scheduled task, printer removed by hand"
+Get-CimInstance Win32_Printer | Where-Object Name -eq $Name | Remove-CimInstance
+$Log = "$env:SystemRoot\Logs\SpoolCenter\agent.log"
+$Before = @(Get-Content $Log).Count
+schtasks.exe /Run /TN '\Spool Center\Printers'
+for ($i = 0; $i -lt 90 -and -not ((Get-Content $Log | Select-Object -Skip $Before) -match 'errors:'); $i++) { Start-Sleep 1 }
+Get-Content $Log | Select-Object -Skip $Before
+Assert 'the task set it up again' ((Names) -contains $Name)
+
+'Test page' | Out-Printer -Name $Name
+Start-Sleep 12
+"--- deleted without the agent after printing: Windows keeps port and pairing (what agent 4 and people leave)"
+Get-CimInstance Win32_Printer | Where-Object Name -eq $Name | Remove-CimInstance
+Devices | ForEach-Object { $null = pnputil /remove-device $_.InstanceId }
+Run 'repair'
+Assert 'the printer is back' (((Names) -contains $Name) -and $Out -match 'errors: 0')
+$Printed = @(Select-String $Requests -Pattern DOCUMENT).Count
+'Test page' | Out-Printer -Name $Name
+for ($i = 0; $i -lt 60 -and @(Select-String $Requests -Pattern DOCUMENT).Count -le $Printed; $i++) { Start-Sleep 1 }
+Assert 'and prints' (@(Select-String $Requests -Pattern DOCUMENT).Count -gt $Printed)
+
+Set-ItemProperty $Policy PrintPort 631 -Type DWord
+Set-ItemProperty $Policy Encrypted 0 -Type DWord
+$Before = @(Get-Content $Log).Count
+schtasks.exe /Run /TN '\Spool Center\Printers'
+Run 'two runs at the same time, the address has changed'
+for ($i = 0; $i -lt 90 -and @((Get-Content $Log | Select-Object -Skip $Before) -match 'Done, errors').Count -lt 2; $i++) { Start-Sleep 1 }
+$Lines = @(Get-Content $Log | Select-Object -Skip $Before); $Lines
+Assert 'both ran through without an error' (@($Lines -match 'Done, errors: 0').Count -eq 2)
+Assert 'one of them renewed the printer, there is one' (@($Lines -cmatch '  NEW: ').Count -eq 1 -and @((Names) -eq $Name).Count -eq 1 -and @(Devices).Count -eq 1)
+
+Remove-Item "$Policy\Printers" -Recurse
+Run 'removed from the policy'
+function State { "  printers: $((Names) -join '; ')"; "  devices: $(@(Devices | ForEach-Object InstanceId) -join '; ')"; "  registry: $(@(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers', 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports' | ForEach-Object PSChildName) -join '; ')" }
+State; Start-Sleep 10; State
+Assert 'printer and IPP device are gone' (-not ((Names) -contains $Name) -and @(Devices).Count -eq 0)
+$Ports = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports' -ErrorAction SilentlyContinue)
+Assert 'and no port is left' ($Ports.Count -eq 0)
+
+Set-ItemProperty $Policy AllShared 1 -Type DWord
+Run 'every shared printer, no list in the policy'
+Assert 'set up without a list' (((Names) -contains $Name) -and $Out -match 'errors: 0')
+"--- uninstall"
+$Out = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $Agent -Uninstall 2>&1 | Out-String; $Out
+Assert 'printer and tasks are gone' (-not ((Names) -contains $Name) -and @(Get-ScheduledTask -TaskPath '\Spool Center\' -ErrorAction SilentlyContinue).Count -eq 0)
+
+"--- Windows event log: scripts Windows finds suspicious (event 4104, warning)"
+$Events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PowerShell/Operational'; Id = 4104; Level = 3; StartTime = $Start } -ErrorAction SilentlyContinue |
+    Where-Object { $_.Message -match 'SpoolCenter|Spool Center' -and $_.Message -notmatch 'tests.windows' })
+$Events | Select-Object -First 3 | ForEach-Object { $_.Message.Substring(0, [Math]::Min(600, $_.Message.Length)) }
+Assert 'the agent caused none' ($Events.Count -eq 0)
+"--- requests"
+Get-Content $Requests
+"failed: $script:Bad"
+exit [int]($script:Bad -gt 0)

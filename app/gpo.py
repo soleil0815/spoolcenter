@@ -27,7 +27,7 @@ import io
 import zipfile
 
 from .pshelpers import PROBE_PRINT_URL, REMOVE_PRINTER
-AGENT_VERSION = 4
+AGENT_VERSION = 5
 NAMESPACE = "SpoolCenter.Policies.SpoolCenter"
 
 TEXT = {
@@ -45,7 +45,7 @@ TEXT = {
   Log: %SystemRoot%\\Logs\\SpoolCenter\\agent.log
   Test without changes: powershell -File FILE -Check   ·   remove everything: -Uninstall""",
         "log": "agent.log",
-        "start": "Start (agent version {ver})",
+        "start": "Start (agent version {ver}, Windows $Windows)",
         "check": "CHECK ONLY - nothing is changed",
         "installed": "Agent stored in $InstallDir, scheduled tasks set up (every $Interval minutes)",
         "task_error": "ERROR setting up the scheduled tasks: $($_.Exception.Message)",
@@ -76,14 +76,15 @@ TEXT = {
         "duplicate": "SKIPPED: $Queue - another queue already has the display name $Name",
         "would_set_up": "WOULD BE SET UP: $Name",
         "would_remove": "WOULD BE REMOVED: $OldName ($Why)",
-        "error": "ERROR: $($Name): $($_.Exception.Message)",
-        "remove_error": "ERROR removing $($OldName): $($_.Exception.Message)",
+        "error": "ERROR: $($Name): $(Get-Problem $_)",
+        "remove_error": "ERROR removing $($OldName): $(Get-Problem $_)",
         "bad_url": "NOT POSSIBLE YET: $Name - this computer cannot use $Url ($Reason); a printer that is already there stays as it is",
         "bad_url_426": "NOT POSSIBLE YET: $Name - the server only accepts encrypted printing: switch on 'Encrypted (IPPS)' in the policy",
         "bad_url_https": "  Encrypted (IPPS): the server needs a certificate this computer trusts (certificate authority by Group Policy), issued for exactly the name in the address",
         "restored": "KEPT: $Name could not be renewed and prints to its old address again",
         "only_encrypted": "Spool Center only accepts encrypted printing: using https://",
         "later": "WAITING: $Name - renewing it did not work today, next attempt tomorrow",
+        "too_old": "This Windows cannot set up printers by their IPP address (Windows Server 2019 and older): see the manual, Windows servers",
         "not_created": "Windows did not create the printer",
         "done": "Done, errors: $Errors",
         "default_set": "Default printer: $Name",
@@ -105,7 +106,7 @@ TEXT = {
   Protokoll: %SystemRoot%\\Logs\\SpoolCenter\\agent.log
   Testen ohne Aenderungen: powershell -File DATEI -Check   ·   alles entfernen: -Uninstall""",
         "log": "agent.log",
-        "start": "Start (Agent-Version {ver})",
+        "start": "Start (Agent-Version {ver}, Windows $Windows)",
         "check": "NUR PRUEFEN - es wird nichts geaendert",
         "installed": "Agent in $InstallDir abgelegt, geplante Aufgaben eingerichtet (alle $Interval Minuten)",
         "task_error": "FEHLER beim Einrichten der geplanten Aufgaben: $($_.Exception.Message)",
@@ -136,14 +137,15 @@ TEXT = {
         "duplicate": "UEBERSPRUNGEN: $Queue - eine andere Warteschlange hat schon den Anzeigenamen $Name",
         "would_set_up": "WUERDE EINGERICHTET: $Name",
         "would_remove": "WUERDE ENTFERNT: $OldName ($Why)",
-        "error": "FEHLER: $($Name): $($_.Exception.Message)",
-        "remove_error": "FEHLER beim Entfernen von $($OldName): $($_.Exception.Message)",
+        "error": "FEHLER: $($Name): $(Get-Problem $_)",
+        "remove_error": "FEHLER beim Entfernen von $($OldName): $(Get-Problem $_)",
         "bad_url": "NOCH NICHT MOEGLICH: $Name - dieser Rechner kann $Url nicht verwenden ($Reason); ein schon eingerichteter Drucker bleibt, wie er ist",
         "bad_url_426": "NOCH NICHT MOEGLICH: $Name - der Server nimmt nur verschluesselte Druckauftraege an: 'Verschluesselt (IPPS)' in der Richtlinie einschalten",
         "bad_url_https": "  Verschluesselt (IPPS): Der Server braucht ein Zertifikat, dem dieser Rechner vertraut (Zertifizierungsstelle per Gruppenrichtlinie), ausgestellt auf genau den Namen in der Adresse",
         "restored": "BEHALTEN: $Name liess sich nicht erneuern und druckt wieder an die alte Adresse",
         "only_encrypted": "Spool Center nimmt nur verschluesselte Druckauftraege an: nehme https://",
         "later": "WARTET: $Name - das Erneuern hat heute nicht geklappt, naechster Versuch morgen",
+        "too_old": "Dieses Windows kann keine Drucker ueber ihre IPP-Adresse einrichten (Windows Server 2019 und aelter): siehe Handbuch, Windows-Server",
         "not_created": "Windows hat den Drucker nicht angelegt",
         "done": "Fertig, Fehler: $Errors",
         "default_set": "Standarddrucker: $Name",
@@ -181,7 +183,12 @@ $LogDir = Join-Path $env:SystemRoot 'Logs\\SpoolCenter'
 $Log = Join-Path $LogDir '{t["log"]}'
 function Write-Log([string]$Text) {{
     $Line = '{{0:yyyy-MM-dd HH:mm:ss}}  {{1}}' -f (Get-Date), $Text
-    if (-not $Check -and -not $UserDefault) {{ Add-Content -Path $Log -Value $Line -Encoding UTF8 }}
+    if (-not $Check -and -not $UserDefault) {{
+        # a second run may be writing just now; the log is no reason to stop
+        foreach ($Try in 1..10) {{
+            try {{ Add-Content -Path $Log -Value $Line -Encoding UTF8; break }} catch {{ Start-Sleep -Milliseconds 200 }}
+        }}
+    }}
     Write-Output $Line
 }}
 
@@ -191,7 +198,8 @@ function Get-Value([string]$Path, [string]$Name) {{
     if ($null -eq $Item) {{ return $null }}
     return ($Item | Select-Object -ExpandProperty $Name)
 }}
-{REMOVE_PRINTER}{PROBE_PRINT_URL}
+{REMOVE_PRINTER}$TooOld = "{t["too_old"]}"
+{PROBE_PRINT_URL}
 # Removes a printer of this agent completely and logs Windows devices that could not be removed
 function Remove-Managed([string]$DevName, [string]$OldEntry) {{
     $OldUrl = "$OldEntry".Split('|')[0].Trim()
@@ -219,11 +227,13 @@ if ($UserDefault) {{
 
 if (-not $Check) {{ New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }}
 $Errors = 0
+$Windows = "$(@(Get-CimInstance -ClassName Win32_OperatingSystem)[0].Version)"
 Write-Log "{t["start"].format(ver=AGENT_VERSION)}"
 if ($Check) {{ Write-Log "{t["check"]}" }}
 
 # --- scheduled tasks ----------------------------------------------------------------------------------
 function Register-Tasks([int]$Minutes) {{
+    $ErrorActionPreference = 'Continue'      # an error message of schtasks is reported below, see Read-PolicyList
     $Ps = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'
     $Common = '<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT15M</ExecutionTimeLimit><Enabled>true</Enabled></Settings>'
     $TaskArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File &quot;$InstalledAgent&quot;"
@@ -245,7 +255,13 @@ function Register-Tasks([int]$Minutes) {{
     }}
 }}
 
+function Start-DefaultTask {{
+    $ErrorActionPreference = 'Continue'      # nobody signed in is no reason to stop
+    $null = & schtasks.exe /Run /TN "$($TaskFolder)Default printer" 2>&1
+}}
+
 function Remove-Tasks {{
+    $ErrorActionPreference = 'Continue'
     foreach ($Name in @('Printers', 'Default printer')) {{ $null = & schtasks.exe /Delete /TN "$TaskFolder$Name" /F 2>&1 }}
 }}
 
@@ -254,6 +270,9 @@ function Remove-Tasks {{
 # reflection, also in Constrained Language Mode
 function Read-PolicyList {{
     $Out = @{{}}
+    # a program that writes an error ends the script in Windows PowerShell 5.1, even with 2>$null
+    $ErrorActionPreference = 'Continue'
+    if (-not (Test-Path -Path 'HKLM:\\SOFTWARE\\Policies\\SpoolCenter\\Printers')) {{ return $Out }}
     $Lines = & reg.exe query 'HKLM\\SOFTWARE\\Policies\\SpoolCenter\\Printers' 2>$null
     if ($LASTEXITCODE -ne 0) {{ return $Out }}
     foreach ($Line in @($Lines)) {{
@@ -335,6 +354,18 @@ if (-not $Check) {{
 
 # --- what this computer should have -------------------------------------------------------------------
 if (-not (Test-Path -Path $Key) -and -not $Check) {{ New-Item -Path $Key -Force | Out-Null }}
+# Only one run at a time: the scheduled task and a run started by Group Policy can meet, and both would add
+# and remove the same printers. The second one waits; a run that broke off counts for ten minutes at most.
+if (-not $Check) {{
+    foreach ($Try in 1..120) {{
+        $Since = "$(Get-Value $StateKey 'Running')"
+        if (-not $Since -or $Since -lt ('{{0:yyyy-MM-dd HH:mm:ss}}' -f (Get-Date).AddMinutes(-10))) {{ break }}
+        Start-Sleep -Seconds 5
+    }}
+    if (-not (Test-Path -Path $StateKey)) {{ New-Item -Path $StateKey -Force | Out-Null }}
+    New-ItemProperty -Path $StateKey -Name Running -Value ('{{0:yyyy-MM-dd HH:mm:ss}}' -f (Get-Date)) -PropertyType String -Force | Out-Null
+}}
+
 $Managed = @{{}}
 foreach ($Sub in @(Get-ChildItem -Path $Key -ErrorAction SilentlyContinue)) {{
     $Managed[$Sub.PSChildName] = @{{ Entry = "$(Get-Value $Sub.PSPath 'Entry')"; Queue = "$(Get-Value $Sub.PSPath 'Queue')" }}
@@ -521,7 +552,7 @@ foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
 
 # Windows picks another default printer when one is removed: set the one of the policy again for whoever is
 # signed in now (the task runs as that user; without a default printer in the policy it does nothing)
-if ($SetUp) {{ $null = & schtasks.exe /Run /TN "$($TaskFolder)Default printer" 2>&1 }}
+if ($SetUp) {{ Start-DefaultTask }}
 
 # --- remove what this agent set up and is no longer assigned ----------------------------------------------
 foreach ($OldName in @($Managed.Keys | Sort-Object)) {{
@@ -542,7 +573,10 @@ foreach ($OldName in @($Managed.Keys | Sort-Object)) {{
     }}
 }}
 
-if (-not $Check) {{ Write-Log "{t["done"]}" }}
+if (-not $Check) {{
+    New-ItemProperty -Path $StateKey -Name Running -Value '' -PropertyType String -Force | Out-Null
+    Write-Log "{t["done"]}"
+}}
 if ($Errors -gt 0) {{ exit 1 }} else {{ exit 0 }}
 """
 
