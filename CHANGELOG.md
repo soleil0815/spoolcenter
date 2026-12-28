@@ -11,6 +11,7 @@ program, newer packages) are listed on the
   only and gives them the right name. Slow computers get more time after a repair.
 - If Windows does not manage to install the queue of an IPP printer (seen on one Server 2022: device and port were there, but
   no printer), the agent puts the queue on that port itself.
+- Removing a printer also removes its Windows port if Windows leaves it behind.
 - The log says so when the agent waits for another run.
 
 ## 0.24.1 – 2026-12-28
