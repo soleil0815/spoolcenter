@@ -325,10 +325,19 @@ Once the agent has run, it creates its own task (every 30 minutes) and keeps wor
 
 ### Windows servers and Windows 10
 
-The agent sets up printers on Windows servers, too. It is checked with every change on Windows Server 2022 and 2025: set up, print, change the address, remove. Windows 10 (version 2004 and later) is of the same generation as Server 2022 and should behave the same, but is not checked automatically.
+The agent sets up printers on Windows servers, too. Which Windows versions are tested:
+
+| Windows | Status |
+|---|---|
+| Windows 11, Windows Server 2025 and 2022 | **Tested:** set up, print, change the address, remove – the servers automatically with every change, Windows 11 by hand |
+| Windows 10 (version 2004 and later) | **Should work, not tested:** same generation as Server 2022 |
+| Windows Server 2019 | **Limited, not tested:** only with the Internet Printing Client installed, two-sided printing is usually missing |
+| Older | **Not supported** |
+
+Before deploying to many computers, try the agent on one computer per Windows version.
 
 - **Windows Server 2022, Windows 10:** use agent version 6 or newer. Older versions report an error there, because Windows first gives the printer a name of its own. Normally no additional features are needed. If the server has a second, newer package of the "Microsoft IPP Class Driver", Windows cannot finish setting up the printer itself (event 215 with `0x80070002`); the agent then uses the driver that is already installed. That takes almost a minute for the first printer, then a few seconds.
-- **Windows Server 2019 and older:** these systems cannot set up a printer by its IPP address. There the agent tries the older internet port of Windows and writes a note to the log. This needs the Internet Printing Client, in a PowerShell as administrator:
+- **Windows Server 2019:** this system cannot set up a printer by its IPP address. There the agent tries the older internet port of Windows and writes a note to the log. This needs the Internet Printing Client, in a PowerShell as administrator:
 
 ```
 Install-WindowsFeature Internet-Print-Client        # then restart the server

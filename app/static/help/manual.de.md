@@ -325,10 +325,19 @@ Ist der Agent einmal gelaufen, legt er seine eigene Aufgabe an (alle 30 Minuten)
 
 ### Windows-Server und Windows 10
 
-Der Agent richtet Drucker auch auf Windows-Servern ein. Geprüft wird er bei jeder Änderung auf Windows Server 2022 und 2025: einrichten, drucken, Adresse wechseln, entfernen. Windows 10 (ab Version 2004) ist von derselben Generation wie Server 2022 und sollte sich gleich verhalten, wird aber nicht automatisch geprüft.
+Der Agent richtet Drucker auch auf Windows-Servern ein. Welche Windows-Versionen geprüft sind:
+
+| Windows | Stand |
+|---|---|
+| Windows 11, Windows Server 2025 und 2022 | **Geprüft:** einrichten, drucken, Adresse wechseln, entfernen – die Server bei jeder Änderung automatisch, Windows 11 von Hand |
+| Windows 10 (ab Version 2004) | **Sollte gehen, nicht geprüft:** dieselbe Generation wie Server 2022 |
+| Windows Server 2019 | **Eingeschränkt, nicht geprüft:** nur mit installiertem Internetdruck-Client, beidseitiger Druck fehlt in der Regel |
+| Älter | **Nicht unterstützt** |
+
+Vor dem Verteilen an viele Rechner den Agenten auf je einem Rechner pro Windows-Version ausprobieren.
 
 - **Windows Server 2022, Windows 10:** Agent-Version 6 oder neuer verwenden. Ältere Versionen melden dort einen Fehler, weil Windows dem Drucker zunächst einen eigenen Namen gibt. Zusätzliche Features braucht es normalerweise nicht. Liegt auf dem Server ein zweites, neueres Paket des „Microsoft IPP Class Driver“, kann Windows den Drucker nicht selbst fertig einrichten (Ereignis 215 mit `0x80070002`); der Agent nimmt dann den Treiber, der schon installiert ist. Das dauert beim ersten Drucker knapp eine Minute, danach wenige Sekunden.
-- **Windows Server 2019 und älter:** Diese Systeme können Drucker nicht über ihre IPP-Adresse einrichten. Der Agent versucht es dort über den älteren Internet-Anschluss von Windows und schreibt einen Hinweis ins Protokoll. Dafür muss der Internetdruck-Client installiert sein, in einer PowerShell als Administrator:
+- **Windows Server 2019:** Dieses System kann Drucker nicht über ihre IPP-Adresse einrichten. Der Agent versucht es dort über den älteren Internet-Anschluss von Windows und schreibt einen Hinweis ins Protokoll. Dafür muss der Internetdruck-Client installiert sein, in einer PowerShell als Administrator:
 
 ```
 Install-WindowsFeature Internet-Print-Client        # danach den Server neu starten

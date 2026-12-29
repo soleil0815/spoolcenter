@@ -6,6 +6,8 @@ program, newer packages) are listed on the
 
 ## Unreleased
 
+- Manual and README: a table of the Windows versions the agent is tested with.
+
 ## 0.24.2 – 2026-12-29
 
 - **Group Policy agent (version 6):** on Windows Server 2022 a printer was not recognised if its queue name was already taken,
