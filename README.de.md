@@ -250,6 +250,17 @@ veröffentlichte Image wird täglich auf bekannte Schwachstellen geprüft. Siche
 Bonjour reicht nur bis zur Grenze des Subnetzes. In anderen VLANs oder im
 Gäste-WLAN die Drucker über ihre Adresse hinzufügen.
 
+### Welche Windows-Versionen gehen?
+
+Für den Agenten der Gruppenrichtlinie und das Windows-Skript:
+
+| Windows | Stand |
+|---|---|
+| Windows 11, Windows Server 2025 und 2022 | **Geprüft:** einrichten, drucken, Adresse wechseln, entfernen – die Server bei jeder Änderung automatisch, Windows 11 von Hand |
+| Windows 10 (ab Version 2004) | **Sollte gehen, nicht geprüft:** dieselbe Generation wie Server 2022 |
+| Windows Server 2019 | **Eingeschränkt, nicht geprüft:** nur mit installiertem Internetdruck-Client, beidseitiger Druck fehlt in der Regel |
+| Älter | **Nicht unterstützt** |
+
 ### Die Windows-Skripte im Detail
 
 - **Hauptskript:** richtet die Drucker für den ganzen Rechner als IPP-Drucker mit

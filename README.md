@@ -243,6 +243,17 @@ of waiting for patch day (if the fix is not available yet, nothing is published 
 Bonjour only reaches the borders of the subnet. In other VLANs or a guest
 Wi-Fi add printers by their address.
 
+### Which Windows versions work?
+
+For the Group Policy agent and the Windows script:
+
+| Windows | Status |
+|---|---|
+| Windows 11, Windows Server 2025 and 2022 | **Tested:** set up, print, change the address, remove – the servers automatically with every change, Windows 11 by hand |
+| Windows 10 (version 2004 and later) | **Should work, not tested:** same generation as Server 2022 |
+| Windows Server 2019 | **Limited, not tested:** only with the Internet Printing Client installed, two-sided printing is usually missing |
+| Older | **Not supported** |
+
 ### Windows scripts in detail
 
 - **Main script:** installs the printers machine-wide as IPP printers with the
