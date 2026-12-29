@@ -77,6 +77,7 @@ function Get-PnpDeviceProperty {
     if (-not $d) { return }
     if ($KeyName) { return [pscustomobject]@{ KeyName = $KeyName; Data = $d.container } }
     [pscustomobject]@{ KeyName = 'DEVPKEY_Device_ContainerId'; Data = $d.container }
+    [pscustomobject]@{ KeyName = 'DEVPKEY_Device_IsPresent'; Data = $true }      # not every property is text
     if ($d.url) { [pscustomobject]@{ KeyName = '{A35996AB-11CF-4935-8B61-A6761081ECDF} 12'; Data = $d.url } }
 }
 function pnputil.exe {
@@ -125,10 +126,17 @@ function Rename-FakePrinter($Old, $New) {
     foreach ($d in @($global:Pnp)) { if ($d.cls -eq 'PrintQueue' -and $d.name -eq $Old) { $d.name = $New } }
 }
 function Start-Sleep { }
+function Get-WinEvent { }
 function Invoke-CimMethod {
-    param($Namespace, $ClassName, $MethodName, $Arguments)
+    param($Namespace, $ClassName, $MethodName, $Arguments, $OperationTimeoutSec)
     if ($MethodName -eq 'RenamePrinter') { foreach ($o in $input) { Rename-FakePrinter $o.Name $Arguments.NewPrinterName }; return }
     if ($ClassName -ne 'MSFT_Printer') { return }
+    if ($MethodName -eq 'AddByExistingPort') {
+        $null = $global:Calls.Add("direct $($Arguments.Name) $($Arguments.PortName) $($Arguments.DriverName)")
+        if (-not $env:T_INTERNET_PORT) { throw 'The specified port does not exist.' }
+        $null = $global:Printers.Add($Arguments.Name)
+        return
+    }
     $null = $global:Calls.Add("add $($Arguments.Name)")
     Add-FakePrinter $Arguments
 }

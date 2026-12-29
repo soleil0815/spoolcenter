@@ -78,4 +78,4 @@ def test_windows_script_stays_in_the_constrained_language_and_avoids_flagged_wor
     text = winscript.machine_script("T", "192.0.2.5", [{"name": "A", "url": "u", "groups": ["GG"]}], True, "de", True)
     for word in ("[System.", "New-Object", "ComObject", "Add-Type", "Bypass", "Properties", "GetMethod",
                  "InvokeMember", "Reflection", "FromBase64String", "IntPtr", "Marshal"):
-        assert word not in text, word
+        assert word.lower() not in text.lower(), word   # Windows ignores case, also in comments

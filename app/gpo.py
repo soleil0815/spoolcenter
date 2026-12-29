@@ -27,7 +27,7 @@ import io
 import zipfile
 
 from .pshelpers import PROBE_PRINT_URL, REMOVE_PRINTER
-AGENT_VERSION = 5
+AGENT_VERSION = 6
 NAMESPACE = "SpoolCenter.Policies.SpoolCenter"
 
 TEXT = {
@@ -85,6 +85,10 @@ TEXT = {
         "only_encrypted": "Spool Center only accepts encrypted printing: using https://",
         "later": "WAITING: $Name - renewing it did not work today, next attempt tomorrow",
         "too_old": "This Windows cannot set up printers by their IPP address (Windows Server 2019 and older): see the manual, Windows servers",
+        "direct": "NOTE: $Name was set up over the older internet port of Windows. Windows does not offer two-sided printing there: see the manual, Windows servers",
+        "unread": "NOTE: Windows did not read from $Name what it can do, two-sided printing may be missing: see the manual, troubleshooting",
+        "vanished": "ERROR: $Name was set up, but Windows removed it again",
+        "waiting": "Another run of the agent is active or broke off: waiting, ten minutes at most",
         "not_created": "Windows did not create the printer",
         "done": "Done, errors: $Errors",
         "default_set": "Default printer: $Name",
@@ -146,6 +150,10 @@ TEXT = {
         "only_encrypted": "Spool Center nimmt nur verschluesselte Druckauftraege an: nehme https://",
         "later": "WARTET: $Name - das Erneuern hat heute nicht geklappt, naechster Versuch morgen",
         "too_old": "Dieses Windows kann keine Drucker ueber ihre IPP-Adresse einrichten (Windows Server 2019 und aelter): siehe Handbuch, Windows-Server",
+        "direct": "HINWEIS: $Name wurde ueber den aelteren Internet-Anschluss von Windows eingerichtet. Beidseitigen Druck bietet Windows dort nicht an: siehe Handbuch, Windows-Server",
+        "unread": "HINWEIS: Windows hat von $Name nicht gelesen, was er kann, beidseitiger Druck fehlt vielleicht: siehe Handbuch, Fehlerbehebung",
+        "vanished": "FEHLER: $Name wurde eingerichtet, Windows hat ihn aber wieder entfernt",
+        "waiting": "Ein anderer Lauf des Agenten ist aktiv oder wurde abgebrochen: warte hoechstens zehn Minuten",
         "not_created": "Windows hat den Drucker nicht angelegt",
         "done": "Fertig, Fehler: $Errors",
         "default_set": "Standarddrucker: $Name",
@@ -267,7 +275,7 @@ function Remove-Tasks {{
 
 # --- policy -------------------------------------------------------------------------------------------
 # The list of printers (queue name -> AD groups) is read with reg.exe: value names of a key without
-# reflection, also in Constrained Language Mode
+# .NET tricks, also in Constrained Language Mode
 function Read-PolicyList {{
     $Out = @{{}}
     # a program that writes an error ends the script in Windows PowerShell 5.1, even with 2>$null
@@ -360,6 +368,7 @@ if (-not $Check) {{
     foreach ($Try in 1..120) {{
         $Since = "$(Get-Value $StateKey 'Running')"
         if (-not $Since -or $Since -lt ('{{0:yyyy-MM-dd HH:mm:ss}}' -f (Get-Date).AddMinutes(-10))) {{ break }}
+        if ($Try -eq 1) {{ Write-Log "{t["waiting"]}" }}
         Start-Sleep -Seconds 5
     }}
     if (-not (Test-Path -Path $StateKey)) {{ New-Item -Path $StateKey -Force | Out-Null }}
@@ -496,6 +505,7 @@ if (-not $Server) {{
 $Installed = @(Get-CimInstance -ClassName Win32_Printer)
 $Today = '{{0:yyyy-MM-dd}}' -f (Get-Date)
 $SetUp = $false
+$Created = @()
 foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
     $W = $Wanted[$Name]
     $Url = $W.Url
@@ -539,7 +549,10 @@ foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
         New-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -Value $W.Entry -PropertyType String -Force | Out-Null
         New-ItemProperty -LiteralPath $Sub.PSPath -Name Queue -Value $W.Queue -PropertyType String -Force | Out-Null
         $SetUp = $true
+        $Created += $Name
         Write-Log "{t["new"]}"
+        if ($script:Direct) {{ Write-Log "{t["direct"]}" }}
+        if ($script:Unread) {{ Write-Log "{t["unread"]}" }}
     }} catch {{
         $Errors++
         Write-Log "{t["error"]}"
@@ -548,6 +561,13 @@ foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
             try {{ if (Add-SpoolPrinter $Name $OldUrl $W.Location) {{ Write-Log "{t["restored"]}" }} }} catch {{ Write-Log "{t["error"]}" }}
         }}
     }}
+}}
+
+# Said "NEW", but gone again: must not end with "errors: 0"
+foreach ($Name in $Created) {{
+    if (Test-Printer $Name) {{ continue }}
+    $Errors++
+    Write-Log "{t["vanished"]}"
 }}
 
 # Windows picks another default printer when one is removed: set the one of the policy again for whoever is
