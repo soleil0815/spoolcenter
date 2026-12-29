@@ -330,9 +330,8 @@ Der Agent richtet Drucker auch auf Windows-Servern ein. Welche Windows-Versionen
 | Windows | Stand |
 |---|---|
 | Windows 11, Windows Server 2025 und 2022 | **Geprüft:** einrichten, drucken, Adresse wechseln, entfernen – die Server bei jeder Änderung automatisch, Windows 11 von Hand |
-| Windows 10 (ab Version 2004) | **Sollte gehen, nicht geprüft:** dieselbe Generation wie Server 2022 |
-| Windows Server 2019 | **Eingeschränkt, nicht geprüft:** nur mit installiertem Internetdruck-Client, beidseitiger Druck fehlt in der Regel |
-| Älter | **Nicht unterstützt** |
+| Windows 10 ab Version 21H2, auch LTSC 2021 | **Sollte gehen, nicht geprüft:** dieselbe Generation wie Server 2022 |
+| Älter, z. B. Windows Server 2019 und Windows 10 LTSC 2019 | **Nicht unterstützt.** Der Agent versucht es trotzdem über einen älteren Weg, siehe unten |
 
 Vor dem Verteilen an viele Rechner den Agenten auf je einem Rechner pro Windows-Version ausprobieren.
 
