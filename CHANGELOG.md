@@ -16,6 +16,9 @@ program, newer packages) are listed on the
   and two-sided printing are kept.
 - Windows Server 2019 and older, and as the last resort elsewhere: the agent uses the older internet port of Windows and says so
   in the log. Needs the Internet Printing Client; two-sided printing is usually missing there. Not tested on Server 2019 itself.
+- If Windows sets such a printer up over remains of an earlier one, it does not read colour and two-sided printing from it (seen on
+  a Server 2022). The agent notices, removes queue, device and port and sets it up once from scratch.
+- Much faster on such a computer: about 7 instead of 45 seconds per printer after the first one.
 - The agent and the Windows script check at the end whether the printers they set up are still there.
 - Removing a printer also removes its Windows port if Windows leaves it behind.
 - The log says so when the agent waits for another run.

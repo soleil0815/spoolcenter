@@ -86,6 +86,7 @@ TEXT = {
         "later": "WAITING: $Name - renewing it did not work today, next attempt tomorrow",
         "too_old": "This Windows cannot set up printers by their IPP address (Windows Server 2019 and older): see the manual, Windows servers",
         "direct": "NOTE: $Name was set up over the older internet port of Windows. Windows does not offer two-sided printing there: see the manual, Windows servers",
+        "unread": "NOTE: Windows did not read from $Name what it can do, two-sided printing may be missing: see the manual, troubleshooting",
         "vanished": "ERROR: $Name was set up, but Windows removed it again",
         "waiting": "Another run of the agent is active or broke off: waiting, ten minutes at most",
         "not_created": "Windows did not create the printer",
@@ -150,6 +151,7 @@ TEXT = {
         "later": "WARTET: $Name - das Erneuern hat heute nicht geklappt, naechster Versuch morgen",
         "too_old": "Dieses Windows kann keine Drucker ueber ihre IPP-Adresse einrichten (Windows Server 2019 und aelter): siehe Handbuch, Windows-Server",
         "direct": "HINWEIS: $Name wurde ueber den aelteren Internet-Anschluss von Windows eingerichtet. Beidseitigen Druck bietet Windows dort nicht an: siehe Handbuch, Windows-Server",
+        "unread": "HINWEIS: Windows hat von $Name nicht gelesen, was er kann, beidseitiger Druck fehlt vielleicht: siehe Handbuch, Fehlerbehebung",
         "vanished": "FEHLER: $Name wurde eingerichtet, Windows hat ihn aber wieder entfernt",
         "waiting": "Ein anderer Lauf des Agenten ist aktiv oder wurde abgebrochen: warte hoechstens zehn Minuten",
         "not_created": "Windows hat den Drucker nicht angelegt",
@@ -550,6 +552,7 @@ foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
         $Created += $Name
         Write-Log "{t["new"]}"
         if ($script:Direct) {{ Write-Log "{t["direct"]}" }}
+        if ($script:Unread) {{ Write-Log "{t["unread"]}" }}
     }} catch {{
         $Errors++
         Write-Log "{t["error"]}"

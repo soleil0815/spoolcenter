@@ -140,6 +140,10 @@ function Remove-SpoolPrinter([string]$Name, [string]$Url) {
 # without an IPP device, so also on Windows Server 2019 and older, but needs the feature "Internet Printing
 # Client", and Windows does not learn from the printer whether it can print two-sided.
 #
+# Test-PrinterRead: seen on a Windows Server 2022 with IPP devices of earlier attempts: the queue on the old port
+# printed, but without two-sided printing, again and again. After removing queue, device and port together
+# Windows read everything. Only checked for queues the agent put on a port itself.
+#
 # Clear-OldPairing: the same device paired under another address (http instead of https) and without a queue.
 # With a queue on its port it can be removed properly, and Windows forgets the pairing.
 #
@@ -231,7 +235,9 @@ function Add-QueueOnPort([string]$Name, [string[]]$Uuids, [string]$Location) {
     return $false
 }
 function Connect-SpoolPort([string]$Name, [string]$Url, [string]$Location) {
-    return (Add-QueueOnPort $Name @(Get-SpoolUuid $Url) $Location)
+    if (-not (Add-QueueOnPort $Name @(Get-SpoolUuid $Url) $Location)) { return $false }
+    $script:OnPort = $true
+    return $true
 }
 # $script:Direct tells the caller that this way was used
 function Add-DirectPrinter([string]$Name, [string]$Url, [string]$Location) {
@@ -272,7 +278,30 @@ function Test-DriverFault($Since) {
     $Found = @(Get-WinEvent -FilterHashtable $Filter -MaxEvents 20 -ErrorAction SilentlyContinue | Where-Object { "$($_.Message)" -like '*Microsoft IPP Class Driver*' })
     return ($Found.Count -gt 0)
 }
+# Did Windows read from the printer what it can do? Then the driver keeps the state of that answer
+function Test-PrinterRead([string]$Name) {
+    $Path = "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers\$Name\PrinterDriverData"
+    foreach ($Try in 1..6) {
+        if (Get-ItemProperty -LiteralPath $Path -Name V4_PDC_ChangeID -ErrorAction SilentlyContinue) { return $true }
+        Start-Sleep -Seconds 2
+    }
+    return $false
+}
 function Add-SpoolPrinter([string]$Name, [string]$Url, [string]$Location) {
+    $script:Unread = $false
+    if (-not (Add-SpoolQueue $Name $Url $Location)) { return $false }
+    if (-not $script:OnPort -or (Test-PrinterRead $Name)) { return $true }
+    # an old IPP device or port: Windows prints over it but does not ask the printer. Once from scratch
+    $Uuids = @(Get-SpoolUuid $Url)
+    $null = Remove-SpoolPrinter $Name $Url
+    Clear-SpoolPort $Uuids
+    Start-Sleep -Seconds 5
+    if (-not (Add-SpoolQueue $Name $Url $Location)) { return $false }
+    $script:Unread = $script:OnPort -and -not (Test-PrinterRead $Name)
+    return $true
+}
+function Add-SpoolQueue([string]$Name, [string]$Url, [string]$Location) {
+    $script:OnPort = $false
     $script:Direct = $false
     if (-not (Test-IppSupport)) {
         if (Add-DirectPrinter $Name $Url $Location) { return $true }

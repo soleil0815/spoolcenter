@@ -67,6 +67,7 @@ TEXT = {
         "restored": "KEPT: $($p.Name) could not be renewed and prints to its old address again",
         "too_old": "This Windows cannot set up printers by their IPP address (Windows Server 2019 and older): see the manual, Windows servers",
         "direct": "NOTE: $($p.Name) was set up over the older internet port of Windows. Windows does not offer two-sided printing there: see the manual, Windows servers",
+        "unread": "NOTE: Windows did not read from $($p.Name) what it can do, two-sided printing may be missing: see the manual, troubleshooting",
         "vanished": "ERROR: $Name was set up, but Windows removed it again",
         "not_created": "Windows did not create the printer",
         "default_fail": "Could not set the default printer: $($_.Exception.Message)",
@@ -125,6 +126,7 @@ TEXT = {
         "restored": "BEHALTEN: $($p.Name) liess sich nicht erneuern und druckt wieder an die alte Adresse",
         "too_old": "Dieses Windows kann keine Drucker ueber ihre IPP-Adresse einrichten (Windows Server 2019 und aelter): siehe Handbuch, Windows-Server",
         "direct": "HINWEIS: $($p.Name) wurde ueber den aelteren Internet-Anschluss von Windows eingerichtet. Beidseitigen Druck bietet Windows dort nicht an: siehe Handbuch, Windows-Server",
+        "unread": "HINWEIS: Windows hat von $($p.Name) nicht gelesen, was er kann, beidseitiger Druck fehlt vielleicht: siehe Handbuch, Fehlerbehebung",
         "vanished": "FEHLER: $Name wurde eingerichtet, Windows hat ihn aber wieder entfernt",
         "not_created": "Windows hat den Drucker nicht angelegt",
         "default_fail": "Standarddrucker konnte nicht gesetzt werden: $($_.Exception.Message)",
@@ -374,6 +376,7 @@ foreach ($p in $Printers) {{
         $Created += $p.Name
         Write-Log "{t["new"]}"
         if ($script:Direct) {{ Write-Log "{t["direct"]}" }}
+        if ($script:Unread) {{ Write-Log "{t["unread"]}" }}
     }} catch {{
         $Errors++
         Write-Log "{t["error"]}"

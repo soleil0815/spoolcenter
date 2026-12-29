@@ -21,6 +21,7 @@ function PrintedTo {
     }
     return 'nothing arrived'
 }
+function TwoSided([string]$Printer) { return (Get-PrintConfiguration -PrinterName $Printer).PrintCapabilitiesXML -match 'TwoSided' }
 function Run([string]$What) {
     Write-Host "--- $What"
     $script:Out = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $Agent 2>&1 | Out-String
@@ -97,6 +98,7 @@ Start-Sleep 12
 "--- IPP device and port there, no queue (also when Windows cannot install it)"
 Get-CimInstance Win32_Printer | Where-Object Name -eq $Name | Remove-CimInstance
 Run 'queue on the port that is there'
+Assert 'Windows knows two-sided printing' (TwoSided $Name)
 Assert 'the queue is back at once' (((Names) -contains $Name) -and $Out -match 'errors: 0')
 Assert 'and prints' ((PrintedTo) -like '63?')
 Set-ItemProperty $Policy PrintPort 632 -Type DWord
@@ -142,10 +144,22 @@ Run 'three printers, second run'
 Assert 'nothing to do' (([regex]::Matches($Out, '  OK: ')).Count -eq 3 -and $Out -match 'errors: 0')
 Start-Sleep 20
 Assert 'and they stay' (@($Three | Where-Object { (Names) -contains $_ }).Count -eq 3 -and @(Devices).Count -eq 3)
+"--- Windows has not read what the printer can do: once from scratch, the others stay"
+$AgentText = [IO.File]::ReadAllText($Agent)
+$Unread = "$PSScriptRoot\unread.ps1"
+[IO.File]::WriteAllText($Unread, $AgentText.Replace('V4_PDC_ChangeID', 'NoSuchValue'), (New-Object Text.UTF8Encoding $true))
+Get-CimInstance Win32_Printer | Where-Object Name -eq 'Printer Room 6' | Remove-CimInstance
+$null = Add-Printer -Name 'Lexmark-XC9236' -IppURL 'https://localhost:632/printers/Lexmark-XC9236' -ErrorAction SilentlyContinue
+Start-Sleep 5
+$Agent, $Keep = $Unread, $Agent
+Run 'set up again'
+Get-CimInstance Win32_Printer | Where-Object Name -eq 'Printer Room 6' | Remove-CimInstance
+Run 'on the port that is left'
+$Agent = $Keep
+Assert 'all three are there, with two-sided printing' (@($Three | Where-Object { (Names) -contains $_ -and (TwoSided $_) }).Count -eq 3 -and $Out -match 'errors: 0')
 "--- the older internet port, the last way"
 $null = Install-WindowsFeature Internet-Print-Client
 Restart-Service Spooler -Force; Start-Sleep 5
-$AgentText = [IO.File]::ReadAllText($Agent)
 $Old = "$PSScriptRoot\old-windows.ps1"
 [IO.File]::WriteAllText($Old, ($AgentText -replace "'IppURL' \}\)\.Count", "'NoSuch' }).Count"), (New-Object Text.UTF8Encoding $true))
 Get-CimInstance Win32_Printer | Where-Object Name -eq 'Printer Room 7' | Remove-CimInstance
