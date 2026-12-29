@@ -147,15 +147,15 @@ Assert 'and they stay' (@($Three | Where-Object { (Names) -contains $_ }).Count 
 "--- Windows has not read what the printer can do: once from scratch, the others stay"
 $AgentText = [IO.File]::ReadAllText($Agent)
 $Unread = "$PSScriptRoot\unread.ps1"
-[IO.File]::WriteAllText($Unread, $AgentText.Replace('V4_PDC_ChangeID', 'NoSuchValue'), (New-Object Text.UTF8Encoding $true))
+# every new queue counts as "put on the port by the agent" and never as read: must go through the clean-up
+$Text = $AgentText.Replace('V4_PDC_ChangeID', 'NoSuchValue').Replace('$script:OnPort = $false', '$script:OnPort = $true')
+[IO.File]::WriteAllText($Unread, $Text, (New-Object Text.UTF8Encoding $true))
 Get-CimInstance Win32_Printer | Where-Object Name -eq 'Printer Room 6' | Remove-CimInstance
-$null = Add-Printer -Name 'Lexmark-XC9236' -IppURL 'https://localhost:632/printers/Lexmark-XC9236' -ErrorAction SilentlyContinue
 Start-Sleep 5
 $Agent, $Keep = $Unread, $Agent
-Run 'set up again'
-Get-CimInstance Win32_Printer | Where-Object Name -eq 'Printer Room 6' | Remove-CimInstance
-Run 'on the port that is left'
+Run 'set up, cleaned up, set up again'
 $Agent = $Keep
+Assert 'the clean-up ran' ($Out -match 'NOTE: Windows did not read from Printer Room 6' -and $Out -match 'NEW: Printer Room 6')
 Assert 'all three are there, with two-sided printing' (@($Three | Where-Object { (Names) -contains $_ -and (TwoSided $_) }).Count -eq 3 -and $Out -match 'errors: 0')
 "--- the older internet port, the last way"
 $null = Install-WindowsFeature Internet-Print-Client
