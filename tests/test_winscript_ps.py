@@ -126,8 +126,9 @@ function Rename-FakePrinter($Old, $New) {
     foreach ($d in @($global:Pnp)) { if ($d.cls -eq 'PrintQueue' -and $d.name -eq $Old) { $d.name = $New } }
 }
 function Start-Sleep { }
+function Get-WinEvent { }
 function Invoke-CimMethod {
-    param($Namespace, $ClassName, $MethodName, $Arguments)
+    param($Namespace, $ClassName, $MethodName, $Arguments, $OperationTimeoutSec)
     if ($MethodName -eq 'RenamePrinter') { foreach ($o in $input) { Rename-FakePrinter $o.Name $Arguments.NewPrinterName }; return }
     if ($ClassName -ne 'MSFT_Printer') { return }
     if ($MethodName -eq 'AddByExistingPort') {

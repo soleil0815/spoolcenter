@@ -265,6 +265,13 @@ function Test-IppSupport {   # Windows Server 2019 and older cannot set up a pri
     $Method = @($Class.CimClassMethods | Where-Object { $_.Name -eq 'AddByAdaptivePort' })
     return [bool]@($Method | ForEach-Object { $_.Parameters } | Where-Object { $_.Name -eq 'IppURL' }).Count
 }
+# Windows could not install the IPP driver itself (event 215) since then: the device and the port are there, the
+# queue will never come
+function Test-DriverFault($Since) {
+    $Filter = @{ LogName = 'Microsoft-Windows-PrintService/Admin'; Id = 215; StartTime = $Since }
+    $Found = @(Get-WinEvent -FilterHashtable $Filter -MaxEvents 20 -ErrorAction SilentlyContinue | Where-Object { "$($_.Message)" -like '*Microsoft IPP Class Driver*' })
+    return ($Found.Count -gt 0)
+}
 function Add-SpoolPrinter([string]$Name, [string]$Url, [string]$Location) {
     $script:Direct = $false
     if (-not (Test-IppSupport)) {
@@ -282,6 +289,8 @@ function Add-SpoolPrinter([string]$Name, [string]$Url, [string]$Location) {
     # a repair restarts the spooler: for the same printer once a day at most, if it did not help
     $Mark = Join-Path 'HKLM:\SOFTWARE\SpoolCenter\Repair' $Name
     $Day = '{0:yyyy-MM-dd}' -f (Get-Date)
+    # known not to work on this computer: no waiting for Windows (it takes half a minute per printer to give up)
+    $Known = Test-DriverFault (Get-Date).AddDays(-7)
     foreach ($Round in 1..2) {
         if ($Round -eq 2) {
             if ("$((Get-ItemProperty -LiteralPath $Mark -Name Day -ErrorAction SilentlyContinue).Day)" -eq $Day) { break }
@@ -291,14 +300,17 @@ function Add-SpoolPrinter([string]$Name, [string]$Url, [string]$Location) {
             if (Test-Printer $Name) { Remove-Item -LiteralPath $Mark -Recurse; return $true }
         }
         $Problem = $null
+        $Limit = @{}
+        if ($Known -and $Round -eq 1) { $Limit.OperationTimeoutSec = 6 }
+        $Since = Get-Date
         try {
-            $null = Invoke-CimMethod -Namespace root/StandardCimv2 -ClassName MSFT_Printer -MethodName AddByAdaptivePort -Arguments $NewPrinter
+            $null = Invoke-CimMethod -Namespace root/StandardCimv2 -ClassName MSFT_Printer -MethodName AddByAdaptivePort -Arguments $NewPrinter @Limit
         } catch { $Problem = $_ }
         # after a repair Windows sets the device up from scratch, which takes longer on a slow computer
         $Tries = if ($Round -eq 2) { 20 } else { 5 }
         for ($Try = 1; $Try -le $Tries; $Try++) {
             $Done = (Test-Printer $Name) -or (Rename-SelfNamed $Name $Url)
-            if (-not $Done -and $Try -eq $Tries) { $Done = Connect-SpoolPort $Name $Url $Location }
+            if (-not $Done -and ($Try -eq $Tries -or (Test-DriverFault $Since))) { $Done = Connect-SpoolPort $Name $Url $Location }
             if ($Done) {
                 if ($Round -eq 2) { Remove-Item -LiteralPath $Mark -Recurse }
                 return $true
