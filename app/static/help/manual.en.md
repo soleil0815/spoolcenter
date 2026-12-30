@@ -330,9 +330,8 @@ The agent sets up printers on Windows servers, too. Which Windows versions are t
 | Windows | Status |
 |---|---|
 | Windows 11, Windows Server 2025 and 2022 | **Tested:** set up, print, change the address, remove – the servers automatically with every change, Windows 11 by hand |
-| Windows 10 (version 2004 and later) | **Should work, not tested:** same generation as Server 2022 |
-| Windows Server 2019 | **Limited, not tested:** only with the Internet Printing Client installed, two-sided printing is usually missing |
-| Older | **Not supported** |
+| Windows 10 version 21H2 and later, also LTSC 2021 | **Should work, not tested:** same generation as Server 2022 |
+| Older, e.g. Windows Server 2019 and Windows 10 LTSC 2019 | **Not supported.** The agent still tries an older way, see below |
 
 Before deploying to many computers, try the agent on one computer per Windows version.
 
