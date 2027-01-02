@@ -170,6 +170,28 @@ $Agent = $Keep
 Assert 'set up over the address as port' ($Out -match 'NOTE: Printer Room 7' -and (Get-CimInstance Win32_Printer | Where-Object Name -eq 'Printer Room 7').PortName -like 'https://*')
 $Name = 'Printer Room 7'
 Assert 'and prints' ((PrintedTo) -eq '632')
+function PortOf([string]$Printer) { return "$((Get-CimInstance Win32_Printer | Where-Object Name -eq $Printer).PortName)" }
+"--- Windows was updated and knows printers by address now"
+$State = 'HKLM:\SOFTWARE\SpoolCenter\Agent\Printers\Printer Room 7'
+Assert 'the state of Windows was noted' ((Get-ItemProperty $State).DirectBuild -match '^\d+\.\d+$')
+Run 'same state of Windows: no attempt'
+Assert 'left alone' ($Out -match 'OK: Printer Room 7' -and (PortOf $Name) -like 'https://*')
+# an attempt that fails: nothing of the normal way works
+$Broken = "$PSScriptRoot\broken.ps1"
+[IO.File]::WriteAllText($Broken, $AgentText.Replace('-MethodName AddByAdaptivePort', '-MethodName NoSuch'), (New-Object Text.UTF8Encoding $true))
+Remove-ItemProperty $State DirectBuild
+$Agent, $Keep = $Broken, $Agent
+Run 'the attempt fails'
+$Agent = $Keep
+Assert 'the printer that worked is back' ($Out -match 'OK: Printer Room 7' -and $Out -match 'errors: 0' -and (PortOf $Name) -like 'https://*' -and -not ((Names) -like '*(old)*'))
+Assert 'and still prints' ((PrintedTo) -eq '632')
+Set-ItemProperty $State DirectBuild '20348.1'
+Run 'after an update'
+Assert 'switched to the normal way' ($Out -match 'SWITCHED: Printer Room 7' -and (PortOf $Name) -like 'WSD-*' -and (TwoSided $Name))
+Assert 'nothing of the old one is left, the others are there' (-not ((Names) -like '*(old)*') -and @($Three | Where-Object { (Names) -contains $_ }).Count -eq 3)
+Assert 'and prints' ((PrintedTo) -eq '632')
+Run 'afterwards'
+Assert 'nothing to do' (([regex]::Matches($Out, '  OK: ')).Count -eq 3 -and $Out -match 'errors: 0')
 $Name = 'Printer Room 1'
 "--- uninstall"
 $Out = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $Agent -Uninstall 2>&1 | Out-String; $Out

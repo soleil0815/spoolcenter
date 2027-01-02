@@ -250,7 +250,7 @@ For the Group Policy agent and the Windows script:
 | Windows | Status |
 |---|---|
 | Windows 11, Windows Server 2025 and 2022 | **Tested:** set up, print, change the address, remove – the servers automatically with every change, Windows 11 by hand |
-| Windows 10 version 21H2 and later, also LTSC 2021 | **Should work, not tested:** same generation as Server 2022 |
+| Windows 10 version 21H2 and later, also LTSC 2021 | **Tested by hand** (LTSC 2021 with current Windows updates): set up, two-sided printing is offered |
 | Older, e.g. Windows Server 2019 and Windows 10 LTSC 2019 | **Not supported.** The agent still tries an older way, see the manual |
 
 ### Windows scripts in detail

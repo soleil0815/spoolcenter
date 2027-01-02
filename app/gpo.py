@@ -27,7 +27,7 @@ import io
 import zipfile
 
 from .pshelpers import PROBE_PRINT_URL, REMOVE_PRINTER
-AGENT_VERSION = 6
+AGENT_VERSION = 7
 NAMESPACE = "SpoolCenter.Policies.SpoolCenter"
 
 TEXT = {
@@ -87,6 +87,7 @@ TEXT = {
         "too_old": "This Windows cannot set up printers by their IPP address (Windows Server 2019 and older): see the manual, Windows servers",
         "direct": "NOTE: $Name was set up over the older internet port of Windows. Windows does not offer two-sided printing there: see the manual, Windows servers",
         "unread": "NOTE: Windows did not read from $Name what it can do, two-sided printing may be missing: see the manual, troubleshooting",
+        "upgraded": "SWITCHED: $Name now uses the normal way of Windows, with everything the printer can do",
         "vanished": "ERROR: $Name was set up, but Windows removed it again",
         "waiting": "Another run of the agent is active or broke off: waiting, ten minutes at most",
         "not_created": "Windows did not create the printer",
@@ -152,6 +153,7 @@ TEXT = {
         "too_old": "Dieses Windows kann keine Drucker ueber ihre IPP-Adresse einrichten (Windows Server 2019 und aelter): siehe Handbuch, Windows-Server",
         "direct": "HINWEIS: $Name wurde ueber den aelteren Internet-Anschluss von Windows eingerichtet. Beidseitigen Druck bietet Windows dort nicht an: siehe Handbuch, Windows-Server",
         "unread": "HINWEIS: Windows hat von $Name nicht gelesen, was er kann, beidseitiger Druck fehlt vielleicht: siehe Handbuch, Fehlerbehebung",
+        "upgraded": "UMGESTELLT: $Name laeuft jetzt ueber den normalen Weg von Windows, mit allem, was der Drucker kann",
         "vanished": "FEHLER: $Name wurde eingerichtet, Windows hat ihn aber wieder entfernt",
         "waiting": "Ein anderer Lauf des Agenten ist aktiv oder wurde abgebrochen: warte hoechstens zehn Minuten",
         "not_created": "Windows hat den Drucker nicht angelegt",
@@ -520,7 +522,17 @@ foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
         }}
         if ($Existing) {{
             if (-not $Ours -and -not $ByScript) {{ Write-Log "{t["skip"]}"; continue }}
-            if ($Ours -and $Managed[$Name].Entry -eq $W.Entry) {{ Write-Log "{t["ok"]}"; continue }}
+            if ($Ours -and $Managed[$Name].Entry -eq $W.Entry) {{
+                if (Update-DirectPrinter $Existing $Url $W.Location (Join-Path $Key $Name)) {{
+                    $SetUp = $true
+                    $Created += $Name
+                    Write-Log "{t["upgraded"]}"
+                    if ($script:Unread) {{ Write-Log "{t["unread"]}" }}
+                }} else {{
+                    Write-Log "{t["ok"]}"
+                }}
+                continue
+            }}
         }}
         $Reason = Test-PrintUrl $Url
         if ($Reason) {{
@@ -551,7 +563,8 @@ foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
         $SetUp = $true
         $Created += $Name
         Write-Log "{t["new"]}"
-        if ($script:Direct) {{ Write-Log "{t["direct"]}" }}
+        if ($script:Direct) {{ Set-DirectBuild $Sub.PSPath; Write-Log "{t["direct"]}" }}
+        Remove-DirectLeftover $Name $Url
         if ($script:Unread) {{ Write-Log "{t["unread"]}" }}
     }} catch {{
         $Errors++

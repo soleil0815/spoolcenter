@@ -330,19 +330,20 @@ The agent sets up printers on Windows servers, too. Which Windows versions are t
 | Windows | Status |
 |---|---|
 | Windows 11, Windows Server 2025 and 2022 | **Tested:** set up, print, change the address, remove – the servers automatically with every change, Windows 11 by hand |
-| Windows 10 version 21H2 and later, also LTSC 2021 | **Should work, not tested:** same generation as Server 2022 |
+| Windows 10 version 21H2 and later, also LTSC 2021 | **Tested by hand** (LTSC 2021 with current Windows updates): set up, two-sided printing is offered |
 | Older, e.g. Windows Server 2019 and Windows 10 LTSC 2019 | **Not supported.** The agent still tries an older way, see below |
 
 Before deploying to many computers, try the agent on one computer per Windows version.
 
 - **Windows Server 2022, Windows 10:** use agent version 6 or newer. Older versions report an error there, because Windows first gives the printer a name of its own. Normally no additional features are needed. If the server has a second, newer package of the "Microsoft IPP Class Driver", Windows cannot finish setting up the printer itself (event 215 with `0x80070002`); the agent then uses the driver that is already installed. That takes almost a minute for the first printer, then a few seconds.
+- **Windows 10 without current updates:** an old state does not know the normal way yet. The agent then sets the printers up over the older internet port, without two-sided printing, and writes a note to the log. After the Windows updates it switches them itself from version 7 on (`SWITCHED` in the log). The previous printer stays until the new one is there.
 - **Windows Server 2019:** this system cannot set up a printer by its IPP address. There the agent tries the older internet port of Windows and writes a note to the log. This needs the Internet Printing Client, in a PowerShell as administrator:
 
 ```
 Install-WindowsFeature Internet-Print-Client        # then restart the server
 ```
 
-  This way Windows does not read what the printer can do: two-sided printing is usually missing. It has not been tested on Server 2019 itself, so try it with one printer first. On newer systems it is only the last resort. If the note appears in the log there, delete the printer in Settings and start the agent again; it then tries the normal way first.
+  This way Windows does not read what the printer can do: two-sided printing is usually missing. It has not been tested on Server 2019 itself, so try it with one printer first. On newer systems it is only the last resort. There the agent tries the normal way once after every Windows update by itself. To do it at once, delete the printer in Settings and start the agent.
 - **Domain controllers:** better leave the service **Print Spooler** switched off there for security reasons and do not deploy printers.
 
 **Good to know:** before the agent removes or renews a printer, it briefly restarts the service **Print Spooler**. Without that, Windows keeps remains and then refuses to set the printer up again. It first waits up to 30 seconds for running print jobs. In normal operation, when nothing changes, it restarts nothing.
