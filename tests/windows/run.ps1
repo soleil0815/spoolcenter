@@ -92,7 +92,7 @@ Set-ItemProperty $Policy Encrypted 0 -Type DWord
 Run 'pairing for https, http wanted'
 Assert 'set up, with http' (((Names) -contains $Name) -and $Out -match 'errors: 0')
 Assert 'and prints' ((PrintedTo) -like '63?')
-Assert 'nothing else is left' (-not ((Names) -like '*(old)*') -and @(Devices).Count -eq 1)
+Assert 'nothing else is left' (-not ((Names) -like '* (new)*') -and @(Devices).Count -eq 1)
 'Test page' | Out-Printer -Name $Name
 Start-Sleep 12
 "--- IPP device and port there, no queue (also when Windows cannot install it)"
@@ -183,12 +183,14 @@ Remove-ItemProperty $State DirectBuild
 $Agent, $Keep = $Broken, $Agent
 Run 'the attempt fails'
 $Agent = $Keep
-Assert 'the printer that worked is back' ($Out -match 'OK: Printer Room 7' -and $Out -match 'errors: 0' -and (PortOf $Name) -like 'https://*' -and -not ((Names) -like '*(old)*'))
+"  noted after the attempt: $((Get-ItemProperty $State).DirectBuild)"
+Assert 'the printer that worked is still there' ($Out -match 'OK: Printer Room 7' -and $Out -match 'errors: 0' -and (PortOf $Name) -like 'https://*' -and -not ((Names) -like '* (new)*'))
 Assert 'and still prints' ((PrintedTo) -eq '632')
 Set-ItemProperty $State DirectBuild '20348.1'
+"  waiting jobs: $(@(Get-CimInstance Win32_PrintJob | ForEach-Object { "$($_.Name) $($_.JobStatus)" }) -join '; ')"
 Run 'after an update'
 Assert 'switched to the normal way' ($Out -match 'SWITCHED: Printer Room 7' -and (PortOf $Name) -like 'WSD-*' -and (TwoSided $Name))
-Assert 'nothing of the old one is left, the others are there' (-not ((Names) -like '*(old)*') -and @($Three | Where-Object { (Names) -contains $_ }).Count -eq 3)
+Assert 'nothing of the old one is left, the others are there' (-not ((Names) -like '* (new)*') -and @($Three | Where-Object { (Names) -contains $_ }).Count -eq 3)
 Assert 'and prints' ((PrintedTo) -eq '632')
 Run 'afterwards'
 Assert 'nothing to do' (([regex]::Matches($Out, '  OK: ')).Count -eq 3 -and $Out -match 'errors: 0')

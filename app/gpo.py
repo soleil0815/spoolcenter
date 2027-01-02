@@ -564,7 +564,6 @@ foreach ($Name in @($Wanted.Keys | Sort-Object)) {{
         $Created += $Name
         Write-Log "{t["new"]}"
         if ($script:Direct) {{ Set-DirectBuild $Sub.PSPath; Write-Log "{t["direct"]}" }}
-        Remove-DirectLeftover $Name $Url
         if ($script:Unread) {{ Write-Log "{t["unread"]}" }}
     }} catch {{
         $Errors++

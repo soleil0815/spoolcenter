@@ -384,7 +384,6 @@ foreach ($p in $Printers) {{
         $Created += $p.Name
         Write-Log "{t["new"]}"
         if ($script:Direct) {{ Set-DirectBuild $Sub.PSPath; Write-Log "{t["direct"]}" }}
-        Remove-DirectLeftover $p.Name $p.Url
         if ($script:Unread) {{ Write-Log "{t["unread"]}" }}
     }} catch {{
         $Errors++
