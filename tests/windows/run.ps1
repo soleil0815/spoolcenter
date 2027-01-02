@@ -21,7 +21,14 @@ function PrintedTo {
     }
     return 'nothing arrived'
 }
-function TwoSided([string]$Printer) { return (Get-PrintConfiguration -PrinterName $Printer).PrintCapabilitiesXML -match 'TwoSided' }
+# right after a printer was set up Windows may still answer with "unspecified failure"
+function TwoSided([string]$Printer) {
+    foreach ($Try in 1..10) {
+        if ((Get-PrintConfiguration -PrinterName $Printer -ErrorAction SilentlyContinue).PrintCapabilitiesXML -match 'TwoSided') { return $true }
+        Start-Sleep 2
+    }
+    return $false
+}
 function Run([string]$What) {
     Write-Host "--- $What"
     $script:Out = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $Agent 2>&1 | Out-String

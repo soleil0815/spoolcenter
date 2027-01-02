@@ -194,9 +194,10 @@ $Log = Join-Path $LogDir '{t["log"]}'
 function Write-Log([string]$Text) {{
     $Line = '{{0:yyyy-MM-dd HH:mm:ss}}  {{1}}' -f (Get-Date), $Text
     if (-not $Check -and -not $UserDefault) {{
-        # a second run may be writing just now; the log is no reason to stop
+        # a second run may be writing just now; the log is no reason to stop. Not Add-Content: if two runs write at
+        # the same moment, both keep the file open and shut each other out until they end
         foreach ($Try in 1..10) {{
-            try {{ Add-Content -Path $Log -Value $Line -Encoding UTF8; break }} catch {{ Start-Sleep -Milliseconds 200 }}
+            try {{ $Line | Out-File -FilePath $Log -Append -Encoding utf8 -Width 4096; break }} catch {{ Start-Sleep -Milliseconds 200 }}
         }}
     }}
     Write-Output $Line

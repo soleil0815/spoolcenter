@@ -6,6 +6,7 @@ import io
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+from pathlib import Path
 
 from app import gpo
 
@@ -83,3 +84,11 @@ def test_printer_list_for_the_agent_only_shared_queues(monkeypatch):
     body = json.loads(main.deploy_printers().body)
     assert body["format"] == "spoolcenter-printers" and body["agent_version"] == gpo.AGENT_VERSION
     assert body["printers"] == [{"queue": "a", "display": "A", "location": "EG", "generation": 3, "groups": ["GG-A"]}]
+
+
+def test_two_runs_can_write_the_log():
+    # Add-Content keeps the file open when two runs write at the same moment: both lose their lines
+    from app import gpo, winscript
+    for text in (gpo.agent_script("de"), gpo.agent_script("en"), Path(winscript.__file__).read_text(encoding="utf-8")):
+        assert "Add-Content -" not in text
+        assert "Out-File -FilePath $Log -Append -Encoding utf8" in text

@@ -235,7 +235,12 @@ if (-not $Check) {{ New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 $Log = Join-Path $LogDir '{t["log"]}'
 function Write-Log([string]$Text) {{
     $Line = '{{0:yyyy-MM-dd HH:mm:ss}}  {{1}}' -f (Get-Date), $Text
-    if (-not $Check) {{ Add-Content -Path $Log -Value $Line -Encoding UTF8 }}
+    if (-not $Check) {{
+        # not Add-Content: two runs writing at the same moment would shut each other out (see app/gpo.py)
+        foreach ($Try in 1..10) {{
+            try {{ $Line | Out-File -FilePath $Log -Append -Encoding utf8 -Width 4096; break }} catch {{ Start-Sleep -Milliseconds 200 }}
+        }}
+    }}
     Write-Output $Line
 }}
 {REMOVE_PRINTER}$TooOld = "{t["too_old"]}"

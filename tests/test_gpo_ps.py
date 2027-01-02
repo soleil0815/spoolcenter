@@ -64,7 +64,7 @@ function pnputil.exe {
 function Join-Path { "$($args[0])\$($args[1])" }
 function Get-CimClass { param($Namespace, $ClassName, $ErrorAction) $M = if ($env:T_OLD_WINDOWS) { 'DeviceURL' } else { 'IppUrl' }
     [pscustomobject]@{ CimClassMethods = @([pscustomobject]@{ Name = 'AddByAdaptivePort'; Parameters = @([pscustomobject]@{ Name = 'Name' }, [pscustomobject]@{ Name = $M }) }) } }
-function Add-Content { }
+function Out-File { }
 function Restart-Service { param($Name, [switch]$Force, $WarningAction, $ErrorAction) $null = $global:Calls.Add("restart $Name") }
 function Stop-Service { param($Name, [switch]$Force, $WarningAction) }
 function Start-Service { param($Name) }
