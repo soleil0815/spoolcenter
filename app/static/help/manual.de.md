@@ -330,19 +330,20 @@ Der Agent richtet Drucker auch auf Windows-Servern ein. Welche Windows-Versionen
 | Windows | Stand |
 |---|---|
 | Windows 11, Windows Server 2025 und 2022 | **Geprüft:** einrichten, drucken, Adresse wechseln, entfernen – die Server bei jeder Änderung automatisch, Windows 11 von Hand |
-| Windows 10 ab Version 21H2, auch LTSC 2021 | **Sollte gehen, nicht geprüft:** dieselbe Generation wie Server 2022 |
+| Windows 10 ab Version 21H2, auch LTSC 2021 | **Geprüft von Hand** (LTSC 2021, mit aktuellen Windows-Updates): einrichten, beidseitiger Druck wird angeboten |
 | Älter, z. B. Windows Server 2019 und Windows 10 LTSC 2019 | **Nicht unterstützt.** Der Agent versucht es trotzdem über einen älteren Weg, siehe unten |
 
 Vor dem Verteilen an viele Rechner den Agenten auf je einem Rechner pro Windows-Version ausprobieren.
 
 - **Windows Server 2022, Windows 10:** Agent-Version 6 oder neuer verwenden. Ältere Versionen melden dort einen Fehler, weil Windows dem Drucker zunächst einen eigenen Namen gibt. Zusätzliche Features braucht es normalerweise nicht. Liegt auf dem Server ein zweites, neueres Paket des „Microsoft IPP Class Driver“, kann Windows den Drucker nicht selbst fertig einrichten (Ereignis 215 mit `0x80070002`); der Agent nimmt dann den Treiber, der schon installiert ist. Das dauert beim ersten Drucker knapp eine Minute, danach wenige Sekunden.
+- **Windows 10 ohne aktuelle Updates:** Ein alter Stand kennt den normalen Weg noch nicht. Der Agent richtet die Drucker dann über den älteren Internet-Anschluss ein, ohne beidseitigen Druck, und schreibt einen Hinweis ins Protokoll. Nach den Windows-Updates stellt er sie ab Version 7 selbst um (`UMGESTELLT` im Protokoll). Der bisherige Drucker bleibt dabei, bis der neue steht.
 - **Windows Server 2019:** Dieses System kann Drucker nicht über ihre IPP-Adresse einrichten. Der Agent versucht es dort über den älteren Internet-Anschluss von Windows und schreibt einen Hinweis ins Protokoll. Dafür muss der Internetdruck-Client installiert sein, in einer PowerShell als Administrator:
 
 ```
 Install-WindowsFeature Internet-Print-Client        # danach den Server neu starten
 ```
 
-  Auf diesem Weg liest Windows nicht aus, was der Drucker kann: Beidseitiger Druck fehlt in der Regel. Auf Server 2019 selbst ist er nicht getestet, also dort erst mit einem Drucker ausprobieren. Auf neueren Systemen ist er nur der letzte Ausweg. Steht der Hinweis dort im Protokoll, den Drucker in den Einstellungen löschen und den Agenten noch einmal starten; er versucht dann wieder zuerst den normalen Weg.
+  Auf diesem Weg liest Windows nicht aus, was der Drucker kann: Beidseitiger Druck fehlt in der Regel. Auf Server 2019 selbst ist er nicht getestet, also dort erst mit einem Drucker ausprobieren. Auf neueren Systemen ist er nur der letzte Ausweg. Den normalen Weg versucht der Agent dort nach jedem Windows-Update einmal von selbst. Sofort geht es, wenn du den Drucker in den Einstellungen löschst und den Agenten startest.
 - **Domänencontroller:** Dort den Dienst **Druckwarteschlange** aus Sicherheitsgründen besser ausgeschaltet lassen und keine Drucker verteilen.
 
 **Gut zu wissen:** Bevor der Agent einen Drucker entfernt oder erneuert, startet er den Dienst **Druckwarteschlange** kurz neu. Ohne das behält Windows Reste und lässt den Drucker danach nicht mehr einrichten. Vorher wartet er bis zu 30 Sekunden auf laufende Druckaufträge. Im normalen Betrieb, wenn sich nichts ändert, startet er nichts neu.

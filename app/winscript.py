@@ -68,6 +68,7 @@ TEXT = {
         "too_old": "This Windows cannot set up printers by their IPP address (Windows Server 2019 and older): see the manual, Windows servers",
         "direct": "NOTE: $($p.Name) was set up over the older internet port of Windows. Windows does not offer two-sided printing there: see the manual, Windows servers",
         "unread": "NOTE: Windows did not read from $($p.Name) what it can do, two-sided printing may be missing: see the manual, troubleshooting",
+        "upgraded": "SWITCHED: $($p.Name) now uses the normal way of Windows, with everything the printer can do",
         "vanished": "ERROR: $Name was set up, but Windows removed it again",
         "not_created": "Windows did not create the printer",
         "default_fail": "Could not set the default printer: $($_.Exception.Message)",
@@ -127,6 +128,7 @@ TEXT = {
         "too_old": "Dieses Windows kann keine Drucker ueber ihre IPP-Adresse einrichten (Windows Server 2019 und aelter): siehe Handbuch, Windows-Server",
         "direct": "HINWEIS: $($p.Name) wurde ueber den aelteren Internet-Anschluss von Windows eingerichtet. Beidseitigen Druck bietet Windows dort nicht an: siehe Handbuch, Windows-Server",
         "unread": "HINWEIS: Windows hat von $($p.Name) nicht gelesen, was er kann, beidseitiger Druck fehlt vielleicht: siehe Handbuch, Fehlerbehebung",
+        "upgraded": "UMGESTELLT: $($p.Name) laeuft jetzt ueber den normalen Weg von Windows, mit allem, was der Drucker kann",
         "vanished": "FEHLER: $Name wurde eingerichtet, Windows hat ihn aber wieder entfernt",
         "not_created": "Windows hat den Drucker nicht angelegt",
         "default_fail": "Standarddrucker konnte nicht gesetzt werden: $($_.Exception.Message)",
@@ -233,7 +235,12 @@ if (-not $Check) {{ New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 $Log = Join-Path $LogDir '{t["log"]}'
 function Write-Log([string]$Text) {{
     $Line = '{{0:yyyy-MM-dd HH:mm:ss}}  {{1}}' -f (Get-Date), $Text
-    if (-not $Check) {{ Add-Content -Path $Log -Value $Line -Encoding UTF8 }}
+    if (-not $Check) {{
+        # not Add-Content: two runs writing at the same moment would shut each other out (see app/gpo.py)
+        foreach ($Try in 1..10) {{
+            try {{ $Line | Out-File -FilePath $Log -Append -Encoding utf8 -Width 4096; break }} catch {{ Start-Sleep -Milliseconds 200 }}
+        }}
+    }}
     Write-Output $Line
 }}
 {REMOVE_PRINTER}$TooOld = "{t["too_old"]}"
@@ -350,7 +357,13 @@ foreach ($p in $Printers) {{
                 continue
             }}
             if ($Known[$p.Name] -eq $Entry) {{
-                Write-Log "{t["ok"]}"
+                if (Update-DirectPrinter $existing $p.Url $p.Location (Join-Path $Key $p.Name)) {{
+                    $Created += $p.Name
+                    Write-Log "{t["upgraded"]}"
+                    if ($script:Unread) {{ Write-Log "{t["unread"]}" }}
+                }} else {{
+                    Write-Log "{t["ok"]}"
+                }}
                 continue
             }}
         }}
@@ -375,7 +388,7 @@ foreach ($p in $Printers) {{
         New-ItemProperty -LiteralPath $Sub.PSPath -Name Entry -Value $Entry -PropertyType String -Force | Out-Null
         $Created += $p.Name
         Write-Log "{t["new"]}"
-        if ($script:Direct) {{ Write-Log "{t["direct"]}" }}
+        if ($script:Direct) {{ Set-DirectBuild $Sub.PSPath; Write-Log "{t["direct"]}" }}
         if ($script:Unread) {{ Write-Log "{t["unread"]}" }}
     }} catch {{
         $Errors++

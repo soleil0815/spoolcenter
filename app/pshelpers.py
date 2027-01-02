@@ -140,6 +140,13 @@ function Remove-SpoolPrinter([string]$Name, [string]$Url) {
 # without an IPP device, so also on Windows Server 2019 and older, but needs the feature "Internet Printing
 # Client", and Windows does not learn from the printer whether it can print two-sided.
 #
+# Update-DirectPrinter: such a printer changes to the normal way as soon as Windows can do it. Seen on a Windows
+# 10 LTSC 2021 set up without updates: it did not know printers by address yet, and after the updates the
+# printers stayed on the internet port, without two-sided printing. One attempt per state of Windows (build and
+# update revision), only without waiting print jobs and with the server in reach. The new one is set
+# up as "name (new)" and only then replaces the printer that works. If a run breaks off in between, the next one
+# finds the new printer by its address.
+#
 # Test-PrinterRead: seen on a Windows Server 2022 with IPP devices of earlier attempts: the queue on the old port
 # printed, but without two-sided printing, again and again. After removing queue, device and port together
 # Windows read everything. Only checked for queues the agent put on a port itself.
@@ -350,6 +357,34 @@ function Add-SpoolQueue([string]$Name, [string]$Url, [string]$Location) {
     if (Add-DirectPrinter $Name $Url $Location) { return $true }
     if ($Problem) { throw $Problem }
     return $false
+}
+function Get-WindowsBuild {
+    $v = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+    return ('{0}.{1}' -f $v.CurrentBuild, $v.UBR)
+}
+function Set-DirectBuild([string]$StatePath) {
+    $null = New-ItemProperty -LiteralPath $StatePath -Name DirectBuild -Value (Get-WindowsBuild) -PropertyType String -Force
+}
+function Update-DirectPrinter($Printer, [string]$Url, [string]$Location, [string]$StatePath) {
+    if ("$($Printer.PortName)" -notlike 'http*') { return $false }
+    $Tried = "$((Get-ItemProperty -LiteralPath $StatePath -Name DirectBuild -ErrorAction SilentlyContinue).DirectBuild)"
+    if ($Tried -eq (Get-WindowsBuild) -or -not (Test-IppSupport)) { return $false }
+    if (@(Get-CimInstance -ClassName Win32_PrintJob).Count -gt 0 -or (Test-PrintUrl $Url)) { return $false }
+    $Name = "$($Printer.Name)"
+    $New = "$Name (new)"
+    $Ok = $false
+    try { $Ok = (Add-SpoolPrinter $New $Url $Location) -and -not $script:Direct } catch { $null = $_ }
+    Set-DirectBuild $StatePath
+    if (-not $Ok) {
+        @(Get-CimInstance -ClassName Win32_Printer | Where-Object { $_.Name -eq $New }) | Remove-CimInstance
+        return $false
+    }
+    $null = Remove-SpoolPrinter $Name ''
+    foreach ($Try in 1..10) {
+        if (-not (Test-Printer $Name) -and (Rename-SelfNamed $Name $Url)) { break }
+        Start-Sleep -Seconds 1
+    }
+    return $true
 }
 function Get-Problem($Record) {
     $Text = "$($Record.Exception.Message)"

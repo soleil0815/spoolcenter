@@ -257,7 +257,7 @@ Für den Agenten der Gruppenrichtlinie und das Windows-Skript:
 | Windows | Stand |
 |---|---|
 | Windows 11, Windows Server 2025 und 2022 | **Geprüft:** einrichten, drucken, Adresse wechseln, entfernen – die Server bei jeder Änderung automatisch, Windows 11 von Hand |
-| Windows 10 ab Version 21H2, auch LTSC 2021 | **Sollte gehen, nicht geprüft:** dieselbe Generation wie Server 2022 |
+| Windows 10 ab Version 21H2, auch LTSC 2021 | **Geprüft von Hand** (LTSC 2021, mit aktuellen Windows-Updates): einrichten, beidseitiger Druck wird angeboten |
 | Älter, z. B. Windows Server 2019 und Windows 10 LTSC 2019 | **Nicht unterstützt.** Der Agent versucht es trotzdem über einen älteren Weg, siehe Handbuch |
 
 ### Die Windows-Skripte im Detail

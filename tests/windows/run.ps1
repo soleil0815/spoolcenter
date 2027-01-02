@@ -21,7 +21,14 @@ function PrintedTo {
     }
     return 'nothing arrived'
 }
-function TwoSided([string]$Printer) { return (Get-PrintConfiguration -PrinterName $Printer).PrintCapabilitiesXML -match 'TwoSided' }
+# right after a printer was set up Windows may still answer with "unspecified failure"
+function TwoSided([string]$Printer) {
+    foreach ($Try in 1..10) {
+        if ((Get-PrintConfiguration -PrinterName $Printer -ErrorAction SilentlyContinue).PrintCapabilitiesXML -match 'TwoSided') { return $true }
+        Start-Sleep 2
+    }
+    return $false
+}
 function Run([string]$What) {
     Write-Host "--- $What"
     $script:Out = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $Agent 2>&1 | Out-String
@@ -92,7 +99,7 @@ Set-ItemProperty $Policy Encrypted 0 -Type DWord
 Run 'pairing for https, http wanted'
 Assert 'set up, with http' (((Names) -contains $Name) -and $Out -match 'errors: 0')
 Assert 'and prints' ((PrintedTo) -like '63?')
-Assert 'nothing else is left' (-not ((Names) -like '*(old)*') -and @(Devices).Count -eq 1)
+Assert 'nothing else is left' (-not ((Names) -like '* (new)*') -and @(Devices).Count -eq 1)
 'Test page' | Out-Printer -Name $Name
 Start-Sleep 12
 "--- IPP device and port there, no queue (also when Windows cannot install it)"
@@ -170,6 +177,30 @@ $Agent = $Keep
 Assert 'set up over the address as port' ($Out -match 'NOTE: Printer Room 7' -and (Get-CimInstance Win32_Printer | Where-Object Name -eq 'Printer Room 7').PortName -like 'https://*')
 $Name = 'Printer Room 7'
 Assert 'and prints' ((PrintedTo) -eq '632')
+function PortOf([string]$Printer) { return "$((Get-CimInstance Win32_Printer | Where-Object Name -eq $Printer).PortName)" }
+"--- Windows was updated and knows printers by address now"
+$State = 'HKLM:\SOFTWARE\SpoolCenter\Agent\Printers\Printer Room 7'
+Assert 'the state of Windows was noted' ((Get-ItemProperty $State).DirectBuild -match '^\d+\.\d+$')
+Run 'same state of Windows: no attempt'
+Assert 'left alone' ($Out -match 'OK: Printer Room 7' -and (PortOf $Name) -like 'https://*')
+# an attempt that fails: nothing of the normal way works
+$Broken = "$PSScriptRoot\broken.ps1"
+[IO.File]::WriteAllText($Broken, $AgentText.Replace('-MethodName AddByAdaptivePort', '-MethodName NoSuch'), (New-Object Text.UTF8Encoding $true))
+Remove-ItemProperty $State DirectBuild
+$Agent, $Keep = $Broken, $Agent
+Run 'the attempt fails'
+$Agent = $Keep
+"  noted after the attempt: $((Get-ItemProperty $State).DirectBuild)"
+Assert 'the printer that worked is still there' ($Out -match 'OK: Printer Room 7' -and $Out -match 'errors: 0' -and (PortOf $Name) -like 'https://*' -and -not ((Names) -like '* (new)*'))
+Assert 'and still prints' ((PrintedTo) -eq '632')
+Set-ItemProperty $State DirectBuild '20348.1'
+"  waiting jobs: $(@(Get-CimInstance Win32_PrintJob | ForEach-Object { "$($_.Name) $($_.JobStatus)" }) -join '; ')"
+Run 'after an update'
+Assert 'switched to the normal way' ($Out -match 'SWITCHED: Printer Room 7' -and (PortOf $Name) -like 'WSD-*' -and (TwoSided $Name))
+Assert 'nothing of the old one is left, the others are there' (-not ((Names) -like '* (new)*') -and @($Three | Where-Object { (Names) -contains $_ }).Count -eq 3)
+Assert 'and prints' ((PrintedTo) -eq '632')
+Run 'afterwards'
+Assert 'nothing to do' (([regex]::Matches($Out, '  OK: ')).Count -eq 3 -and $Out -match 'errors: 0')
 $Name = 'Printer Room 1'
 "--- uninstall"
 $Out = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $Agent -Uninstall 2>&1 | Out-String; $Out

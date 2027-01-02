@@ -6,6 +6,13 @@ program, newer packages) are listed on the
 
 ## Unreleased
 
+## 0.24.3 – 2027-01-02
+
+- **Group Policy agent (version 7) and Windows script:** printers set up over the older internet port of Windows, e.g. on a Windows 10
+  without current updates, had no two-sided printing and stayed that way. After a Windows update they are now switched to
+  the normal way; the previous printer stays until the new one is there.
+- **Group Policy agent and Windows script:** if two runs wrote to the log at the same moment, most lines of both could be
+  missing. The printers were not affected.
 - Manual and README: a table of the Windows versions the agent is tested with.
 
 ## 0.24.2 – 2026-12-29
